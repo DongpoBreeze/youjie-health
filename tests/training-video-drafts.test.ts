@@ -402,6 +402,32 @@ test('applying a workout template fills every exercise with its set count and un
   assert.equal(form.has('选择动作2'), false);
 });
 
+test('per-exercise plan and weight basis survive applying a template and editing the saved session', async (t) => {
+  const template: WorkoutTemplate = { id: 'mixed-plan', name: '拉日', exercises: [
+    { name: '引体向上', setCount: 2, weightUnit: 'kg', weightBasis: 'bodyweight', targetMin: 8, targetMax: 12 },
+    { name: '划船', setCount: 3, weightUnit: 'lb', weightBasis: 'per-hand', targetMin: 10, targetMax: 15, increment: 2.5 },
+  ] };
+  const form = await mount(stored(emptyData()), undefined, { workoutTemplates: [template] });
+  t.after(form.dispose);
+  await form.press('选择训练模板'); await form.press('使用模板 拉日');
+  await form.input('动作1 每组次数', '8');
+  await form.input('动作2 每组次数', '10'); await form.input('动作2 每组重量', '20');
+  await form.press('保存为模板');
+  assert.deepEqual(form.savedTemplates[0].exercises, template.exercises);
+  await form.save();
+  const saved = form.submitted[0];
+  const { sets: rowSets, ...rowTargets } = saved.exercises![1];
+  assert.deepEqual(rowTargets, { name: '划船', weightBasis: 'per-hand', targetSets: 3, targetMin: 10, targetMax: 15, increment: 2.5 });
+  assert.equal(saved.exercises?.[0].sets[0].weight, 0);
+  assert.equal(rowSets[0].weight, 20);
+  const initial = { ...record(), ...saved, videoUri: undefined };
+  const editor = await mount(stored({ ...emptyData(), trainings: [initial] }), initial);
+  t.after(editor.dispose);
+  await editor.input('备注（可选）', '只修改备注');
+  await editor.save();
+  assert.deepEqual(editor.submitted[0].exercises, saved.exercises);
+});
+
 test('legacy incomplete new-training drafts are not restored, while saved records still open for editing', async (t) => {
   const store = stored(emptyData(), { 'training-new': { mode: 'strength', exercise: '深蹲', sets: [
     { reps: '5', weight: '60', unit: 'kg', warmup: false }, { reps: '5', weight: '60', unit: 'kg', warmup: false },

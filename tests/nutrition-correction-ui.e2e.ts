@@ -141,6 +141,10 @@ test('AI 每100g参考、数量小计、菜品修正与备份恢复保留独立�
   await page.screenshot({ path: testInfo.outputPath('ai-per100g-250g-partial.png'), fullPage: true });
   await page.getByRole('dialog').getByLabel('关闭', { exact: true }).click();
   await page.getByRole('tab', { name: '今天', exact: true }).click();
+  const todayNutrition = page.getByTestId('today-nutrition');
+  await expect(todayNutrition.getByText('475', { exact: true })).toBeVisible();
+  await expect(todayNutrition.getByTestId('today-nutrient-protein').getByText('52.5', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('today-focus-message')).toHaveText('补充睡眠记录，回顾休息是否充足。');
   await expect(page.getByText(/1 餐数据不完整/).first()).toBeVisible();
   await expect(page.getByText(/1 餐均已估算/)).toHaveCount(0);
   await page.getByRole('tab', { name: '我的', exact: true }).click();

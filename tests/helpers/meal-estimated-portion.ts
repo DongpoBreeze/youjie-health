@@ -67,6 +67,8 @@ export async function uploadPortionPhoto(page: Page) {
   const chooser = page.waitForEvent('filechooser');
   await page.getByText('选择照片', { exact: true }).click();
   await (await chooser).setFiles({ name: 'estimated-portion.png', mimeType: 'image/png', buffer: portionPng });
+  await expect(page.getByTestId('meal-analyze-now')).toBeVisible();
+  await page.getByTestId('meal-analyze-now').click();
   await expect(portionReview(page)).toBeVisible();
   await expect(portionReview(page).getByText('照片识别完成，请核对。', { exact: true })).toBeVisible();
 }

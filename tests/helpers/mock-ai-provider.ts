@@ -161,11 +161,18 @@ export async function installMockAiProvider(page: Page, options: ProviderOptions
   };
 }
 
-export async function openAiSettings(page: Page): Promise<Locator> {
+export async function expandAiAdvancedSettings(dialog: Locator) {
+  const toggle = dialog.getByTestId('ai-advanced-toggle');
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+}
+
+export async function openAiSettings(page: Page, options: { expandAdvanced?: boolean } = {}): Promise<Locator> {
   await page.getByRole('tab', { name: '设置', exact: true }).click();
-  await page.getByText('AI 服务设置', { exact: true }).click();
+  await page.getByRole('button', { name: /AI 服务设置/ }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('API 地址', { exact: true })).toBeVisible();
+  if (options.expandAdvanced !== false) await expandAiAdvancedSettings(dialog);
   return dialog;
 }
 

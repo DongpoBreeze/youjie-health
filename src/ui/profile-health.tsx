@@ -6,16 +6,17 @@ import {
 import type { Profile } from '../types';
 import { space, type ThemeTokens } from './theme';
 import { useTheme, useThemedStyles } from './theme-provider';
+import { formatWeightNumber, weightUnitBounds, weightUnitLabel, type WeightDisplayUnit } from '../weight-unit';
+import { usePreferences } from './preferences-provider';
 
-const weightLabel = (kg: number) => kg.toFixed(1);
-
-function BmiScale({ current, target, heightCm }: { current: number | null; target: number | null; heightCm?: number }) {
+function BmiScale({ current, target, heightCm, weightUnit }: { current: number | null; target: number | null; heightCm?: number; weightUnit: WeightDisplayUnit }) {
   const { color } = useTheme();
   const st = useThemedStyles(createStyles);
   const [trackWidth, setTrackWidth] = useState(0);
   const breakpoints = bmiWeightBreakpoints(heightCm);
   const compact = trackWidth < 380;
   const lineBreak = compact ? '\n' : '';
+  const weightLabel = (kg: number) => formatWeightNumber(kg, weightUnit, 1);
   const ranges = breakpoints ? [
     `<${weightLabel(breakpoints[0])}`,
     `${weightLabel(breakpoints[0])}–${lineBreak}<${weightLabel(breakpoints[1])}`,
@@ -35,7 +36,7 @@ function BmiScale({ current, target, heightCm }: { current: number | null; targe
   ];
   return <View testID="profile-bmi-scale" style={st.scale}>
     <Text testID="profile-bmi-range-context" style={st.scaleContext}>
-      {breakpoints ? `按 ${heightCm} cm 换算 · 体重约数（kg）` : 'BMI 分类 · 填写身高后换算体重'}
+      {breakpoints ? `按 ${heightCm} cm 换算 · 体重约数（${weightUnitLabel(weightUnit)}）` : 'BMI 分类 · 填写身高后换算体重'}
     </Text>
     <View style={st.categories}>
       {segments.map((segment, index) => <View key={segment.label} style={st.category}
@@ -86,9 +87,13 @@ function BmiScale({ current, target, heightCm }: { current: number | null; targe
 export function ProfileHealthPanel({ profile }: { profile: Profile }) {
   const { color } = useTheme();
   const st = useThemedStyles(createStyles);
+  const { weightUnit } = usePreferences();
   const [expanded, setExpanded] = useState(false);
   const [wide, setWide] = useState(false);
   const ref = calculateProfileHealth(profile);
+  const displayBodyReason = ref.bodyReason && weightUnit !== 'kg'
+    ? ref.bodyReason.replace('20–300 kg', `${weightUnitBounds(weightUnit).min}–${weightUnitBounds(weightUnit).max} ${weightUnitLabel(weightUnit)}`)
+    : ref.bodyReason;
   const bmiLabel = ref.bmi === null ? null : formatBmiDisplay(ref.bmi);
   const statusTone = ref.bmiStatus === '偏瘦' ? color.sleepText
     : ref.bmiStatus === '正常' ? color.trainingText
@@ -115,21 +120,21 @@ export function ProfileHealthPanel({ profile }: { profile: Profile }) {
         {ref.age.adultApplicable && <View style={[st.normalReference, wide && st.normalReferenceWide]}>
           <Text style={st.normalLabel}>此身高的正常体重</Text>
           {ref.normalWeightKg ? <Text testID="profile-normal-weight" style={st.normalValue}>
-            {weightLabel(ref.normalWeightKg.min)}–{weightLabel(ref.normalWeightKg.max)} kg
+            {formatWeightNumber(ref.normalWeightKg.min, weightUnit, 1)}–{formatWeightNumber(ref.normalWeightKg.max, weightUnit, 1)} {weightUnitLabel(weightUnit)}
           </Text> : <Text style={st.normalEmpty}>填写身高后显示</Text>}
           <Text style={st.normalCaption}>{ref.normalWeightKg ? `${profile.heightCm} cm · 成人参考` : '仅作普通成人参考'}</Text>
         </View>}
       </View>
-      {ref.age.adultApplicable && <BmiScale current={ref.bmi} target={ref.weight.targetBmi} heightCm={profile.heightCm} />}
+      {ref.age.adultApplicable && <BmiScale current={ref.bmi} target={ref.weight.targetBmi} heightCm={profile.heightCm} weightUnit={weightUnit} />}
     </View>
-    {ref.bodyReason && <Text style={st.emptyNote}>{ref.bodyReason}</Text>}
+    {displayBodyReason && <Text style={st.emptyNote}>{displayBodyReason}</Text>}
     {ref.age.adultApplicable && <View style={st.recommendations}>
       <View style={st.recommendation}>
         <Text style={st.recommendationLabel}>阶段体重建议</Text>
         <View testID="profile-weight-target" style={st.recommendationValue} accessibilityLiveRegion="polite">
           {ref.weight.targetKg === null ? <Text style={st.unavailable}>待补充或需单独评估</Text> : <>
             <Text testID="profile-weight-target-value" style={st.targetValue}>
-              {weightLabel(ref.weight.targetKg)}<Text style={st.unit}> kg</Text>
+              {formatWeightNumber(ref.weight.targetKg, weightUnit, 1)}<Text style={st.unit}> {weightUnitLabel(weightUnit)}</Text>
             </Text>
             <Text testID="profile-weight-target-bmi" style={st.targetDetail}>
               BMI {formatBmiDisplay(ref.weight.targetBmi!)} · {ref.weight.targetStatus}
@@ -146,8 +151,8 @@ export function ProfileHealthPanel({ profile }: { profile: Profile }) {
         {ref.calories.target !== null && <Text style={st.targetDetail}>可按实际变化调整</Text>}
       </View>
     </View>}
-    {!ref.bodyReason && ref.weight.targetKg === null && <Text style={st.small}>{ref.weight.detail}</Text>}
-    {!ref.bodyReason && ref.calories.target === null && <Text style={st.small}>{ref.calories.detail}</Text>}
+    {!displayBodyReason && ref.weight.targetKg === null && <Text style={st.small}>{ref.weight.detail}</Text>}
+    {!displayBodyReason && ref.calories.target === null && <Text style={st.small}>{ref.calories.detail}</Text>}
     <View style={st.footer}>
       <Text style={st.basis}>{ref.age.adultApplicable ? '普通成人参考' : '需分龄解读'} · BMI 不等于体脂</Text>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded }} aria-expanded={expanded}

@@ -4,11 +4,12 @@ import type {
   MealRecord,
   SleepRecord,
   TrainingRecord,
+  WeightRecord,
 } from "../types";
 
 export type Tab = "today" | "trends" | "me" | "settings";
 export type Kind = "meal" | "training" | "sleep";
-export type ModalKind = Kind | "profile" | "ai-settings" | null;
+export type ModalKind = Kind | "weight" | "profile" | "ai-settings" | null;
 export type DraftKey = "meal-new" | "training-new" | "sleep-new" | string;
 export type MealDraft = Omit<
   MealRecord,
@@ -16,6 +17,7 @@ export type MealDraft = Omit<
   | "type"
   | "createdAt"
   | "revision"
+  | "nutritionRevision"
   | "updatedAt"
   | "revisions"
   | "analyses"
@@ -30,6 +32,12 @@ export type TrainingDraft = Omit<
   "id" | "type" | "createdAt" | "updatedAt"
 >;
 export type SleepDraft = Omit<SleepRecord, "id" | "type" | "createdAt" | "updatedAt">;
+export type WeightDraft = Omit<WeightRecord, "id" | "type" | "createdAt" | "updatedAt">;
+export type BackgroundMealJob = {
+  status: "analyzing" | "error";
+  startedAt: number;
+  error?: string;
+};
 export type SaveNutritionCorrection = (
   mealId: string,
   revision: number,

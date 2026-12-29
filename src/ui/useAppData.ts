@@ -97,8 +97,10 @@ export function useAppData(onError: (message: string) => void) {
     () => enqueue(async () => {
       const imported = await importBackup(dataRef.current);
       if (!imported) return false;
-      await saveData(imported);
-      apply(imported);
+      // Local summaries are derived from the merged records, not the archived text.
+      const next = refreshSummaries(imported);
+      await saveData(next);
+      apply(next);
       takeWarning();
       return true;
     }),

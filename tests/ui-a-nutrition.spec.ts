@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createBackupArchive } from '../src/backup';
-import { emptyData, type MealAnalysis, type MealRecord } from '../src/types';
+import { emptyData, type AppData, type MealAnalysis, type MealRecord } from '../src/types';
 
 function legacyMeal(id: string, nutrition: Pick<MealAnalysis, 'calories' | 'protein' | 'carbs' | 'fat'>): MealRecord {
   const now = new Date().toISOString();
@@ -18,7 +18,7 @@ function legacyMeal(id: string, nutrition: Pick<MealAnalysis, 'calories' | 'prot
   };
 }
 
-async function restoreMeals(page: Page, meals: MealRecord[]) {
+async function restoreData(page: Page, data: Partial<AppData>) {
   page.on('dialog', (dialog) => { void dialog.accept(); });
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
@@ -27,11 +27,11 @@ async function restoreMeals(page: Page, meals: MealRecord[]) {
   });
   await page.goto('/');
   await page.getByRole('tab', { name: '设置', exact: true }).click();
-  const bytes = await createBackupArchive({ ...emptyData(), meals }, []);
+  const bytes = await createBackupArchive({ ...emptyData(), ...data }, []);
   const restored = page.waitForEvent('dialog', { predicate: (dialog) => dialog.message().includes('恢复完成') });
   const picker = page.waitForEvent('filechooser');
   await page.getByText('恢复备份', { exact: true }).click();
-  await (await picker).setFiles({ name: 'legacy-nutrients.zip', mimeType: 'application/zip', buffer: Buffer.from(bytes) });
+  await (await picker).setFiles({ name: 'health-backup.zip', mimeType: 'application/zip', buffer: Buffer.from(bytes) });
   await restored;
   await page.getByRole('tab', { name: '今天', exact: true }).click();
 }
@@ -39,7 +39,7 @@ async function restoreMeals(page: Page, meals: MealRecord[]) {
 test('A 今日营养显示区间中点并为部分数据标注已知小计与未知餐数', async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await restoreMeals(page, [
+  await restoreData(page, { meals: [
     legacyMeal('有蛋白质与碳水的餐食', {
       calories: { min: 100, max: 120 }, protein: { min: 10, max: 12 },
       carbs: { min: 20, max: 24 }, fat: null,
@@ -47,7 +47,7 @@ test('A 今日营养显示区间中点并为部分数据标注已知小计与未
     legacyMeal('有脂肪但其余宏量未知的餐食', {
       calories: { min: 200, max: 220 }, protein: null, carbs: null, fat: { min: 5, max: 7 },
     }),
-  ]);
+  ] });
   const card = page.getByTestId('today-nutrition');
   await expect(card.getByText('320', { exact: true })).toBeVisible();
   await expect(card.getByText('有营养估算 2 餐', { exact: true })).toBeVisible();
@@ -77,7 +77,7 @@ test('A 今日营养显示区间中点并为部分数据标注已知小计与未
 test('A 今日所有营养未知时不补写为零', async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await restoreMeals(page, [legacyMeal('营养仍未知的餐食', { calories: null, protein: null, carbs: null, fat: null })]);
+  await restoreData(page, { meals: [legacyMeal('营养仍未知的餐食', { calories: null, protein: null, carbs: null, fat: null })] });
   const card = page.getByTestId('today-nutrition');
   await expect(card.getByText('未知', { exact: true })).toBeVisible();
   await expect(card.getByText('有营养估算 0 餐', { exact: true })).toBeVisible();
@@ -92,4 +92,17 @@ test('A 今日所有营养未知时不补写为零', async ({ page }, testInfo) 
   await page.screenshot({ path: testInfo.outputPath('all-nutrients-unknown.png'), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
   expect(errors).toEqual([]);
+});
+
+test('restoring a weight-only day immediately rebuilds the local summary', async ({ page }) => {
+  const now = '2026-11-30T04:00:00.000Z';
+  await page.clock.setFixedTime(new Date(now));
+  await restoreData(page, {
+    profile: { weightKg: 68.4 },
+    weights: [{ type: 'weight', id: 'imported-weight', occurredAt: now, createdAt: now, timezone: 'Asia/Shanghai', weightKg: 68.4, note: '' }],
+  });
+  await expect(page.getByTestId('today-focus-message')).toHaveText('今天暂无饮食、训练或睡眠记录，可从一餐、一次训练或一段睡眠开始。');
+  await expect(page.getByText('等待今日记录', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '查看完整摘要' }).click();
+  await expect(page.getByText('体重：68.4 kg', { exact: true })).toBeVisible();
 });

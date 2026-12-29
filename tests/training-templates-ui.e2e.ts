@@ -43,8 +43,16 @@ test('a whole workout with several exercises saves as one reusable template with
 
   await page.getByRole('button', { name: '添加动作', exact: true }).click();
   await page.getByRole('button', { name: '引体向上', exact: true }).click();
+  const bodyweightToggle = page.getByTestId('training-bodyweight-toggle-2');
+  const secondWeight = page.getByLabel('动作2 每组重量', { exact: true });
+  await expect(bodyweightToggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(secondWeight).toHaveValue('自重');
+  // Turn the default off to exercise the weighted-pull-up path; zero is a valid explicit load.
+  await bodyweightToggle.click();
+  await expect(bodyweightToggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(secondWeight).toHaveValue('');
   await page.getByLabel('动作2 每组次数', { exact: true }).fill('6');
-  await page.getByLabel('动作2 每组重量', { exact: true }).fill('0');
+  await secondWeight.fill('0');
   await expect(page.getByText('2 个动作 · 5 组 · 36 次 · 376 kg', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '保存为模板', exact: true }).click();
   await expect(page.getByText('已保存“拉日”模板 · 2 个动作', { exact: true })).toBeVisible();

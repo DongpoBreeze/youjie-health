@@ -7,6 +7,7 @@ import * as reviewRefresh from '../../src/meal-review-refresh';
 import * as photos from '../../src/meal-photos';
 import * as nutritionFields from '../../src/meal-nutrition-fields';
 import * as analysisDraft from '../../src/meal-analysis-draft';
+import * as mealBackground from '../../src/meal-background';
 import * as sharedNutrition from '../../shared/nutrition.mjs';
 import { validateFormDrafts } from '../../src/backup';
 import type { MealRecord, Profile } from '../../src/types';
@@ -28,9 +29,12 @@ type Options = {
   draftKey?: string;
   defaultMealType?: MealRecord['mealType'];
   analyzeOnOpen?: boolean;
+  onSaveAndAnalyze?: (meal: MealDraft) => Promise<void>;
+  requestAiConsent?: (title: string, message: string, onConfirm: () => void) => void;
   analyze?: (meal: MealRecord, signal: AbortSignal) => Promise<PhotoAnalysisResult>;
   load?: () => Promise<unknown>;
   settingsVersion?: () => number;
+  pickedPhotoUris?: string[];
 };
 
 /** Runs the production form and its real draft/session hooks without Expo or a browser. */
@@ -38,6 +42,7 @@ export function mealFormHarness(options: Options = {}) {
   const values = options.drafts ?? new Map<string, unknown>();
   const writes: unknown[] = [];
   const saved: Array<{ meal: MealDraft; analysis?: PhotoAnalysisResult }> = [];
+  const savedAndAnalyzed: MealDraft[] = [];
   const requests: Array<{ meal: MealRecord; signal: AbortSignal }> = [];
   const slots: any[] = [];
   let cursor = 0;
@@ -104,12 +109,18 @@ export function mealFormHarness(options: Options = {}) {
   const tokens = { color, type: new Proxy({}, { get: () => ({}) }) };
   const formModule = execute(formCode, {
     react, 'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 } },
-    'expo-image-picker': {}, '@expo/vector-icons': { Ionicons: 'Ionicons' }, '../storage': storage,
+    'expo-image-picker': {
+      MediaTypeOptions: { Images: 'images' },
+      requestCameraPermissionsAsync: async () => ({ granted: true }),
+      requestMediaLibraryPermissionsAsync: async () => ({ granted: true }),
+      launchCameraAsync: async () => ({ canceled: false, assets: (options.pickedPhotoUris ?? ['file:///picked-meal.jpg']).slice(0, 1).map((uri) => ({ uri })) }),
+      launchImageLibraryAsync: async () => ({ canceled: false, assets: (options.pickedPhotoUris ?? ['file:///picked-meal.jpg']).map((uri) => ({ uri })) }),
+    }, '@expo/vector-icons': { Ionicons: 'Ionicons' }, '../storage': storage,
     '../ai': { getAiSettingsVersion: () => options.settingsVersion?.() ?? 1, isAiConfigured: () => true },
     '../ai-provider': { MEAL_ANALYSIS_STAGE_TIMEOUT_MS: 120_000 },
     '../meal-review': review, '../meal-portion-reference': portions, '../meal-review-refresh': reviewRefresh, '../meal-photos': photos,
     '../../shared/nutrition.mjs': sharedNutrition, '../meal-nutrition-fields': nutritionFields,
-    '../meal-analysis-draft': analysisDraft, './useFormDraft': hooks,
+    '../meal-analysis-draft': analysisDraft, '../meal-background': mealBackground, './useFormDraft': hooks,
     '../meal-time': { defaultMealTypeForNow: () => options.defaultMealType ?? '午餐' },
     './components': { ...components, useBaseStyles: () => ({}) },
     './meal-analysis': { MealAnalysisList: 'MealAnalysisList' }, './meal-review': { MealReviewPage: 'MealReviewPage' },
@@ -134,6 +145,11 @@ export function mealFormHarness(options: Options = {}) {
     tree = formModule.MealForm({
       initial: options.initial, profile: options.profile ?? {}, draftKey: options.draftKey ?? (options.initial ? `meal-${options.initial.id}` : 'meal-new'),
       session, analyzeOnOpen: options.analyzeOnOpen ?? false,
+      onSaveAndAnalyze: options.onSaveAndAnalyze ? async (meal: MealDraft) => {
+        savedAndAnalyzed.push(copy(meal));
+        await options.onSaveAndAnalyze!(meal);
+      } : undefined,
+      requestAiConsent: options.requestAiConsent,
       onClose: () => { closed = true; unmount(); },
       onSave: async (meal: MealDraft, analysis?: PhotoAnalysisResult) => { saved.push(copy({ meal, analysis })); },
       onSaveCorrection: async () => {},
@@ -166,7 +182,7 @@ export function mealFormHarness(options: Options = {}) {
     return node.props;
   };
   return {
-    flush, unmount, get, nodes, values, writes, saved, requests, session,
+    flush, unmount, get, nodes, values, writes, saved, savedAndAnalyzed, requests, session,
     closed: () => closed,
     review: () => get('MealReviewPage'), sheet: () => get('Sheet'),
     field: (label: string) => get('Field', (props) => props.label === label),

@@ -41,7 +41,10 @@ async function transaction<T>(store: 'snapshots' | 'media', mode: IDBTransaction
 
 export const webSnapshotStore: SnapshotStore = {
   async getItem(key) { return await transaction('snapshots', 'readonly', (store) => store.get(key)) ?? null; },
-  async setItem(key, value) { await transaction('snapshots', 'readwrite', (store) => store.put(value, key)); },
+  async setItem(key, value) {
+    await transaction('snapshots', 'readwrite', (store) => store.put(value, key));
+    autoRequestWebPersistenceOnce();
+  },
   async removeItem(key) { await transaction('snapshots', 'readwrite', (store) => store.delete(key)); },
 };
 
@@ -79,4 +82,70 @@ export function downloadWebFile(bytes: Uint8Array, name: string, mimeType: strin
   link.remove();
   setTimeout(() => { URL.revokeObjectURL(url); downloadUrls.delete(url); }, 60_000);
   return url;
+}
+
+export type WebStorageStatus = {
+  indexedDbAvailable: boolean;
+  persisted: boolean | null;
+  canRequestPersist: boolean;
+  usageBytes: number | null;
+  quotaBytes: number | null;
+};
+
+let autoPersistRequested = false;
+
+export async function getWebStorageStatus(): Promise<WebStorageStatus> {
+  const indexedDbAvailable = typeof indexedDB !== 'undefined';
+  const storage = typeof navigator !== 'undefined' ? navigator.storage : undefined;
+  let persisted: boolean | null = null;
+  let usageBytes: number | null = null;
+  let quotaBytes: number | null = null;
+  if (storage) {
+    try {
+      if (typeof storage.persisted === 'function') persisted = await storage.persisted();
+    } catch {
+      persisted = null;
+    }
+    try {
+      if (typeof storage.estimate === 'function') {
+        const estimate = await storage.estimate();
+        if (typeof estimate.usage === 'number' && Number.isFinite(estimate.usage)) usageBytes = estimate.usage;
+        if (typeof estimate.quota === 'number' && Number.isFinite(estimate.quota)) quotaBytes = estimate.quota;
+      }
+    } catch {
+      usageBytes = null;
+      quotaBytes = null;
+    }
+  }
+  return {
+    indexedDbAvailable,
+    persisted,
+    canRequestPersist: Boolean(storage && typeof storage.persist === 'function'),
+    usageBytes,
+    quotaBytes,
+  };
+}
+
+export async function requestWebPersistentStorage(): Promise<boolean> {
+  const storage = typeof navigator !== 'undefined' ? navigator.storage : undefined;
+  if (!storage || typeof storage.persist !== 'function') return false;
+  try {
+    return await storage.persist();
+  } catch {
+    return false;
+  }
+}
+
+export function autoRequestWebPersistenceOnce(): void {
+  if (autoPersistRequested) return;
+  autoPersistRequested = true;
+  void requestWebPersistentStorage();
+}
+
+export function formatStorageBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }

@@ -4,6 +4,7 @@ import type { AppData, DailySummary } from './types';
 import { mealAnalysisSchema } from './nutrition-schema';
 import { MAX_MEAL_PHOTOS, mealAnalysisPhotoSources } from './meal-photos';
 import { mealAnalysisDraftSchema } from './meal-analysis-draft';
+import { isAiSummaryCurrent } from './domain';
 
 /** The archive format is deliberately independent of any Expo or AI provider API. */
 export const BACKUP_FORMAT = 'health-compass-backup';
@@ -93,6 +94,7 @@ const mealBase = z.object({
   afterImageUri: uri.optional(),
   remaining: z.string().optional(),
   revision: z.number().int().positive().optional(),
+  nutritionRevision: z.number().int().positive().optional(),
   updatedAt: iso.optional(),
   timezone: timezone.optional(),
   analyses: z.array(analysisVersion).optional(),
@@ -108,7 +110,15 @@ const trainingRecord = z.object({
   occurredAt: iso,
   exercise: z.string(),
   sets: z.array(exerciseSet),
-  exercises: z.array(z.object({ name: z.string().trim().min(1).max(80), sets: z.array(exerciseSet) }).strict()).max(60).optional(),
+  exercises: z.array(z.object({
+    name: z.string().trim().min(1).max(80),
+    sets: z.array(exerciseSet),
+    weightBasis: z.enum(['total', 'per-hand', 'bodyweight']).optional(),
+    targetSets: nonnegative.int().optional(),
+    targetMin: nonnegative.int().optional(),
+    targetMax: nonnegative.int().optional(),
+    increment: nonnegative.optional(),
+  }).strict()).max(60).optional(),
   note: z.string(),
   pain: z.enum(['yes', 'no', 'unknown']),
   controlled: z.enum(['yes', 'no', 'unknown']),
@@ -143,6 +153,9 @@ const workoutTemplate = z.object({
     setCount: z.number().int().min(1).max(60),
     weightUnit: z.enum(['kg', 'lb']),
     weightBasis: z.enum(['total', 'per-hand', 'bodyweight']),
+    targetMin: nonnegative.int().optional(),
+    targetMax: nonnegative.int().optional(),
+    increment: nonnegative.optional(),
   }).strict()).min(1).max(60),
 }).strict();
 const sleepRecord = z.object({
@@ -154,6 +167,16 @@ const sleepRecord = z.object({
   wokeAt: iso,
   awakeMinutes: nonnegative.nullable(),
   quality: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(),
+  note: z.string(),
+  updatedAt: iso.optional(),
+  timezone: timezone.optional(),
+}).strict();
+const weightRecord = z.object({
+  id,
+  type: z.literal('weight'),
+  createdAt: iso,
+  occurredAt: iso,
+  weightKg: finite.min(20).max(300),
   note: z.string(),
   updatedAt: iso.optional(),
   timezone: timezone.optional(),
@@ -190,6 +213,7 @@ const appDataSchema = z.object({
   meals: z.array(mealRecord),
   trainings: z.array(trainingRecord),
   sleeps: z.array(sleepRecord),
+  weights: z.array(weightRecord).optional(),
   exerciseTemplates: z.array(exerciseTemplate).optional(),
   workoutTemplates: z.array(workoutTemplate).optional(),
   summaries: z.array(summaryRecord),
@@ -299,8 +323,8 @@ function escapeCsv(value: unknown): string {
 
 function recordsCsv(data: AppData): string {
   const rows = [['type', 'id', 'occurredAt', 'summary', 'json']];
-  for (const item of [...data.meals, ...data.trainings, ...data.sleeps]) {
-    rows.push([item.type, item.id, item.occurredAt, item.type === 'meal' ? item.foodName : item.type === 'training' ? item.exercise : item.note, JSON.stringify(item)]);
+  for (const item of [...data.meals, ...data.trainings, ...data.sleeps, ...(data.weights ?? [])]) {
+    rows.push([item.type, item.id, item.occurredAt, item.type === 'meal' ? item.foodName : item.type === 'training' ? item.exercise : item.type === 'weight' ? `${item.weightKg} kg` : item.note, JSON.stringify(item)]);
   }
   return rows.map((row) => row.map(escapeCsv).join(',')).join('\r\n') + '\r\n';
 }
@@ -391,7 +415,7 @@ export function validateAppData(value: unknown): AppData {
   const data = result.data as AppData;
   validatePhotoCollections(data, 'invalid-data');
   const ids = new Set<string>();
-  for (const record of [...data.meals, ...data.trainings, ...data.sleeps]) {
+  for (const record of [...data.meals, ...data.trainings, ...data.sleeps, ...(data.weights ?? [])]) {
     if (ids.has(record.id)) fail('duplicate-id', `记录 ID 重复：${record.id}`);
     ids.add(record.id);
   }
@@ -495,10 +519,10 @@ export async function createBackupArchive(dataInput: AppData, mediaInputs: Backu
   const readmeBytes = utf8([
     '# Health Compass Backup v1', '',
     'manifest.json describes every payload with its byte length and SHA-256 of the original bytes. Checksums detect corruption; this backup is not encrypted or digitally signed.', '',
-    'data.json is the canonical UTF-8 data model. version=1; profile contains optional goal, sex ("male" or "female"), ageYears (integer completed years, 1–120), heightCm, weightKg, calorieTarget and calorieTargetSource. The same optional profile fields are supported in summaries[].inputSnapshot.profile. Age applicability groups are derived locally (unknown, 1–17 minor, 18–64 adult, 65–120 older adult) and are not stored; these are product applicability groups, not clinical thresholds. Missing age retains the adult reference. Known minor/older-adult or invalid age suppresses adult BMI classification, weight/calorie suggestions and automatic meal portions, while manual targets and recorded intake remain available. calorieTargetSource="recommended" marks automatic starting estimates; "manual" preserves an explicitly empty manual target, while manual numeric targets retain the legacy shape without this field. Missing source with an existing target always preserves that target as manual. BMI and stage weight references are derived locally and are not historical measurements. meals, trainings and sleeps have stable id/type/createdAt/occurredAt fields. Unknown fields and unsupported versions are rejected during restoration.', '',
-    'Meal corrections are in revisions; analyses preserve id, model, createdAt, sourceVersion and analysis. Model estimates keep nutrient min/max ranges, assumptions and an explicit estimated/unknown status. Null and unknown are not zero.', '',
-    'Training weights retain kg/lb and total/per-hand/bodyweight basis. Exercise sets retain repetitions and warmup flags. Multi-exercise strength sessions keep exercises[] (name plus the sets of that exercise); sets mirrors all sets in exercise order and exercise holds the session title. Legacy records without exercises[] are one-exercise sessions. workoutTemplates[] stores whole-session templates (name plus ordered exercises with setCount, weightUnit and weightBasis); exerciseTemplates[] are legacy single-exercise templates. Sleep timestamps include an offset; awakeMinutes=null means unknown. Timestamps retain their source text and recorded timezone.', '',
-    'records.csv contains a machine-readable JSON column and readable labels. meals.csv, trainings.csv and sleeps.csv expose module fields; arrays and estimates use JSON within valid quoted CSV cells.', '',
+    'data.json is the canonical UTF-8 data model. version=1; profile contains optional goal, sex ("male" or "female"), ageYears (integer completed years, 1–120), heightCm, weightKg, calorieTarget and calorieTargetSource. The same optional profile fields are supported in summaries[].inputSnapshot.profile. Age applicability groups are derived locally (unknown, 1–17 minor, 18–64 adult, 65–120 older adult) and are not stored; these are product applicability groups, not clinical thresholds. Missing age retains the adult reference. Known minor/older-adult or invalid age suppresses adult BMI classification, weight/calorie suggestions and automatic meal portions, while manual targets and recorded intake remain available. calorieTargetSource="recommended" marks automatic starting estimates; "manual" preserves an explicitly empty manual target, while manual numeric targets retain the legacy shape without this field. Missing source with an existing target always preserves that target as manual. BMI and stage weight references are derived locally and are not historical measurements. meals, trainings, sleeps and optional weights have stable id/type/createdAt/occurredAt fields. Weight records retain weightKg (20–300 kg), note, optional updatedAt and timezone. Unknown fields and unsupported versions are rejected during restoration.', '',
+    'Meal corrections are in revisions; optional nutritionRevision is a positive integer tracking nutrition corrections within the same input revision. analyses preserve id, model, createdAt, sourceVersion and analysis. Model estimates keep nutrient min/max ranges, assumptions and an explicit estimated/unknown status. Null and unknown are not zero.', '',
+    'Training weights retain kg/lb and total/per-hand/bodyweight basis. Exercise sets retain repetitions and warmup flags. Multi-exercise strength sessions keep exercises[] (name plus the sets of that exercise and optional weightBasis/targetSets/targetMin/targetMax/increment); sets mirrors all sets in exercise order and exercise holds the session title. Legacy records without exercises[] are one-exercise sessions. workoutTemplates[] stores whole-session templates (name plus ordered exercises with setCount, weightUnit, weightBasis and optional targetMin/targetMax/increment); exerciseTemplates[] are legacy single-exercise templates. Sleep timestamps include an offset; awakeMinutes=null means unknown. Timestamps retain their source text and recorded timezone.', '',
+    'records.csv contains a machine-readable JSON column and readable labels, including weight records. meals.csv, trainings.csv, sleeps.csv and weights.csv expose module fields; arrays and estimates use JSON within valid quoted CSV cells. Legacy v1 backups may omit both weights in data.json and weights.csv.', '',
     'drafts.json preserves unfinished form values. AppData.drafts remains in data.json. All imageUri/beforeImageUris/afterImageUri/videoUri values point to media/ entries, including corrections and drafts. beforeImageUris contains ordered original before-meal photos; imageUri mirrors the first and legacy imageUri-only meals remain readable. Each media entry contains original bytes; imageBase64, when present, is an analysis copy and never replaces the original file.', '',
     'summaries/ contains every saved daily Markdown version, in the same order as data.json summaries. AI summaries preserve model/sourceRecordIds/inputSnapshot where present. Local summaries are derived from local rules.', '',
     'Import is a non-destructive union: identical record IDs and facts are deduplicated, differing facts/profile/drafts cause a visible conflict. Existing local summary revisions may be regenerated. Media is staged before the app commits data. Exported copies outside the app cannot be revoked by deleting local data.', '',
@@ -506,9 +530,10 @@ export async function createBackupArchive(dataInput: AppData, mediaInputs: Backu
   ].join('\n'));
   const payloads: Array<{ path: string; bytes: Uint8Array }> = [
     { path: DATA_FILE, bytes: dataBytes }, { path: 'drafts.json', bytes: json(portableDrafts) }, { path: CSV_FILE, bytes: csvBytes },
-    { path: 'meals.csv', bytes: moduleCsv(portableData.meals, ['id', 'createdAt', 'updatedAt', 'occurredAt', 'timezone', 'mealType', 'foodName', 'foodNameSource', 'portion', 'remaining', 'note', 'source', 'revision', 'estimateStatus', 'estimate', 'imageUri', 'beforeImageUris', 'afterImageUri', 'analyses', 'revisions']) },
+    { path: 'meals.csv', bytes: moduleCsv(portableData.meals, ['id', 'createdAt', 'updatedAt', 'occurredAt', 'timezone', 'mealType', 'foodName', 'foodNameSource', 'portion', 'remaining', 'note', 'source', 'revision', 'nutritionRevision', 'estimateStatus', 'estimate', 'imageUri', 'beforeImageUris', 'afterImageUri', 'analyses', 'revisions']) },
     { path: 'trainings.csv', bytes: moduleCsv(portableData.trainings, ['id', 'createdAt', 'updatedAt', 'occurredAt', 'timezone', 'exercise', 'mode', 'durationMinutes', 'exercises', 'sets', 'weightBasis', 'targetSets', 'targetMin', 'targetMax', 'increment', 'pain', 'controlled', 'rir', 'note', 'videoUri']) },
     { path: 'sleeps.csv', bytes: moduleCsv(portableData.sleeps, ['id', 'createdAt', 'updatedAt', 'occurredAt', 'timezone', 'fellAsleepAt', 'wokeAt', 'awakeMinutes', 'quality', 'note']) },
+    { path: 'weights.csv', bytes: moduleCsv(portableData.weights ?? [], ['id', 'createdAt', 'updatedAt', 'occurredAt', 'timezone', 'weightKg', 'note']) },
     { path: README_FILE, bytes: readmeBytes }, ...summaryFiles, ...mediaEntries.map((entry) => ({ path: entry.path, bytes: entry.bytes })),
   ];
   const files: Record<string, { byteLength: number; sha256: string }> = {};
@@ -694,17 +719,20 @@ export function mergeBackupData(currentInput: AppData, incomingInput: AppData, e
   };
   const summaries: DailySummary[] = [...current.summaries];
   for (const summary of incoming.summaries) {
-    const existing = summaries.find((item) => item.id === summary.id);
+    const existingIndex = summaries.findIndex((item) => item.id === summary.id);
+    const existing = summaries[existingIndex];
     if (!existing) { summaries.push(summary); continue; }
     if (existing.source === 'local' && summary.source === 'local') continue;
     const original = { ...existing, status: undefined };
     const restored = { ...summary, status: undefined };
     if (!equals(original, restored)) fail('import-conflict', `分析总结内容冲突：${summary.id}`);
+    if (summary.source === 'ai' && summary.status === 'stale' && existing.status !== 'stale') summaries[existingIndex] = { ...existing, status: 'stale' };
   }
   const drafts = mergeFormDrafts(current.drafts ?? {}, incoming.drafts ?? {}, equals);
   const meals = mergeRecords(current.meals, incoming.meals);
   const trainings = mergeRecords(current.trainings, incoming.trainings);
   const sleeps = mergeRecords(current.sleeps, incoming.sleeps);
+  const weights = mergeRecords(current.weights ?? [], incoming.weights ?? []);
   const exerciseTemplates = [...(current.exerciseTemplates ?? [])];
   for (const template of incoming.exerciseTemplates ?? []) {
     const sameId = exerciseTemplates.find((item) => item.id === template.id);
@@ -729,21 +757,30 @@ export function mergeBackupData(currentInput: AppData, incomingInput: AppData, e
     }
     workoutTemplates.push(template);
   }
-  const healthDataChanged = meals.length !== current.meals.length || trainings.length !== current.trainings.length || sleeps.length !== current.sleeps.length || canonicalJson(profileResult) !== canonicalJson(current.profile);
-  const mixed = healthDataChanged && (current.meals.length + current.trainings.length + current.sleeps.length > 0);
+  const healthDataChanged = meals.length !== current.meals.length || trainings.length !== current.trainings.length || sleeps.length !== current.sleeps.length || weights.length !== (current.weights?.length ?? 0) || canonicalJson(profileResult) !== canonicalJson(current.profile);
+  const mixed = healthDataChanged && (current.meals.length + current.trainings.length + current.sleeps.length + (current.weights?.length ?? 0) > 0);
   const sourceVersion = mixed ? Math.max(current.sourceVersion, incoming.sourceVersion) + 1 : Math.max(current.sourceVersion, incoming.sourceVersion);
-  return validateAppData({
+  const merged: AppData = {
     version: 1,
     profile: profileResult,
     meals,
     trainings,
     sleeps,
+    ...(current.weights !== undefined || incoming.weights !== undefined ? { weights } : {}),
     ...(exerciseTemplates.length ? { exerciseTemplates } : {}),
     ...(workoutTemplates.length ? { workoutTemplates } : {}),
-    summaries: mixed ? summaries.map((summary) => summary.source === 'ai' ? { ...summary, status: 'stale' as const } : summary) : summaries,
+    summaries,
     sourceVersion,
     ...(Object.keys(drafts).length ? { drafts } : {}),
+  };
+  merged.summaries = summaries.map((summary) => {
+    if (summary.source !== 'ai' || summary.status === 'stale') return summary;
+    // Snapshot dependencies survive unrelated imports. Legacy summaries retain
+    // the conservative mixed-backup policy because their inputs are unknown.
+    const stale = summary.inputSnapshot ? !isAiSummaryCurrent(summary, merged) : mixed;
+    return stale ? { ...summary, status: 'stale' } : summary;
   });
+  return validateAppData(merged);
 }
 
 export function archiveFileBytes(parsed: ParsedBackup, path: string): Uint8Array | undefined {

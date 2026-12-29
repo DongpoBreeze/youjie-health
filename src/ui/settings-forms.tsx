@@ -5,11 +5,14 @@ import type { Goal, Profile } from "../types";
 import { effectiveCalorieTarget, initialCalorieTargetMode, profileAgeReference, profileAgeValidationError, profileFromForm, profileInputNumber, type CalorieTargetMode } from "../profile-health";
 import { discoverModel, discoverModels, testAiConnection } from "../ai";
 import { AiProviderError, isValidReasoningEffort, normalizeConnection, type AiConnection, type AiModel, type AiSettings } from "../ai-provider";
+import { AI_PROVIDER_PRESETS, DEFAULT_AI_URL_PLACEHOLDER, matchAiProviderPreset } from "../ai-presets";
+import { formatWeightNumber, weightUnitBounds, weightUnitLabel, weightUnitToKg, type WeightDisplayUnit } from "../weight-unit";
 import { type FormSession, useFormSession } from "./useFormDraft";
 import { Banner, Choice, Field, Legend, Note, Sheet, SmallButton, useBaseStyles } from "./components";
 import { confirmAction, errorText } from "./format";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
+import { usePreferences } from "./preferences-provider";
 import { ProfileHealthPanel } from "./profile-health";
 
 export function AiSettingsForm({ initial, loadError, session, onClose, onSave, onDelete }: {
@@ -23,12 +26,13 @@ export function AiSettingsForm({ initial, loadError, session, onClose, onSave, o
   const { color, type, scheme } = useTheme();
   const base = useBaseStyles();
   const st = useThemedStyles(createStyles);
-  const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? "https://api.bblabu.ai/v1");
+  const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? "");
   const [apiKey, setApiKey] = useState(initial?.apiKey ?? "");
   const [protocol, setProtocol] = useState<AiConnection["protocol"]>(initial?.protocol ?? "responses");
   const [model, setModel] = useState(initial?.model ?? "");
   const [effort, setEffort] = useState(initial?.reasoningEffort ?? "");
   const [customMode, setCustomMode] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(Boolean(initial?.reasoningEffort));
   const [models, setModels] = useState<AiModel[]>([]);
   const [selected, setSelected] = useState<AiModel | null>(null);
   const [search, setSearch] = useState("");
@@ -36,6 +40,10 @@ export function AiSettingsForm({ initial, loadError, session, onClose, onSave, o
   const [query, setQuery] = useState<"models" | "detail" | "test" | null>(null);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
+  const selectedPreset = matchAiProviderPreset(baseUrl, protocol);
+  useEffect(() => {
+    if (customMode || (!selectedPreset && protocol === "chat_completions")) setAdvancedOpen(true);
+  }, [customMode, protocol, selectedPreset?.id]);
   const queryRef = useRef<{ version: number; controller?: AbortController }>({ version: 0 });
   const cancelQuery = () => {
     queryRef.current.controller?.abort();
@@ -145,6 +153,7 @@ export function AiSettingsForm({ initial, loadError, session, onClose, onSave, o
   // Old settings persist only the raw value. Until metadata confirms it as an
   // upstream choice, restore a nonempty value in the custom input unchanged.
   const isCustom = customMode || Boolean(effort && !selected?.reasoningEfforts.includes(effort));
+  const activePresetId = selectedPreset?.id ?? "custom";
   const validEffort = isValidReasoningEffort(effort);
   return (
     <Sheet title="AI 服务设置" onClose={lifecycle.requestClose}
@@ -157,10 +166,27 @@ export function AiSettingsForm({ initial, loadError, session, onClose, onSave, o
         <Text style={st.stepNo}>1</Text>
         <Text style={st.stepTitle}>连接服务</Text>
       </View>
+      <View style={st.presetList} accessibilityRole="radiogroup" accessibilityLabel="AI 服务商预设">
+        {AI_PROVIDER_PRESETS.map((preset) => <Pressable key={preset.id} testID={`ai-preset-${preset.id}`}
+          accessibilityRole="radio" accessibilityLabel={preset.label} aria-checked={activePresetId === preset.id}
+          accessibilityState={{ checked: activePresetId === preset.id, disabled: !lifecycle.isIdle() }}
+          disabled={!lifecycle.isIdle()}
+          onPress={() => changed(() => { setBaseUrl(preset.baseUrl); setProtocol(preset.protocol); })}
+          style={[st.preset, activePresetId === preset.id && st.presetOn]}>
+          <Text style={[st.presetText, activePresetId === preset.id && st.presetTextOn]}>{preset.label}</Text>
+        </Pressable>)}
+        <Pressable testID="ai-preset-custom" accessibilityRole="radio" accessibilityLabel="自定义"
+          aria-checked={activePresetId === "custom"} accessibilityState={{ checked: activePresetId === "custom", disabled: !lifecycle.isIdle() }}
+          disabled={!lifecycle.isIdle()} onPress={() => changed(() => setBaseUrl(""))}
+          style={[st.preset, activePresetId === "custom" && st.presetOn]}>
+          <Text style={[st.presetText, activePresetId === "custom" && st.presetTextOn]}>自定义</Text>
+        </Pressable>
+      </View>
+      {selectedPreset && <Text testID="ai-preset-hint" style={st.presetHint}>{selectedPreset.hint}</Text>}
       <View style={base.field}>
         <Text style={base.fieldLabel}>API 地址</Text>
         <TextInput accessibilityLabel="API 地址" style={base.input} value={baseUrl}
-          onChangeText={(value) => changed(() => setBaseUrl(value))} placeholder="https://api.example.com/v1"
+          onChangeText={(value) => changed(() => setBaseUrl(value))} placeholder={DEFAULT_AI_URL_PLACEHOLDER}
           placeholderTextColor={color.inkFaint}
           keyboardAppearance={scheme}
           keyboardType="url" autoCapitalize="none" autoCorrect={false} editable={lifecycle.isIdle()} />
@@ -178,9 +204,23 @@ export function AiSettingsForm({ initial, loadError, session, onClose, onSave, o
           </Pressable>
         </View>
       </View>
-      <Choice label="接口协议" value={protocol}
-        choices={[["responses", "Responses"], ["chat_completions", "Chat Completions"]]}
-        onChange={(value) => changed(() => setProtocol(value))} />
+      <Pressable testID="ai-advanced-toggle" accessibilityRole="button"
+        accessibilityLabel="高级设置（协议与推理强度）" aria-expanded={advancedOpen}
+        accessibilityState={{ expanded: advancedOpen, disabled: !lifecycle.isIdle() }}
+        disabled={!lifecycle.isIdle()} onPress={() => setAdvancedOpen((open) => !open)} style={st.advancedToggle}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={st.advancedTitle}>高级设置（协议与推理强度）</Text>
+          {!advancedOpen && <Text style={st.advancedSummary}>
+            当前：{protocol === "responses" ? "Responses" : "Chat Completions"} · {effort || "服务默认"}
+          </Text>}
+        </View>
+        <Ionicons name={advancedOpen ? "chevron-up" : "chevron-down"} size={18} color={color.inkSoft} />
+      </Pressable>
+      {advancedOpen && <View testID="ai-advanced-settings">
+        <Choice label="接口协议" value={protocol}
+          choices={[["responses", "Responses"], ["chat_completions", "Chat Completions"]]}
+          onChange={(value) => changed(() => setProtocol(value))} />
+      </View>}
       <View style={st.step}>
         <Text style={st.stepNo}>2</Text>
         <Text style={st.stepTitle}>选择模型</Text>
@@ -213,6 +253,7 @@ export function AiSettingsForm({ initial, loadError, session, onClose, onSave, o
           disabled={!lifecycle.isIdle() || !baseUrl.trim() || !apiKey.trim() || !isValidReasoningEffort(effort)}
           onPress={() => query === "test" ? cancelQuery() : void testConnection()} />
         <Text style={[type.small, { color: color.inkSoft, marginTop: space.xs, marginBottom: space.sm }]}>发送一条简短请求验证当前地址、Key、模型和协议；服务商可能收取少量费用。</Text>
+        {advancedOpen && <View testID="ai-advanced-effort">
         <View style={st.step}>
           <Text style={st.stepNo}>3</Text>
           <Text style={st.stepTitle}>推理强度</Text>
@@ -246,6 +287,7 @@ export function AiSettingsForm({ initial, loadError, session, onClose, onSave, o
           <Text style={st.effortHelp}>按服务商文档填写，原样发送；支持情况以服务商为准。留空使用服务默认，不发送强度参数。最多 64 位，仅支持英文字母、数字和 . _ -。</Text>
           {!validEffort && <Text accessibilityRole="alert" style={st.effortError}>推理强度最多 64 位，只能包含英文字母、数字、.、_ 或 -，请修改后保存。</Text>}
         </View>}
+        </View>}
       </View>}
       {Boolean(initial || loadError) && <View style={{ marginTop: space.xl }}><SmallButton icon="trash-outline" label="删除 AI 配置" danger
         disabled={!lifecycle.isIdle()} onPress={() => confirmAction("删除 AI 配置？", "清除本机保存的地址、Key 和模型选择，健康记录仍保留。", "删除", () => void submit(true), true)} /></View>}
@@ -265,6 +307,8 @@ export function ProfileForm({
   onSave: (profile: Profile) => Promise<void>;
 }) {
   const st = useThemedStyles(createStyles);
+  const { weightUnit, setWeightUnit } = usePreferences();
+  const weightUnitRef = useRef(weightUnit);
   const [goal, setGoal] = useState<Goal | "none">(initial.goal ?? "none");
   const [sex, setSex] = useState<NonNullable<Profile['sex']> | "none">(initial.sex ?? "none");
   const [age, setAge] = useState(initial.ageYears === undefined ? "" : String(initial.ageYears));
@@ -272,18 +316,36 @@ export function ProfileForm({
     initial.heightCm === undefined ? "" : String(initial.heightCm),
   );
   const [weight, setWeight] = useState(
-    initial.weightKg === undefined ? "" : String(initial.weightKg),
+    initial.weightKg === undefined ? "" : formatWeightNumber(initial.weightKg, weightUnit, weightUnit === "kg" ? undefined : 1),
   );
+  useEffect(() => {
+    const previousUnit = weightUnitRef.current;
+    if (previousUnit === weightUnit) return;
+    const value = profileInputNumber(weight);
+    const kg = value === undefined ? undefined : weightUnitToKg(value, previousUnit);
+    if (kg !== undefined && Number.isFinite(kg) && kg > 0) setWeight(formatWeightNumber(kg, weightUnit, 1));
+    weightUnitRef.current = weightUnit;
+  }, [weight, weightUnit]);
   const [calories, setCalories] = useState(
     initial.calorieTarget === undefined ? "" : String(initial.calorieTarget),
   );
   const [calorieMode, setCalorieMode] = useState<CalorieTargetMode>(() => initialCalorieTargetMode(initial));
+  const weightValue = profileInputNumber(weight);
+  const weightKg = weightValue === undefined ? undefined : weightUnitToKg(weightValue, weightUnit);
   const preview: Profile = {
     goal: goal === "none" ? undefined : goal,
     sex: sex === "none" ? undefined : sex,
     ageYears: profileInputNumber(age),
     heightCm: profileInputNumber(height),
-    weightKg: profileInputNumber(weight),
+    weightKg,
+  };
+  const switchWeightUnit = (next: WeightDisplayUnit) => {
+    if (next === weightUnit || !lifecycle.isIdle()) return;
+    const value = profileInputNumber(weight);
+    const kg = value === undefined ? undefined : weightUnitToKg(value, weightUnit);
+    weightUnitRef.current = next;
+    if (kg !== undefined && Number.isFinite(kg) && kg > 0) setWeight(formatWeightNumber(kg, next, 1));
+    void setWeightUnit(next);
   };
   const displayedCalories = effectiveCalorieTarget(preview, calorieMode, calories);
   const ageReference = profileAgeReference(preview.ageYears);
@@ -297,7 +359,7 @@ export function ProfileForm({
     if (!lifecycle.beginSave()) return;
     setError("");
     try {
-      await onSave(profileFromForm({ goal, sex, age, height, weight, calories, calorieMode }));
+      await onSave(profileFromForm({ goal, sex, age, height, weight: weightKg === undefined ? "" : String(weightKg), calories, calorieMode }));
       if (lifecycle.isActive()) onClose();
     } catch (e) {
       if (lifecycle.isActive()) setError(errorText(e));
@@ -365,12 +427,21 @@ export function ProfileForm({
             keyboardType="numeric"
           />
           <Field
-            label="体重（kg，可选）"
+            label={`体重（${weightUnitLabel(weightUnit)}，可选）`}
+            labelAccessory={<View style={st.weightUnitChoices}>
+              {(["kg", "jin", "lb"] as const).map((unit) => <Pressable key={unit}
+                testID={`profile-weight-unit-${unit}`} accessibilityRole="radio" accessibilityLabel={`体重单位 ${weightUnitLabel(unit)}`}
+                aria-checked={weightUnit === unit} accessibilityState={{ checked: weightUnit === unit, disabled: !lifecycle.isIdle() }}
+                disabled={!lifecycle.isIdle()} onPress={() => switchWeightUnit(unit)}
+                style={[st.weightUnitChoice, weightUnit === unit && st.weightUnitChoiceOn]}>
+                <Text style={[st.weightUnitChoiceText, weightUnit === unit && st.weightUnitChoiceTextOn]}>{weightUnitLabel(unit)}</Text>
+              </Pressable>)}
+            </View>}
             value={weight}
             onChangeText={(value) => {
               if (lifecycle.isIdle()) setWeight(value);
             }}
-            placeholder="例如：65"
+            placeholder={weightUnit === "kg" ? "例如：65" : `${weightUnitBounds(weightUnit).min}–${weightUnitBounds(weightUnit).max} ${weightUnitLabel(weightUnit)}`}
             keyboardType="numeric"
           />
         </View>
@@ -431,4 +502,18 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   optionOn: { backgroundColor: color.sunken },
   optionText: { ...type.body, flexShrink: 1 },
   chosen: { fontWeight: "700", marginBottom: space.sm },
+  presetList: { flexDirection: "row", flexWrap: "wrap", gap: space.xs, marginBottom: space.xs },
+  preset: { borderRadius: radius.pill, borderWidth: 1, borderColor: color.lineStrong, backgroundColor: color.surface, paddingHorizontal: space.md, minHeight: 34, alignItems: "center", justifyContent: "center" },
+  presetOn: { backgroundColor: color.ink, borderColor: color.ink },
+  presetText: { ...type.small, fontSize: 11.5, color: color.inkSoft, fontWeight: "700" },
+  presetTextOn: { color: color.onInk },
+  presetHint: { ...type.small, color: color.inkSoft, marginBottom: space.md },
+  advancedToggle: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 50, paddingHorizontal: space.md, borderRadius: radius.block, borderWidth: 1, borderColor: color.line, backgroundColor: color.softSurface, marginTop: space.sm, marginBottom: space.sm },
+  advancedTitle: { ...type.label, fontSize: 12.5 },
+  advancedSummary: { ...type.small, marginTop: 1 },
+  weightUnitChoices: { flexDirection: "row", gap: 3 },
+  weightUnitChoice: { minWidth: 28, minHeight: 27, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: color.lineStrong, borderRadius: radius.pill, backgroundColor: color.surface },
+  weightUnitChoiceOn: { backgroundColor: color.ink, borderColor: color.ink },
+  weightUnitChoiceText: { ...type.small, fontSize: 9.5, color: color.inkSoft, fontWeight: "700" },
+  weightUnitChoiceTextOn: { color: color.onInk },
 });

@@ -20,10 +20,10 @@ import {
 } from '../src/backup';
 import { DATA_KEY, LocalRepository, parseLocalSnapshot } from '../src/local-store';
 import { mealAnalysisSchema } from '../src/nutrition-schema';
-import { emptyData, type AppData, type MealRecord } from '../src/types';
+import { emptyData, type AppData, type DailySummary, type MealRecord, type WeightRecord } from '../src/types';
 import { calculateMealNutrition as calculateShared } from '../shared/nutrition.mjs';
 import { calculateMealNutrition, nutritionDataset } from '../src/nutrition';
-import { removeRecord } from '../src/domain';
+import { removeRecord, summaryInputSnapshot } from '../src/domain';
 
 const now = '2026-10-10T03:00:00.000Z';
 const imageA = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5]);
@@ -537,4 +537,260 @@ test('workout templates reject duplicate names, empty exercise lists and invalid
   assert.throws(() => validateAppData(withTemplates([template, { ...template, id: 'workout-legs-2', name: ' 腿日 ' }])), isCode('duplicate-id'));
   assert.throws(() => validateAppData(withTemplates([{ ...template, exercises: [] }])), isCode('invalid-data'));
   assert.throws(() => validateAppData(withTemplates([{ ...template, exercises: [{ ...template.exercises[0], setCount: 0 }] }])), isCode('invalid-data'));
+});
+
+function weight(id = 'weight-1', occurredAt = now, weightKg = 67.25): WeightRecord {
+  return { id, type: 'weight', createdAt: now, occurredAt, weightKg, note: '晨起，空腹\n"原始备注"', timezone: 'Asia/Shanghai' };
+}
+
+function savedAiSummary(data: AppData, id: string, date = '2026-10-10'): DailySummary {
+  const inputSnapshot = summaryInputSnapshot(data, date);
+  return { id, date, markdown: `# ${id}`, source: 'ai', model: 'test/model', status: 'current',
+    sourceVersion: data.sourceVersion, createdAt: now, inputSnapshot,
+    sourceRecordIds: inputSnapshot.recordVersions.map((record) => record.id) };
+}
+
+test('weight records round-trip in canonical JSON, both CSV views and summary references without changing v1', async () => {
+  const data = fixture();
+  data.weights = [
+    { ...weight(), updatedAt: '2026-10-10T04:00:00.000Z' },
+    { id: 'weight-2', type: 'weight', createdAt: now, occurredAt: '2026-10-11T07:00:00+08:00', weightKg: 68, note: '' },
+  ];
+  data.summaries[1] = savedAiSummary(data, 'ai-1');
+  const bytes = await createBackupArchive(data, media, now);
+  const restored = await parseBackupArchive(bytes);
+  assert.equal(restored.data.version, 1);
+  assert.equal(restored.manifest.formatVersion, 1);
+  assert.deepEqual(restored.data.weights, data.weights);
+  assert.deepEqual(restored.data.summaries[1], data.summaries[1]);
+  const zip = await JSZip.loadAsync(bytes);
+  const canonical = JSON.parse(await zip.file('data.json')!.async('string'));
+  assert.deepEqual(canonical.weights, data.weights);
+  const records = readCsv(await zip.file('records.csv')!.async('string'));
+  const weightRows = records.filter((row) => row[0] === 'weight');
+  assert.deepEqual(weightRows.map((row) => JSON.parse(row[records[0].indexOf('json')])), data.weights);
+  assert.equal(weightRows[0][records[0].indexOf('summary')], '67.25 kg');
+  const weightsBytes = await zip.file('weights.csv')!.async('uint8array');
+  assert.deepEqual(restored.manifest.files['weights.csv'], { byteLength: weightsBytes.length, sha256: await sha256Hex(weightsBytes) });
+  const weights = readCsv(new TextDecoder().decode(weightsBytes));
+  for (const column of ['id', 'createdAt', 'updatedAt', 'occurredAt', 'timezone', 'weightKg', 'note']) {
+    assert.equal(weights[1][weights[0].indexOf(column)], String((data.weights[0] as Record<string, unknown>)[column]));
+  }
+  assert.equal(weights[2][weights[0].indexOf('timezone')], '');
+  assert.equal(weights[2][weights[0].indexOf('updatedAt')], '');
+  assert.match(await zip.file('README.md')!.async('string'), /weights\.csv/);
+});
+
+test('a real legacy v1 archive without the weights property or weights CSV restores successfully', async () => {
+  const bytes = await mutateArchive(async (zip, manifest) => {
+    await updateData(zip, manifest, (data) => { delete data.weights; });
+    zip.remove('weights.csv');
+    delete manifest.files['weights.csv'];
+  });
+  const zip = await JSZip.loadAsync(bytes);
+  assert.equal(Object.hasOwn(JSON.parse(await zip.file('data.json')!.async('string')), 'weights'), false);
+  assert.equal(zip.file('weights.csv'), null);
+  assert.equal(Object.hasOwn(JSON.parse(await zip.file('manifest.json')!.async('string')).files, 'weights.csv'), false);
+  const restored = await parseBackupArchive(bytes);
+  assert.equal(Object.hasOwn(restored.data, 'weights'), false);
+  assert.equal(canonicalJson(restored.data), canonicalJson((await parseBackupArchive(await archive())).data));
+  const merged = mergeBackupData(emptyData(), restored.data);
+  assert.equal(merged.weights?.length, 0);
+  assert.deepEqual(merged.meals, restored.data.meals);
+  assert.deepEqual(merged.profile, restored.data.profile);
+});
+
+test('optional weights CSV remains subject to manifest presence and integrity checks when declared', async () => {
+  await assert.rejects(parseBackupArchive(await mutateArchive((zip) => { zip.remove('weights.csv'); })), isCode('invalid-manifest'));
+  await assert.rejects(parseBackupArchive(await mutateArchive((zip) => { zip.file('weights.csv', 'changed'); })), isCode('integrity'));
+});
+
+test('weight schema enforces finite 20–300 kg measurements, record fields and strict unknown-field rejection', () => {
+  for (const weightKg of [20, 20.01, 67.25, 299.99, 300]) {
+    assert.equal(validateAppData({ ...emptyData(), weights: [weight('valid', now, weightKg)] }).weights![0].weightKg, weightKg);
+  }
+  const invalidFields = [
+    ...[19.99, 300.01, -1, NaN, Infinity, -Infinity, '67', null, undefined].map((weightKg) => ({ weightKg })),
+    { id: '' }, { type: 'meal' }, { createdAt: 'invalid' }, { occurredAt: '2026-10-10' },
+    { updatedAt: 'invalid' }, { timezone: 'Invalid/Zone' }, { note: null }, { extra: true },
+  ];
+  for (const fields of invalidFields) {
+    assert.throws(() => validateAppData({ ...emptyData(), weights: [{ ...weight(), ...fields }] }), isCode('invalid-data'), String(Object.keys(fields)));
+  }
+  for (const weights of [null, {}, [null], ['weight']]) {
+    assert.throws(() => validateAppData({ ...emptyData(), weights }), isCode('invalid-data'));
+  }
+});
+
+test('weight IDs share the global record namespace and both summary reference checks', () => {
+  for (const id of ['meal-1', 'training-1', 'sleep-1']) {
+    assert.throws(() => validateAppData({ ...fixture(), weights: [weight(id)] }), isCode('duplicate-id'));
+  }
+  assert.throws(() => validateAppData({ ...emptyData(), weights: [weight(), weight()] }), isCode('duplicate-id'));
+  const data = { ...emptyData(), weights: [weight()], sourceVersion: 1 };
+  data.summaries = [savedAiSummary(data, 'weight-summary')];
+  assert.deepEqual(validateAppData(data).summaries[0].sourceRecordIds, ['weight-1']);
+  for (const summary of [
+    { ...data.summaries[0], inputSnapshot: undefined },
+    { ...data.summaries[0], sourceRecordIds: undefined },
+  ]) {
+    assert.throws(() => validateAppData({ ...data, weights: [], summaries: [summary] }), isCode('invalid-data'));
+  }
+});
+
+test('weight-only restoration and mixed imports deduplicate IDs, invalidate legacy summaries and preserve inputs', () => {
+  const current: AppData = { ...emptyData(), weights: [weight()], sourceVersion: 4 };
+  current.summaries = [{ id: 'legacy-weight', date: '2026-10-10', markdown: 'saved', createdAt: now,
+    status: 'current', source: 'ai', sourceVersion: 4, sourceRecordIds: ['weight-1'] }];
+  const incoming: AppData = { ...emptyData(), weights: [weight('weight-2', '2026-10-12T03:00:00.000Z', 68)], sourceVersion: 7 };
+  const original = canonicalJson({ current, incoming });
+  const restored = mergeBackupData(emptyData(), current);
+  assert.equal(restored.sourceVersion, 4);
+  assert.deepEqual(restored.weights, current.weights);
+  assert.equal(restored.summaries[0].status, 'current');
+  const merged = mergeBackupData(current, incoming);
+  assert.equal(merged.sourceVersion, 8, 'weight-only current data counts as a mixed import');
+  assert.deepEqual(merged.weights, [...current.weights!, ...incoming.weights!]);
+  assert.equal(merged.summaries[0].status, 'stale');
+  assert.equal(canonicalJson(mergeBackupData(merged, incoming)), canonicalJson(merged));
+  assert.equal(canonicalJson({ current, incoming }), original);
+  const mealData = fixture();
+  const withWeight = mergeBackupData(mealData, current);
+  assert.equal(withWeight.sourceVersion, mealData.sourceVersion + 1, 'new weights count as health data changes alongside meals');
+  assert.equal(withWeight.summaries.find((summary) => summary.id === 'ai-1')!.status, 'stale');
+  for (const fields of [{ weightKg: 68 }, { note: 'changed' }, { occurredAt: '2026-10-11T03:00:00.000Z' }]) {
+    assert.throws(() => mergeBackupData(current, { ...current, weights: [{ ...weight(), ...fields }] }), isCode('import-conflict'));
+  }
+  assert.throws(() => mergeBackupData({ ...emptyData(), weights: [weight('meal-1')] }, fixture()), isCode('duplicate-id'));
+});
+
+test('weight imports retain profile conflicts and manual target intent without implicit profile updates', () => {
+  const current: AppData = { ...emptyData(), profile: { weightKg: 70, calorieTarget: 2100 }, weights: [weight()], sourceVersion: 2 };
+  const incoming: AppData = { ...emptyData(), profile: { weightKg: 70, calorieTarget: 2100 }, weights: [weight('weight-2', now, 72)], sourceVersion: 3 };
+  const merged = mergeBackupData(current, incoming);
+  assert.deepEqual(merged.profile, current.profile);
+  assert.equal(merged.weights!.at(-1)!.weightKg, 72);
+  for (const profile of [
+    { weightKg: 72 }, { calorieTarget: 2200 }, { calorieTarget: 2100, calorieTargetSource: 'recommended' as const },
+    { calorieTargetSource: 'manual' as const },
+  ]) {
+    assert.throws(() => mergeBackupData(current, { ...incoming, profile }), isCode('import-conflict'));
+    assert.throws(() => mergeBackupData({ ...incoming, profile }, current), isCode('import-conflict'));
+  }
+  assert.equal(mergeBackupData(current, { ...emptyData(), profile: { ageYears: 30 } }).sourceVersion, 3);
+});
+
+test('snapshot AI summaries survive unrelated-date imports and become stale only when their dependencies change', () => {
+  const current = fixture();
+  current.summaries[1] = savedAiSummary(current, 'ai-1');
+  const incoming: AppData = { ...emptyData(), profile: { ...current.profile }, weights: [weight('future-weight', '2026-10-12T03:00:00.000Z')], sourceVersion: 8 };
+  incoming.summaries = [savedAiSummary(incoming, 'future-ai', '2026-10-12')];
+  const merged = mergeBackupData(current, incoming);
+  assert.equal(merged.sourceVersion, 9);
+  assert.deepEqual(merged.summaries, [...current.summaries, ...incoming.summaries]);
+  assert.equal(canonicalJson(mergeBackupData(merged, incoming)), canonicalJson(merged));
+  const sameDayWeight = { ...emptyData(), weights: [weight('new-same-day-weight')] };
+  const changed = mergeBackupData(merged, sameDayWeight);
+  assert.equal(changed.summaries.find((summary) => summary.id === 'ai-1')!.status, 'stale');
+  assert.equal(changed.summaries.find((summary) => summary.id === 'future-ai')!.status, 'current');
+  assert.deepEqual(changed.summaries[0], current.summaries[0], 'local summary policy is preserved');
+  const changedProfile = mergeBackupData(merged, { ...emptyData(), profile: { ageYears: 30 } });
+  assert.ok(changedProfile.summaries.filter((summary) => summary.source === 'ai').every((summary) => summary.status === 'stale'));
+});
+
+test('snapshot summary invalidation includes earlier training dependencies across dates', () => {
+  const current = fixture();
+  current.summaries[1] = savedAiSummary(current, 'ai-1');
+  const previousTraining = { ...current.trainings[0], id: 'prior-squat', createdAt: '2026-10-09T03:00:00.000Z', occurredAt: '2026-10-09T03:00:00.000Z' };
+  const merged = mergeBackupData(current, { ...emptyData(), trainings: [previousTraining] });
+  assert.equal(merged.summaries[1].status, 'stale');
+});
+
+test('stale AI summaries never revive in either merge direction while legacy non-mixed policy is preserved', () => {
+  for (const snapshot of [false, true]) {
+    const current = fixture();
+    if (snapshot) current.summaries[1] = savedAiSummary(current, 'ai-1');
+    const stale = structuredClone(current);
+    stale.summaries[1].status = 'stale';
+    for (const [left, right] of [[current, stale], [stale, current]]) {
+      const merged = mergeBackupData(left, right);
+      assert.equal(merged.summaries[1].status, 'stale');
+      assert.equal(mergeBackupData(merged, current).summaries[1].status, 'stale');
+    }
+  }
+  const legacy = fixture();
+  const merged = mergeBackupData(legacy, { ...legacy, sourceVersion: 20 });
+  assert.equal(merged.sourceVersion, 20);
+  assert.equal(merged.summaries[1].status, 'current', 'legacy summaries keep the existing non-mixed backup policy');
+});
+
+test('nested training targets and workout-template targets survive backups and data drafts', async () => {
+  const data = fixture();
+  data.trainings[0].exercises = [
+    { name: '深蹲', sets: data.trainings[0].sets, weightBasis: 'per-hand', targetSets: 2, targetMin: 8, targetMax: 12, increment: 2.5 },
+    { name: '自重练习', sets: [], weightBasis: 'bodyweight', targetSets: 0, targetMin: 0, targetMax: 0, increment: 0 },
+    { name: '旧子动作', sets: [] },
+  ];
+  data.workoutTemplates = [{ id: 'targets-template', name: '训练日', exercises: [
+    { name: '深蹲', setCount: 2, weightUnit: 'kg', weightBasis: 'total', targetMin: 8, targetMax: 12, increment: 2.5 },
+    { name: '旧模板子动作', setCount: 1, weightUnit: 'lb', weightBasis: 'per-hand' },
+    { name: '零目标', setCount: 1, weightUnit: 'kg', weightBasis: 'bodyweight', targetMin: 0, targetMax: 0, increment: 0 },
+  ] }];
+  data.drafts!.training = { exercises: data.trainings[0].exercises };
+  const bytes = await createBackupArchive(data, media, now);
+  const restored = await parseBackupArchive(bytes);
+  assert.deepEqual(restored.data.trainings[0].exercises, data.trainings[0].exercises);
+  assert.deepEqual(restored.data.workoutTemplates, data.workoutTemplates);
+  assert.deepEqual(restored.data.drafts!.training, data.drafts!.training);
+  assert.deepEqual(mergeBackupData(emptyData(), restored.data).workoutTemplates, data.workoutTemplates);
+  const zip = await JSZip.loadAsync(bytes);
+  const rows = readCsv(await zip.file('trainings.csv')!.async('string'));
+  assert.deepEqual(JSON.parse(rows[1][rows[0].indexOf('exercises')]), data.trainings[0].exercises);
+});
+
+test('nested targets retain legacy number constraints and strict field checking', () => {
+  for (const field of ['targetSets', 'targetMin', 'targetMax', 'increment', 'weightBasis', 'unknownField']) {
+    const invalid = field === 'weightBasis' ? ['each', null, 1]
+      : field === 'unknownField' ? [1]
+      : [-1, NaN, Infinity, '2', null, ...(field === 'increment' ? [] : [1.5])];
+    for (const value of invalid) {
+      const exercise = { name: '深蹲', sets: [], [field]: value };
+      const data = fixture();
+      data.trainings[0].exercises = [exercise];
+      assert.throws(() => validateAppData(data), isCode('invalid-data'), `${field}: ${String(value)}`);
+      data.trainings[0].exercises = undefined;
+      data.drafts!.training = { exercises: [exercise] };
+      assert.throws(() => validateAppData(data), isCode('invalid-data'));
+      if (field === 'weightBasis') continue;
+      const template = { name: '深蹲', setCount: 2, weightUnit: 'kg', weightBasis: 'total', [field]: value };
+      assert.throws(() => validateAppData({ ...fixture(), workoutTemplates: [{ id: 'bad-template', name: '坏模板', exercises: [template] }] }), isCode('invalid-data'));
+    }
+  }
+  assert.throws(() => validateAppData({ ...fixture(), workoutTemplates: [{ id: 'bad-template', name: '坏模板', exercises: [
+    { name: '深蹲', setCount: 2, weightUnit: 'kg', weightBasis: 'total', targetSets: 2 },
+  ] }] }), isCode('invalid-data'), 'workout sub-exercises do not accept undeclared fields');
+});
+
+test('nutrition revision round-trips in meals, history, drafts and readable CSV with positive-integer validation', async () => {
+  const data = fixture();
+  data.meals[0].nutritionRevision = 3;
+  data.meals[0].revisions![0].nutritionRevision = 1;
+  data.drafts!.meal!.nutritionRevision = 4;
+  const bytes = await createBackupArchive(data, media, now);
+  const restored = await parseBackupArchive(bytes);
+  assert.equal(restored.data.meals[0].nutritionRevision, 3);
+  assert.equal(restored.data.meals[0].revisions![0].nutritionRevision, 1);
+  assert.equal(restored.data.drafts!.meal!.nutritionRevision, 4);
+  const zip = await JSZip.loadAsync(bytes);
+  const rows = readCsv(await zip.file('meals.csv')!.async('string'));
+  assert.equal(rows[1][rows[0].indexOf('nutritionRevision')], '3');
+  assert.equal(JSON.parse(rows[1][rows[0].indexOf('revisions')])[0].nutritionRevision, 1);
+  for (const value of [0, -1, 1.5, Infinity, NaN, '1', null]) {
+    for (const location of ['record', 'revision', 'draft'] as const) {
+      const invalid = fixture();
+      const target = location === 'record' ? invalid.meals[0] : location === 'revision' ? invalid.meals[0].revisions![0] : invalid.drafts!.meal!;
+      (target as Record<string, unknown>).nutritionRevision = value;
+      assert.throws(() => validateAppData(invalid), isCode('invalid-data'), `${location}: ${String(value)}`);
+    }
+  }
 });

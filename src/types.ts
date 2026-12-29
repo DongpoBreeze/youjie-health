@@ -140,6 +140,8 @@ export type MealRecord = {
   afterImageUri?: string;
   remaining?: string;
   revision?: number;
+  /** Changes when locally correcting nutrition without replacing the input revision. */
+  nutritionRevision?: number;
   updatedAt?: string;
   timezone?: string;
   revisions?: Omit<MealRecord, 'revisions'>[];
@@ -163,7 +165,15 @@ export type ExerciseTemplate = {
 };
 
 /** One exercise inside a strength session; `sets` holds that exercise's sets only. */
-export type TrainingExercise = { name: string; sets: ExerciseSet[] };
+export type TrainingExercise = {
+  name: string;
+  sets: ExerciseSet[];
+  weightBasis?: TrainingRecord['weightBasis'];
+  targetSets?: number;
+  targetMin?: number;
+  targetMax?: number;
+  increment?: number;
+};
 
 /** A whole-session template: the ordered exercise list with planned set counts. */
 export type WorkoutTemplate = {
@@ -174,6 +184,9 @@ export type WorkoutTemplate = {
     setCount: number;
     weightUnit: 'kg' | 'lb';
     weightBasis: 'total' | 'per-hand' | 'bodyweight';
+    targetMin?: number;
+    targetMax?: number;
+    increment?: number;
   }>;
 };
 
@@ -218,6 +231,17 @@ export type SleepRecord = {
   timezone?: string;
 };
 
+export type WeightRecord = {
+  id: string;
+  type: 'weight';
+  createdAt: string;
+  occurredAt: string;
+  weightKg: number;
+  note: string;
+  updatedAt?: string;
+  timezone?: string;
+};
+
 export type DailySummary = {
   id: string;
   date: string;
@@ -254,6 +278,7 @@ export type AppData = {
   meals: MealRecord[];
   trainings: TrainingRecord[];
   sleeps: SleepRecord[];
+  weights?: WeightRecord[];
   exerciseTemplates?: ExerciseTemplate[];
   workoutTemplates?: WorkoutTemplate[];
   summaries: DailySummary[];
@@ -267,6 +292,7 @@ export const emptyData = (): AppData => ({
   meals: [],
   trainings: [],
   sleeps: [],
+  weights: [],
   exerciseTemplates: [],
   workoutTemplates: [],
   summaries: [],

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { confirmAndSaveMealReview } from './helpers/saved-meal-review';
 import {
-  fulfillProviderJson, fulfillProviderResponse, installMockAiProvider, mockNutritionEstimate,
+  expandAiAdvancedSettings, fulfillProviderJson, fulfillProviderResponse, installMockAiProvider, mockNutritionEstimate,
   MOCK_AI_KEY, MOCK_AI_URL, openAiSettings, saveAiSettingsUi,
 } from './helpers/mock-ai-provider';
 
@@ -17,7 +17,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function chooseModel(page: Page, model: string, protocol = 'responses') {
-  const dialog = await openAiSettings(page);
+  const dialog = await openAiSettings(page, { expandAdvanced: false });
+  await expandAiAdvancedSettings(dialog);
   await dialog.getByLabel('API 地址', { exact: true }).fill(MOCK_AI_URL);
   await dialog.getByLabel('API Key', { exact: true }).fill(MOCK_AI_KEY);
   if (protocol === 'chat_completions') await dialog.getByRole('button', { name: 'Chat Completions', exact: true }).click();
@@ -44,8 +45,13 @@ for (const protocol of ['responses', 'chat_completions'] as const) {
       onResponse: async (route, request) => {
         const reply = request.record?.kind === 'summary' ? { text: '使用自定义强度的总结' } : mealResult;
         if (protocol === 'responses') await fulfillProviderResponse(route, reply);
-        else await fulfillProviderJson(route, { choices: [{ index: 0, finish_reason: 'stop',
-          message: { role: 'assistant', content: JSON.stringify(reply) } }] });
+        else {
+          const wrapped = request.record?.kind === 'summary'
+            ? { kind: 'summary', data: reply }
+            : { kind: 'meal', data: { components: mealResult.components.map((c) => ({ ...c, recommendedShare: 1 })), uncertainty: [] } };
+          await fulfillProviderJson(route, { choices: [{ index: 0, finish_reason: 'stop',
+            message: { role: 'assistant', content: JSON.stringify(wrapped) } }] });
+        }
       },
     });
     await page.goto('/');

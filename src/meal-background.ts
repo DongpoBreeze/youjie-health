@@ -1,0 +1,93 @@
+import type { AnalysisVersion, MealRecord, Profile } from './types';
+import { uid } from './domain';
+import { applyEstimatedMealQuantities, buildMealReviewAnalysis, createMealReviewRows } from './meal-review';
+import { LOCAL_REVIEW_MODEL, withPortionAssumption } from './meal-review-refresh';
+
+export const BACKGROUND_MEAL_PLACEHOLDER_SUFFIX = '（AI 识别中…）';
+export const BACKGROUND_MEAL_PENDING_SUFFIX = '（待识别）';
+
+export type BackgroundMealAnalysisInput = Pick<AnalysisVersion, 'model' | 'createdAt' | 'stageCount' | 'analysis'>;
+
+export type BackgroundMealAnalysisResult = {
+  updated: MealRecord;
+  estimatedCalories: number | null;
+  autoEstimated: boolean;
+  skippedReason?: 'stale_revision';
+};
+
+export function isBackgroundPlaceholderName(name: string): boolean {
+  const mealTypes: MealRecord['mealType'][] = ['早餐', '午餐', '晚餐', '加餐'];
+  return mealTypes.some((mealType) => name === `${mealType}${BACKGROUND_MEAL_PLACEHOLDER_SUFFIX}`
+    || name === `${mealType}${BACKGROUND_MEAL_PENDING_SUFFIX}`);
+}
+
+export function buildBackgroundMealPlaceholderName(mealType: MealRecord['mealType']): string {
+  return `${mealType}${BACKGROUND_MEAL_PLACEHOLDER_SUFFIX}`;
+}
+
+export function revertBackgroundMealPlaceholderName(meal: MealRecord): MealRecord {
+  if (!isBackgroundPlaceholderName(meal.foodName)) return meal;
+  return { ...meal, foodName: `${meal.mealType}${BACKGROUND_MEAL_PENDING_SUFFIX}` };
+}
+
+export function applyBackgroundMealAnalysis(
+  meal: MealRecord,
+  rawResult: BackgroundMealAnalysisInput,
+  profile: Profile,
+  expectedRevision: number,
+): BackgroundMealAnalysisResult {
+  if ((meal.revision ?? 1) !== expectedRevision) {
+    return { updated: meal, estimatedCalories: null, autoEstimated: false, skippedReason: 'stale_revision' };
+  }
+
+  const rawVersion = {
+    id: uid(),
+    model: rawResult.model,
+    createdAt: rawResult.createdAt,
+    ...(rawResult.stageCount === undefined ? {} : { stageCount: rawResult.stageCount }),
+    sourceVersion: expectedRevision,
+    analysis: rawResult.analysis,
+  };
+  let estimatedVersion: AnalysisVersion | undefined;
+  let estimatedCalories: number | null = null;
+  let reviewedFoodName = '';
+
+  try {
+    const rows = createMealReviewRows(rawResult.analysis);
+    const estimatedRows = applyEstimatedMealQuantities(profile, meal.mealType, rawResult.analysis, rows, {
+      preserveExistingEstimates: false,
+    });
+    const reviewed = withPortionAssumption(
+      buildMealReviewAnalysis(rawResult.analysis, estimatedRows), profile, meal.mealType,
+    );
+    const hasEstimatedQuantity = estimatedRows.some((row) => row.quantityOrigin === 'estimated' && row.quantity.trim());
+    if (hasEstimatedQuantity && reviewed.calories !== null) {
+      estimatedVersion = {
+        id: uid(),
+        model: LOCAL_REVIEW_MODEL,
+        createdAt: new Date().toISOString(),
+        sourceVersion: expectedRevision,
+        analysis: reviewed,
+      };
+      estimatedCalories = (reviewed.calories.min + reviewed.calories.max) / 2;
+      reviewedFoodName = reviewed.foodName;
+    }
+  } catch {
+    // Preserve the auditable model result when safe local estimation is unavailable.
+  }
+
+  const recognizedName = reviewedFoodName || rawResult.analysis.foodName;
+  const replaceName = (meal.foodNameSource !== 'user' || isBackgroundPlaceholderName(meal.foodName))
+    && Boolean(recognizedName.trim());
+  const analyses = [...(meal.analyses ?? []), rawVersion, ...(estimatedVersion ? [estimatedVersion] : [])];
+  const updated: MealRecord = {
+    ...meal,
+    ...(replaceName ? { foodName: recognizedName, foodNameSource: 'analysis' as const } : {}),
+    ...(estimatedVersion ? { estimate: undefined } : {}),
+    estimateStatus: estimatedCalories !== null ? 'estimated' : meal.estimateStatus,
+    nutritionRevision: (meal.nutritionRevision ?? 0) + 1,
+    updatedAt: new Date().toISOString(),
+    analyses,
+  };
+  return { updated, estimatedCalories, autoEstimated: estimatedCalories !== null };
+}

@@ -67,5 +67,12 @@ export function appendNutritionCorrection(
   const latest = meal.analyses?.filter((item) => item.sourceVersion === revision).at(-1);
   if (latest?.id !== baseAnalysisId)
     throw new Error('分析版本已更新，请重新打开校正。');
-  return { ...meal, analyses: [...(meal.analyses ?? []), version] };
+  return {
+    ...meal,
+    // The user explicitly switched to a dish-based total; retain the old manual
+    // numbers for audit, but don't let them mask the correction on Today.
+    estimateStatus: 'unknown',
+    analyses: [...(meal.analyses ?? []), version],
+    nutritionRevision: (meal.nutritionRevision ?? 0) + 1,
+  };
 }

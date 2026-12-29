@@ -1,6 +1,6 @@
 import { Alert, Platform } from "react-native";
 import { localDate, recordLocalDate, sleepStats } from "../domain";
-import type { MealRecord, SleepRecord, TrainingRecord } from "../types";
+import type { SleepRecord } from "../types";
 
 export const today = () => localDate();
 
@@ -100,8 +100,7 @@ export function sleepHours(record: SleepRecord) {
   }
 }
 
-export const recordDate = (record: MealRecord | TrainingRecord | SleepRecord) =>
-  recordLocalDate(record);
+export const recordDate = recordLocalDate;
 
 /** Minutes since local midnight of `date` (may be negative or > 1440). */
 export function minutesInto(date: string, iso: string) {

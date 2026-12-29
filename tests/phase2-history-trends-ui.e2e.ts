@@ -1,0 +1,388 @@
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { createBackupArchive } from '../src/backup';
+import { emptyData, type AppData, type MealRecord, type SleepRecord, type TrainingRecord, type WeightRecord } from '../src/types';
+import { capturePortionErrors, importPortionBackup } from './helpers/meal-estimated-portion';
+
+const zone = 'Asia/Shanghai';
+const at = (date: string, time = '08:00') => new Date(`${date}T${time}:00+08:00`).toISOString();
+const testDate = '2026-11-30';
+const fixedNow = at(testDate, '12:30');
+
+function meal(id: string, date: string, foodName: string, calories?: number, note = ''): MealRecord {
+  return {
+    id, type: 'meal', mealType: '午餐', occurredAt: at(date, '12:00'), createdAt: at(date, '12:00'),
+    foodName, portion: '', note, timezone: zone, source: 'manual',
+    estimateStatus: calories === undefined ? 'unknown' : 'estimated',
+    ...(calories === undefined ? {} : { estimate: { calories, protein: 92, carbs: 210, fat: 52 } }),
+  };
+}
+
+function strength(id: string, date: string, weight: number, title: string): TrainingRecord {
+  const sets = Array.from({ length: 3 }, () => ({ reps: 10, weight, unit: 'kg' as const }));
+  return {
+    id, type: 'training', createdAt: at(date), occurredAt: at(date), timezone: zone,
+    exercise: title, mode: 'strength', sets, note: '室内力量练习', pain: 'no', controlled: 'yes', rir: '2',
+    exercises: [{ name: '卧推', sets, weightBasis: 'total', targetMin: 8, targetMax: 10, increment: 2.5 }],
+  };
+}
+
+function night(id: string, fellDate: string, fell: string, wakeDate: string, wake: string, note = ''): SleepRecord {
+  return {
+    id, type: 'sleep', createdAt: at(wakeDate, wake), occurredAt: at(wakeDate, wake), timezone: zone,
+    fellAsleepAt: at(fellDate, fell), wokeAt: at(wakeDate, wake), awakeMinutes: null, quality: 4, note,
+  };
+}
+
+function weight(id: string, date: string, weightKg: number): WeightRecord {
+  return { id, type: 'weight', createdAt: at(date), occurredAt: at(date), timezone: zone, weightKg, note: '晨起测量' };
+}
+
+function fixture(extraMeals = false): AppData {
+  return {
+    ...emptyData(),
+    profile: { goal: 'health', ageYears: 32, heightCm: 175, weightKg: 69.8, calorieTarget: 2000 },
+    meals: [meal('large-meal', testDate, '周末聚餐', 2360), meal('known-meal', '2026-11-24', '杂粮鸡肉饭', 1280),
+      meal('pending-meal', '2026-11-27', '青柠饮品', undefined, '忘了记录克数'),
+      ...(extraMeals ? Array.from({ length: 26 }, (_, i) => meal(`archive-${i}`, '2026-10-18', `旧档餐食 ${i}`, 600)) : [])],
+    trainings: [strength('bench-start', '2026-11-24', 57.5, '推日 A'), strength('bench-mid', '2026-11-26', 60, '推日 B'),
+      strength('bench-last', '2026-11-29', 60, '推日 C'),
+      { id: 'bicycle', type: 'training', createdAt: at(testDate), occurredAt: at(testDate), timezone: zone,
+        mode: 'cardio', exercise: '骑车通勤', sets: [], durationMinutes: 20, note: '轻松骑行', pain: 'unknown', controlled: 'unknown', rir: 'unknown' }],
+    sleeps: [night('night-first', '2026-11-25', '23:00', '2026-11-26', '06:00'),
+      night('night-middle', '2026-11-27', '23:30', '2026-11-28', '06:30'),
+      night('night-last', '2026-11-28', '23:40', '2026-11-29', '06:40', '夜班结束')],
+    weights: [weight('weight-first', '2026-11-24', 70.2), weight('weight-last', '2026-11-29', 69.8)],
+  };
+}
+
+const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true });
+const button = (target: Page | Locator, name: string | RegExp) => target.getByRole('button', { name, exact: true });
+const sheet = (page: Page) => page.getByRole('dialog');
+
+async function arrange(page: Page, data = fixture()) {
+  const errors = capturePortionErrors(page);
+  page.on('dialog', (dialog) => { void dialog.accept(); });
+  await page.clock.install({ time: new Date(fixedNow) });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/');
+  await importPortionBackup(page, await createBackupArchive(data, []));
+  await tab(page, '今天').click();
+  return errors;
+}
+
+async function save(page: Page) {
+  await button(sheet(page), '保存').click();
+  await expect(sheet(page)).toHaveCount(0);
+}
+
+async function close(page: Page) {
+  await button(sheet(page), '关闭').click();
+  await expect(sheet(page)).toHaveCount(0);
+}
+
+async function noOverflow(page: Page, ...landmarks: Locator[]) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  for (const element of landmarks) {
+    await expect(element).toBeVisible();
+    await expect.poll(() => element.evaluate((node) => {
+      const bounds = node.getBoundingClientRect();
+      return bounds.left >= -1 && bounds.right <= innerWidth + 1 && node.scrollWidth <= node.clientWidth + 1;
+    })).toBe(true);
+  }
+}
+
+async function capture(page: Page, info: TestInfo, name: string, anchor: Locator, center = false) {
+  await expect(anchor).toBeVisible();
+  if (center) await anchor.evaluate((node) => node.scrollIntoView({ block: 'center', inline: 'nearest' }));
+  else await anchor.scrollIntoViewIfNeeded();
+  await expect.poll(() => anchor.evaluate((node) => {
+    let opacity = 1;
+    for (let current: Element | null = node; current; current = current.parentElement)
+      opacity *= Number(getComputedStyle(current).opacity);
+    return opacity;
+  })).toBeGreaterThan(0.99);
+  await page.screenshot({ path: `artifacts/phase2-acceptance/screenshots/${info.project.name}-${name}.png`, animations: 'disabled' });
+}
+
+function luminance(value: string) {
+  const rgb = value.match(/[\d.]+/g)?.slice(0, 3).map(Number);
+  if (rgb?.length !== 3) throw new Error(`Missing CSS color: ${value}`);
+  const linear = rgb.map((channel) => {
+    const part = channel / 255;
+    return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+}
+
+async function readable(text: Locator) {
+  const { foreground, background } = await text.evaluate((node) => {
+    const foreground = getComputedStyle(node).color;
+    for (let current: Element | null = node; current; current = current.parentElement) {
+      const background = getComputedStyle(current).backgroundColor;
+      if (background !== 'transparent' && background !== 'rgba(0, 0, 0, 0)') return { foreground, background };
+    }
+    return { foreground, background: getComputedStyle(document.body).backgroundColor };
+  });
+  const values = [luminance(foreground), luminance(background)].sort((a, b) => a - b);
+  expect((values[1] + 0.05) / (values[0] + 0.05)).toBeGreaterThanOrEqual(4.5);
+}
+
+test('today target and all three module histories: navigation, range, search, pagination and action PR', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  const errors = await arrange(page, fixture(true));
+  const mealKpi = page.getByTestId('today-kpi-meal');
+  await expect(mealKpi).toContainText('1 餐 · 估算');
+  await expect(mealKpi).toHaveAccessibleName('查看饮食历史');
+  await expect(page.getByTestId('today-target-percent')).toHaveText('118%');
+  await expect(page.getByTestId('today-target-delta')).toContainText(/超出.*360 kcal/);
+  await expect(page.getByTestId('today-target-progress')).toHaveAttribute('aria-valuetext', /118%/);
+  await expect(page.getByTestId('today-target-progress-fill')).toHaveCSS('background-color', 'rgb(200, 55, 44)');
+  await expect(page.getByText('DAILY SUMMARY · 今日摘要', { exact: true })).toBeVisible();
+  await noOverflow(page, mealKpi, page.getByTestId('today-nutrition'));
+  await capture(page, info, 'today-light-target', mealKpi);
+
+  await mealKpi.click();
+  const mealHero = page.getByTestId('history-meal-hero');
+  await expect(mealHero).toBeVisible();
+  await expect(page.getByTestId('history-meal-average-calories')).toContainText(/1[,.]?820/);
+  await expect(page.getByTestId('history-meal-valid-days')).toContainText('2');
+  await noOverflow(page, mealHero, page.getByTestId('history-meal-card-large-meal'));
+  await capture(page, info, 'history-meal-light', mealHero);
+  const incomplete = page.getByTestId('history-meal-only-incomplete');
+  await expect(incomplete).toContainText(/待补量/);
+  await incomplete.click();
+  await expect(page.getByTestId('history-meal-card-pending-meal')).toBeVisible();
+  await expect(page.getByTestId('history-meal-card-large-meal')).toHaveCount(0);
+  await incomplete.click();
+  const search = page.getByTestId('history-search');
+  await search.fill('忘了记录');
+  await expect(page.getByTestId('history-meal-card-pending-meal')).toBeVisible();
+  await expect(page.getByTestId('history-meal-card-known-meal')).toHaveCount(0);
+  await search.clear();
+  await tab(page, '近 30 天').click();
+  await expect(page.getByTestId('history-meal-card-archive-0')).toHaveCount(0);
+  await tab(page, '全部').click();
+  await expect(page.getByTestId(/^history-meal-card-/)).toHaveCount(25);
+  await button(page, /加载更多/).click();
+  await expect(page.getByTestId(/^history-meal-card-/)).toHaveCount(29);
+  const historyBack = page.getByTestId('history-back');
+  await historyBack.click();
+  await expect(mealKpi).toBeVisible();
+
+  await page.getByTestId('today-kpi-training').click();
+  await expect(page.getByTestId('history-training-work-sets')).toContainText('9');
+  await expect(page.getByTestId('history-training-cardio-minutes')).toContainText('20');
+  await button(page, /^查看动作：卧推/).click();
+  await expect(page.getByTestId('history-exercise-pr')).toContainText('60 kg');
+  await expect(page.getByTestId('history-exercise-progression')).toContainText('62.5 kg');
+  await expect(page.getByTestId('history-training-card-bicycle')).toHaveCount(0);
+  await expect(page.getByTestId('history-training-action-bench-last-0')).toBeVisible();
+  await noOverflow(page, page.getByTestId('history-training-insight'), page.getByTestId('history-training-card-bench-last'));
+  await capture(page, info, 'history-training-light-pr', page.getByTestId('history-training-insight'), true);
+  await historyBack.click();
+
+  await page.getByTestId('today-kpi-sleep').click();
+  await expect(page.getByTestId('history-sleep-average-hours')).toContainText('7.0');
+  await search.fill('夜班');
+  const sleep = page.getByTestId('history-sleep-card-night-last');
+  await expect(sleep).toBeVisible();
+  await expect(sleep).toContainText('23:40');
+  await expect(sleep).toContainText('06:40');
+  await expect(page.getByTestId('history-sleep-timeline-night-last')).toHaveAccessibleName(/21:00.*09:00/);
+  await expect(page.getByTestId('history-sleep-range-night-last')).toBeVisible();
+  await expect(page.getByTestId('history-sleep-card-night-first')).toHaveCount(0);
+  await noOverflow(page, page.getByTestId('history-sleep-hero'), sleep);
+  await capture(page, info, 'history-sleep-light', sleep, true);
+  const mealTab = page.getByTestId('history-module-meal');
+  await mealTab.scrollIntoViewIfNeeded();
+  await mealTab.click();
+  await expect(mealTab).toHaveAttribute('aria-selected', 'true');
+  await expect(mealHero).toBeVisible();
+  await expect(search).toHaveValue('');
+  await page.getByTestId('history-quick-record').click();
+  await expect(sheet(page).getByText('记录饮食', { exact: true })).toBeVisible();
+  await close(page);
+
+  await tab(page, '我的').click();
+  await page.getByTestId('module-history-meal').click();
+  await expect(mealHero).toBeVisible();
+  await historyBack.click();
+  await expect(button(page, '全部记录')).toBeVisible();
+  await button(page, '全部记录').click();
+  await expect(button(page, '筛选饮食')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('saving sleep and adding, editing, deleting weight refreshes today, trends and archive', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  const errors = await arrange(page);
+  await button(page, '记睡眠').click();
+  await sheet(page).getByLabel('入睡（YYYY-MM-DD HH:mm）', { exact: true }).fill('2026-11-29 23:30');
+  await sheet(page).getByLabel('起床（YYYY-MM-DD HH:mm）', { exact: true }).fill('2026-11-30 07:00');
+  await save(page);
+  await expect(page.getByText('已保存睡眠：估算 7.5 小时（近 7 日均值 7.0 小时）。', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('today-sleep-value')).toHaveText('7.5 h');
+  await expect(page.getByTestId('today-sleep-note')).toHaveText('按记录时间估算 · 非设备测量');
+
+  await tab(page, '我的').click();
+  await page.getByTestId('me-weight-add').click();
+  const amount = sheet(page).getByLabel('体重（kg）', { exact: true });
+  await expect(sheet(page).getByLabel('测量时间（YYYY-MM-DD HH:mm）', { exact: true })).toHaveValue('2026-11-30 12:30');
+  await amount.fill('19.9');
+  await button(sheet(page), '保存').click();
+  await expect(page.getByTestId('weight-form-error')).toContainText('20–300');
+  await amount.fill('69.5');
+  await sheet(page).getByLabel('备注（可选）', { exact: true }).fill('Phase 2 测量');
+  await expect(page.getByTestId('weight-change-preview')).toHaveText('-0.3 kg');
+  await expect(page.getByTestId('weight-bmi-preview')).toHaveText('22.7');
+  await noOverflow(page, page.getByTestId('weight-form-preview'), amount);
+  await capture(page, info, 'weight-form-light', page.getByTestId('weight-form-preview'));
+  await save(page);
+  await expect(page.getByText('已保存体重 69.5 kg（较上次 -0.3 kg），已同步更新身体参考。', { exact: true })).toBeVisible();
+  await page.getByTestId('me-weight-latest').click();
+  await expect(amount).toHaveValue('69.5');
+  await close(page);
+
+  await tab(page, '今天').click();
+  await expect(page.getByTestId('today-weight-value')).toContainText('69.5 kg');
+  await page.getByTestId('today-weight-shortcut').click();
+  await expect(amount).toHaveValue('69.5');
+  await close(page);
+  await tab(page, '趋势').click();
+  await expect(page.getByTestId('trends-weight')).toBeVisible();
+  await page.getByTestId('trends-add-weight').click();
+  await expect(sheet(page).getByText('记录体重', { exact: true })).toBeVisible();
+  await close(page);
+  const recent = page.getByRole('button', { name: /69\.5\s*kg/ });
+  await recent.click();
+  await amount.fill('69.4');
+  await save(page);
+  await expect(page.getByText(/已保存体重 69\.4 kg.*-0\.4 kg/)).toBeVisible();
+
+  await tab(page, '我的').click();
+  await button(page, '全部记录').click();
+  await button(page, '筛选体重').click();
+  const record = page.getByTestId(/^weight-record-/).filter({ hasText: '69.4' });
+  await expect(record).toBeVisible();
+  await record.click();
+  await expect(amount).toHaveValue('69.4');
+  await close(page);
+  const id = (await record.getAttribute('data-testid'))!.slice('weight-record-'.length);
+  await page.getByTestId(`weight-delete-${id}`).click();
+  await expect(record).toHaveCount(0);
+  await expect(page.getByTestId('weight-record-weight-last')).toBeVisible();
+  await button(page, '返回').click();
+  await expect(page.getByTestId('me-weight-latest')).toContainText('69.8 kg');
+  expect(errors).toEqual([]);
+});
+
+test('trends switch real metrics and distinguish unknown from missing, in light and dark', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  const errors = await arrange(page);
+  await tab(page, '趋势').click();
+  const food = page.getByTestId('trends-food');
+  const training = page.getByTestId('trends-training');
+  const sleep = page.getByTestId('trends-sleep');
+  const weightCard = page.getByTestId('trends-weight');
+  const readout = page.getByTestId('trends-food-mean');
+  const goalLine = page.getByTestId('trends-food-chart-target-line');
+  await expect(readout).toHaveText(/1,?820\s*kcal/);
+  await expect(goalLine).toHaveCSS('border-top-style', 'dashed');
+  await expect(page.getByTestId('trends-food-over-target-count')).toHaveText('1 天');
+  await expect(page.getByTestId('trends-food-chart-day-2026-11-30')).toHaveAccessibleName(/超出目标/);
+  await expect(page.getByTestId('trends-food-chart-day-2026-11-27')).toHaveAccessibleName(/热量未知/);
+  await expect(page.getByTestId('trends-food-chart-unknown-2026-11-27')).toBeVisible();
+  await expect(page.getByTestId('trends-food-chart-day-2026-11-25')).toHaveAccessibleName(/未记录$/);
+  await expect(page.getByTestId('trends-food-chart-unknown-2026-11-25')).toHaveCount(0);
+  await expect(page.getByTestId('trends-coverage-weight')).toHaveAccessibleName(/2\/7/);
+  await capture(page, info, 'trends-energy-light', food, true);
+  await page.getByTestId('trends-food-metric-protein').click();
+  await expect(readout).toHaveText(/92\.0\s*g/);
+  await expect(goalLine).toHaveCount(0);
+  await expect(page.getByTestId('trends-food-samples')).toContainText('2/7');
+  const volume = page.getByTestId('trends-strength-total');
+  await expect(volume).toContainText(/5,?325/);
+  await page.getByTestId('trends-strength-metric-count').click();
+  await expect(volume).toContainText('4 次');
+  await expect(page.getByTestId('trends-cardio-total')).toHaveText('20 分钟');
+  await button(page, /^卧推，/).click();
+  await expect(page.getByTestId('trends-action-delta')).toContainText('+2.5 kg');
+  await page.getByTestId('trends-action-metric-volume').click();
+  await expect(page.getByTestId('trends-action-delta')).toContainText('+75.0 kg');
+  await expect(page.getByTestId('trends-action-session-bench-last')).toHaveAccessibleName(/1800\.0/);
+  await capture(page, info, 'trends-action-light', page.getByTestId('trends-action'), true);
+
+  await expect(sleep.getByText('估算睡眠（每日平均）', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('trends-sleep-chart-day-2026-11-25')).toHaveAccessibleName('2026-11-25 估算睡眠（每日平均）：未记录');
+  await expect(page.getByTestId('trends-sleep-regularity')).toContainText('平均入睡');
+  await expect(page.getByTestId('trends-sleep-variability')).toContainText(/\d+ 分钟/);
+  await expect(page.getByTestId('trends-bedtime-chart-point-night-last')).toHaveAccessibleName(/23:40/);
+  await expect(page.getByTestId('trends-bedtime-chart-day-2026-11-25')).toHaveAccessibleName(/未记录/);
+  await expect(page.getByTestId('trends-weight-latest')).toHaveText('69.8 kg');
+  await expect(page.getByTestId('trends-weight-average')).toHaveText('70.0 kg');
+  await expect(page.getByTestId('trends-weight-delta')).toHaveText(/[−-]0\.4 kg/);
+  await expect(page.getByTestId('trends-weight-chart-point-weight-last')).toHaveAccessibleName(/69\.8/);
+  await expect(page.getByTestId('trends-weight-chart-day-2026-11-25')).toHaveAccessibleName(/未记录/);
+  await noOverflow(page, food, training, sleep, weightCard);
+  await button(page.getByTestId('trends-range'), '近 30 日').click();
+  await expect(page.getByTestId('trends-food-samples')).toContainText('2/30');
+  await noOverflow(page, food, training, sleep, weightCard);
+
+  await tab(page, '设置').click();
+  await page.getByRole('radio', { name: '暗色模式', exact: true }).click();
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+  await tab(page, '趋势').click();
+  await readable(readout);
+  await readable(page.getByTestId('trends-sleep-bedtime'));
+  await readable(page.getByTestId('trends-weight-latest'));
+  await noOverflow(page, food, training, sleep, weightCard);
+  await capture(page, info, 'trends-energy-dark', food, true);
+  await capture(page, info, 'trends-sleep-dark', page.getByTestId('trends-bedtime-chart'), true);
+  await capture(page, info, 'trends-weight-dark', weightCard, true);
+
+  await tab(page, '今天').click();
+  await page.getByTestId('today-kpi-training').click();
+  await button(page, /^查看动作：卧推/).click();
+  const hero = page.getByTestId('history-training-insight');
+  await readable(hero.getByText('60 kg', { exact: true }));
+  await noOverflow(page, hero);
+  await capture(page, info, 'history-training-dark-pr', hero, true);
+  await tab(page, '设置').click();
+  await page.getByRole('radio', { name: '浅色模式', exact: true }).click();
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
+  await tab(page, '趋势').click();
+  await readable(readout);
+  expect(errors).toEqual([]);
+});
+
+test('strength feedback and saved message reflect the same per-action progression', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  const errors = await arrange(page);
+  await button(page, '记训练').click();
+  const dialog = sheet(page);
+  await dialog.getByLabel('训练名称', { exact: true }).fill('进阶推日');
+  const feedback = page.getByTestId('training-feedback-toggle');
+  await expect(feedback).toHaveAttribute('aria-expanded', 'false');
+  await button(dialog, '选择动作1').click();
+  await dialog.getByLabel('动作1 名称', { exact: true }).fill('卧推');
+  await dialog.getByLabel('动作1 每组次数', { exact: true }).fill('10');
+  await dialog.getByLabel('动作1 每组重量', { exact: true }).fill('60');
+  await expect(page.getByTestId('training-previous-performance-1')).toContainText('60 kg');
+  await button(dialog, '动作1 各组详情').click();
+  await dialog.getByLabel('动作1 目标次数下限', { exact: true }).fill('8');
+  await dialog.getByLabel('动作1 目标次数上限', { exact: true }).fill('10');
+  await dialog.getByLabel('动作1 最小加重', { exact: true }).fill('2.5');
+  await feedback.click();
+  await button(dialog, '有不适').click();
+  await expect(page.getByTestId('training-exercise-advice-1')).toContainText('暂停增加负荷');
+  await button(dialog, '无不适').click();
+  await button(dialog, '稳定可控').click();
+  await button(dialog, '2').click();
+  const guidance = page.getByTestId('training-session-progression-summary');
+  await expect(guidance).toContainText('下次可尝试 62.5 kg');
+  await noOverflow(page, guidance);
+  await capture(page, info, 'training-form-light-feedback', guidance, true);
+  await save(page);
+  await expect(page.getByText(/已保存「进阶推日」.*下次可尝试 62\.5 kg/)).toBeVisible();
+  expect(errors).toEqual([]);
+});

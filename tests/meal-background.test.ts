@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { calculateMealNutrition as calculateShared } from '../shared/nutrition.mjs';
+import { mealCalories, mealNutritionStatus } from '../src/domain';
+import { applyBackgroundMealAnalysis, buildBackgroundMealPlaceholderName, isBackgroundPlaceholderName,
+  revertBackgroundMealPlaceholderName, BACKGROUND_MEAL_PENDING_SUFFIX, BACKGROUND_MEAL_PLACEHOLDER_SUFFIX } from '../src/meal-background';
+import { nutritionDataset } from '../src/nutrition';
+import type { MealAnalysis, MealRecord, ModelNutritionEstimate, NutrientRanges, Profile } from '../src/types';
+import type { PhotoAnalysisResult } from '../src/ui/app-types';
+import { mealFormHarness } from './helpers/meal-form-harness';
+
+const createdAt = '2026-12-29T03:00:00.000Z';
+const ranges: NutrientRanges = {
+  calories: { min: 150, max: 180 }, protein: { min: 8, max: 12 }, carbs: { min: 22, max: 28 }, fat: { min: 3, max: 6 },
+};
+const nutritionEstimate: NonNullable<ModelNutritionEstimate> = {
+  basisGrams: 100, method: 'typical_recipe', per100g: ranges, recipeBasis: '常见熟制配方参考。', assumptions: [], confidence: 0.8,
+};
+function analysis(options: { recommendedShare?: boolean } = {}): MealAnalysis {
+  const components = ['熟米饭', '清蒸鸡肉'].map((label, index) => ({
+    foodId: null, label, cookingMethod: index ? '蒸' : '煮',
+    ...(options.recommendedShare === false ? {} : { recommendedShare: index ? 0.35 : 0.65 }),
+    uncertainty: [], nutritionEstimate,
+  }));
+  return calculateShared({ foodName: '熟米饭、清蒸鸡肉', components, unresolved: [], assumptions: [], advice: '按实际食用量调整。' }, nutritionDataset, {
+    mode: 'ai-per100g-v3', provenance: { model: 'fixture/meal-vision', createdAt },
+  }) as MealAnalysis;
+}
+function rawResult(source = analysis()): PhotoAnalysisResult {
+  return { model: 'fixture/meal-vision', createdAt, stageCount: 2, analysis: source };
+}
+function meal(overrides: Partial<MealRecord> = {}): MealRecord {
+  return {
+    id: 'meal-background-test', type: 'meal', createdAt, occurredAt: createdAt, revision: 3, mealType: '午餐',
+    foodName: buildBackgroundMealPlaceholderName('午餐'), foodNameSource: 'analysis', portion: '', note: '',
+    beforeImageUris: ['file:///meal.jpg'], source: 'photo', estimateStatus: 'unknown', nutritionRevision: 4,
+    analyses: [], ...overrides,
+  };
+}
+const adult: Profile = { ageYears: 30, heightCm: 170, weightKg: 68, calorieTarget: 2000 };
+
+test('background analysis stores raw and local estimated versions and makes meal nutrition available immediately', () => {
+  const before = meal();
+  const result = applyBackgroundMealAnalysis(before, rawResult(), adult, 3);
+  assert.equal(result.autoEstimated, true);
+  assert.ok(result.estimatedCalories !== null && result.estimatedCalories > 0);
+  assert.equal(result.updated.foodName, '熟米饭、清蒸鸡肉');
+  assert.equal(result.updated.foodNameSource, 'analysis');
+  assert.equal(result.updated.estimateStatus, 'estimated');
+  assert.equal(result.updated.nutritionRevision, 5);
+  assert.equal(result.updated.revision, 3);
+  assert.deepEqual(result.updated.analyses?.map((version) => version.model), ['fixture/meal-vision', 'local/meal-review']);
+  assert.equal(result.updated.analyses?.[0].stageCount, 2);
+  assert.equal(result.updated.analyses?.[0].sourceVersion, 3);
+  assert.ok(result.updated.analyses?.[1].analysis.components?.every((component) => component.userQuantity?.origin === 'estimated'));
+  assert.ok(mealCalories(result.updated));
+  assert.equal(mealNutritionStatus(result.updated).hasCalories, true);
+});
+
+test('background analysis preserves a food name explicitly entered by the user', () => {
+  const result = applyBackgroundMealAnalysis(meal({ foodName: '我填写的午餐名', foodNameSource: 'user' }), rawResult(), adult, 3);
+  assert.equal(result.updated.foodName, '我填写的午餐名');
+  assert.equal(result.updated.foodNameSource, 'user');
+  assert.equal(result.autoEstimated, true);
+  assert.equal(result.updated.analyses?.length, 2);
+});
+
+test('background analysis skips a result from an obsolete record revision without mutating the edited record', () => {
+  const edited = meal({ revision: 4, foodName: '用户刚改的名称', note: '后台分析时补充的备注' });
+  const result = applyBackgroundMealAnalysis(edited, rawResult(), adult, 3);
+  assert.equal(result.updated, edited);
+  assert.equal(result.estimatedCalories, null);
+  assert.equal(result.autoEstimated, false);
+  assert.equal(result.skippedReason, 'stale_revision');
+  assert.equal(result.updated.analyses?.length, 0);
+});
+
+test('inapplicable age keeps only the raw AI version and invents no portion or nutrition', () => {
+  const result = applyBackgroundMealAnalysis(meal(), rawResult(), { ...adult, ageYears: 14 }, 3);
+  assert.equal(result.autoEstimated, false);
+  assert.equal(result.estimatedCalories, null);
+  assert.equal(result.updated.estimateStatus, 'unknown');
+  assert.deepEqual(result.updated.analyses?.map((version) => version.model), ['fixture/meal-vision']);
+  assert.ok(result.updated.analyses?.[0].analysis.components?.every((component) => !component.userQuantity));
+  assert.equal(mealCalories(result.updated), null);
+});
+
+test('missing recommended shares keep raw model results without fabricating grams', () => {
+  const result = applyBackgroundMealAnalysis(meal(), rawResult(analysis({ recommendedShare: false })), adult, 3);
+  assert.equal(result.autoEstimated, false);
+  assert.equal(result.estimatedCalories, null);
+  assert.deepEqual(result.updated.analyses?.map((version) => version.model), ['fixture/meal-vision']);
+  assert.ok(result.updated.analyses?.[0].analysis.components?.every((component) => !component.userQuantity));
+});
+
+test('placeholder names revert to pending while custom names are untouched', () => {
+  const placeholder = meal();
+  const reverted = revertBackgroundMealPlaceholderName(placeholder);
+  assert.equal(reverted.foodName, `午餐${BACKGROUND_MEAL_PENDING_SUFFIX}`);
+  assert.equal(isBackgroundPlaceholderName(reverted.foodName), true);
+  assert.equal(BACKGROUND_MEAL_PLACEHOLDER_SUFFIX, '（AI 识别中…）');
+  assert.equal(buildBackgroundMealPlaceholderName('早餐'), `早餐${BACKGROUND_MEAL_PLACEHOLDER_SUFFIX}`);
+  const custom = meal({ foodName: '香煎鸡腿', foodNameSource: 'user' });
+  assert.equal(revertBackgroundMealPlaceholderName(custom), custom);
+  assert.equal(isBackgroundPlaceholderName('香煎鸡腿'), false);
+});
+
+
+test('meal form defers consent until the quick action and saves a placeholder meal through the optional callback', async () => {
+  let consentConfirm: (() => void) | undefined;
+  const initial = meal({ foodName: '', foodNameSource: undefined });
+  const harness = mealFormHarness({
+    initial,
+    onSaveAndAnalyze: async () => {},
+    requestAiConsent: (_title, _message, onConfirm) => { consentConfirm = onConfirm; },
+  });
+  try {
+    await harness.flush();
+    assert.equal(harness.get('View', (props) => props.testID === 'meal-quick-ai-panel').testID, 'meal-quick-ai-panel');
+    assert.ok(harness.nodes().some((node) => node.type === 'Field'
+      && node.props.label === '备注（可选）'
+      && node.props.placeholder === '顺手补一句更准，例如：米饭吃了一半、少油、去皮鸡腿（选填）'));
+    assert.equal(harness.nodes().filter((node) => node.type === 'Field' && node.props.label === '备注（可选）').length, 1);
+    assert.equal(harness.savedAndAnalyzed.length, 0);
+    await harness.act(() => harness.get('Pressable', (props) => props.testID === 'meal-save-and-analyze').onPress());
+    assert.equal(harness.savedAndAnalyzed.length, 0);
+    assert.ok(consentConfirm);
+    await harness.act(() => consentConfirm!());
+    assert.equal(harness.savedAndAnalyzed.length, 1);
+    assert.equal(harness.savedAndAnalyzed[0].foodName, buildBackgroundMealPlaceholderName('午餐'));
+    assert.equal(harness.savedAndAnalyzed[0].foodNameSource, 'analysis');
+    assert.equal(harness.closed(), true);
+  } finally {
+    harness.unmount();
+  }
+});
+
+
+test('picking a photo keeps the form open and does not start synchronous AI analysis', async () => {
+  const harness = mealFormHarness();
+  try {
+    await harness.flush();
+    await harness.act(() => harness.get('Pressable', (props) => props.accessibilityLabel === '选择照片').onPress());
+    assert.equal(harness.requests.length, 0);
+    assert.equal(harness.closed(), false);
+    assert.equal(harness.get('View', (props) => props.testID === 'meal-quick-ai-panel').testID, 'meal-quick-ai-panel');
+    assert.equal(harness.get('Pressable', (props) => props.testID === 'meal-save-and-analyze').disabled, true);
+    assert.equal(harness.values.has('meal-new'), true);
+  } finally {
+    harness.unmount();
+  }
+});

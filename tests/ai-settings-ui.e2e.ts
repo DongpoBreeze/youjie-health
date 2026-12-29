@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { parseBackupArchive } from '../src/backup';
 import { confirmAndSaveMealReview } from './helpers/saved-meal-review';
 import {
-  configureMockAi, fulfillProviderJson, fulfillProviderResponse, installMockAiProvider,
+  configureMockAi, expandAiAdvancedSettings, fulfillProviderJson, fulfillProviderResponse, installMockAiProvider,
   MOCK_AI_KEY, MOCK_AI_URL, openAiSettings, saveAiSettingsUi,
   mockNutritionEstimate,
 } from './helpers/mock-ai-provider';
@@ -23,7 +23,7 @@ test('configured provider and upstream effort drive analysis while keys stay out
   });
   await page.goto('/');
   const dialog = await openAiSettings(page);
-  await expect(dialog.getByLabel('API 地址', { exact: true })).toHaveValue('https://api.bblabu.ai/v1');
+  await expect(dialog.getByLabel('API 地址', { exact: true })).toHaveValue('');
   await expect(dialog.getByLabel('API Key', { exact: true })).toHaveValue('');
   expect(provider.requests).toHaveLength(0);
   await dialog.getByLabel('API 地址', { exact: true }).fill(MOCK_AI_URL);
@@ -51,6 +51,7 @@ test('configured provider and upstream effort drive analysis while keys stay out
   await expect(dialog).toHaveCount(0);
   await page.getByRole('tab', { name: '今天', exact: true }).click();
   await page.getByText('记饮食', { exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '午餐', exact: true }).click();
   await page.getByLabel('食物名称', { exact: true }).fill('设置验收米饭');
   await page.getByLabel('备注（可选）', { exact: true }).fill('已称重 200g，吃下 50%，无其他油酱料');
   await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
@@ -104,6 +105,40 @@ test('configured provider and upstream effort drive analysis while keys stay out
   expect(localStorageText).not.toContain(MOCK_AI_URL);
   expect(provider.legacyRequests).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test('AI connection starts blank with Responses and presets fill provider URL and protocol', async ({ page }) => {
+  await page.goto('/');
+  const dialog = await openAiSettings(page, { expandAdvanced: false });
+  const advancedToggle = dialog.getByTestId('ai-advanced-toggle');
+  const baseUrl = dialog.getByLabel('API 地址', { exact: true });
+  const protocolSummary = dialog.getByText('当前：Responses · 服务默认', { exact: true });
+  await expect(advancedToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(baseUrl).toHaveValue('');
+  await expect(protocolSummary).toBeVisible();
+
+  await expandAiAdvancedSettings(dialog);
+  const chatCompletions = dialog.getByRole('button', { name: 'Chat Completions', exact: true });
+  await dialog.getByTestId('ai-preset-openai').click();
+  await expect(baseUrl).toHaveValue('https://api.openai.com/v1');
+  await advancedToggle.click();
+  await expect(protocolSummary).toBeVisible();
+
+  await expandAiAdvancedSettings(dialog);
+  await dialog.getByTestId('ai-preset-siliconflow').click();
+  await expect(baseUrl).toHaveValue('https://api.siliconflow.cn/v1');
+  await advancedToggle.click();
+  await expect(dialog.getByText('当前：Chat Completions · 服务默认', { exact: true })).toBeVisible();
+
+  await expandAiAdvancedSettings(dialog);
+  await dialog.getByTestId('ai-preset-custom').click();
+  await baseUrl.fill(MOCK_AI_URL);
+  await chatCompletions.click();
+  await expect(baseUrl).toHaveValue(MOCK_AI_URL);
+  await advancedToggle.click();
+  await expect(dialog.getByText('当前：Chat Completions · 服务默认', { exact: true })).toBeVisible();
+  await dialog.getByLabel('关闭', { exact: true }).click();
+  await expect(dialog).toHaveCount(0);
 });
 
 test('changing connection cancels late discovery and absent upstream effort uses service default', async ({ page }, testInfo) => {

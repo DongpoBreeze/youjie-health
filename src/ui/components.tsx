@@ -306,6 +306,7 @@ export function PrimaryButton({
   return (
     <PressScale
       accessibilityRole="button"
+      accessibilityLabel={label}
       onPress={onPress}
       disabled={disabled}
       style={[s.primary, { backgroundColor: tone ?? color.pine }, disabled && s.dim]}
@@ -449,7 +450,13 @@ export function MarkdownText({ value }: { value: string }) {
   );
 }
 
-export function SummaryVersions({ summaries }: { summaries: DailySummary[] }) {
+export function SummaryVersions({
+  summaries,
+  onDelete,
+}: {
+  summaries: DailySummary[];
+  onDelete?: (summaryId: string) => void;
+}) {
   const { color } = useTheme();
   const s = useBaseStyles();
   const [selected, setSelected] = useState<string>();
@@ -460,29 +467,47 @@ export function SummaryVersions({ summaries }: { summaries: DailySummary[] }) {
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
         .map((item) => {
           const stale = item.status === "stale";
+          const expanded = selected === item.id;
           return (
             <View key={item.id} style={s.version}>
-              <Pressable
-                accessibilityRole="button"
-                style={s.versionHead}
-                onPress={() => setSelected(selected === item.id ? undefined : item.id)}
-              >
-                <View style={[s.versionMark, { backgroundColor: stale ? color.lineStrong : item.source === "ai" ? color.pine : color.inkFaint }]} />
-                <View style={{ flex: 1 }}>
-                  <Text style={s.versionTitle}>
-                    {item.source === "ai" ? "AI 总结" : "本地摘要"} · {item.date} ·{" "}
-                    {stale ? "待更新" : "已保存"}
-                  </Text>
-                  <Text style={s.versionDetail}>
-                    {localDateTime(item.createdAt)}
-                    {item.source === "ai"
-                      ? ` · ${item.sourceRecordIds?.length ?? 0} 条来源记录`
-                      : ""}
-                  </Text>
-                </View>
-                <Ionicons name={selected === item.id ? "chevron-up" : "chevron-down"} size={16} color={color.inkFaint} />
-              </Pressable>
-              {selected === item.id && (
+              <View style={s.versionHead}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.source === "ai" ? "AI 总结" : "本地摘要"} ${item.date}`}
+                  accessibilityState={{ expanded }}
+                  style={s.versionToggle}
+                  onPress={() => setSelected(expanded ? undefined : item.id)}
+                >
+                  <View style={[s.versionMark, { backgroundColor: stale ? color.lineStrong : item.source === "ai" ? color.pine : color.inkFaint }]} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={s.versionTitle}>
+                      {item.source === "ai" ? "AI 总结" : "本地摘要"} · {item.date} ·{" "}
+                      {stale ? "待更新" : "已保存"}
+                    </Text>
+                    <Text style={s.versionDetail}>
+                      {localDateTime(item.createdAt)}
+                      {item.source === "ai"
+                        ? ` · ${item.sourceRecordIds?.length ?? 0} 条来源记录`
+                        : ""}
+                    </Text>
+                  </View>
+                  <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={16} color={color.inkFaint} />
+                </Pressable>
+                {item.source === "ai" && onDelete ? (
+                  <Pressable
+                    testID={`delete-ai-summary-${item.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel="删除 AI 总结"
+                    accessibilityHint={`删除 ${item.date} 的这条 AI 总结`}
+                    hitSlop={6}
+                    style={({ pressed }) => [s.summaryDelete, pressed && s.pressed]}
+                    onPress={() => onDelete(item.id)}
+                  >
+                    <Ionicons name="trash-outline" size={17} color={color.danger} />
+                  </Pressable>
+                ) : null}
+              </View>
+              {expanded && (
                 <View style={s.versionBody}>
                   <Text style={s.helper}>
                     {item.source === "ai"
@@ -609,7 +634,9 @@ function createBaseStyles({ color, type, shadow }: ThemeTokens) {
   markdownHeading: { ...type.heading, fontSize: 15, marginTop: space.md, marginBottom: 6 },
   markdownLine: { ...type.bodySoft, marginBottom: 4 },
   version: { borderTopWidth: 1, borderColor: color.line },
-  versionHead: { flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.md, minHeight: 52 },
+  versionHead: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.sm, minHeight: 52 },
+  versionToggle: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 44 },
+  summaryDelete: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: color.dangerTint },
   versionMark: { width: 4, alignSelf: "stretch", borderRadius: 2 },
   versionTitle: { ...type.label },
   versionDetail: { ...type.small, marginTop: 2 },

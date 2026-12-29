@@ -8,6 +8,10 @@ import { useTheme, useThemedStyles } from "./theme-provider";
 import { PressScale, Reveal } from "./motion";
 import { ProfileHealthPanel } from "./profile-health";
 import { profileAgeReference } from "../profile-health";
+import { latestWeightRecord } from "../weight-records";
+import { timeLabel } from "./format";
+import { formatWeight, formatWeightNumber, weightUnitLabel } from "../weight-unit";
+import { usePreferences } from "./preferences-provider";
 import type { Kind } from "./app-types";
 
 const goalLabels: Record<Goal, string> = {
@@ -30,17 +34,24 @@ export function Me({
   contentStyle,
   onProfile,
   onRecords,
+  onModuleHistory,
+  onOpenWeight,
 }: {
   data: AppData;
   contentStyle: StyleProp<ViewStyle>;
   onProfile: () => void;
   onRecords: () => void;
+  onModuleHistory: (kind: Kind) => void;
+  onOpenWeight: (id?: string) => void;
 }) {
   const { color, moduleTone } = useTheme();
   const st = useThemedStyles(createStyles);
+  const { weightUnit } = usePreferences();
   const p = data.profile;
-  const total = data.meals.length + data.trainings.length + data.sleeps.length;
-  const latest = latestDate([...data.meals, ...data.trainings, ...data.sleeps]);
+  const weights = data.weights ?? [];
+  const recentWeight = latestWeightRecord(weights);
+  const total = data.meals.length + data.trainings.length + data.sleeps.length + weights.length;
+  const latest = latestDate([...data.meals, ...data.trainings, ...data.sleeps, ...weights]);
   const modules: Array<[Kind, number]> = [
     ["meal", data.meals.length],
     ["training", data.trainings.length],
@@ -82,7 +93,7 @@ export function Me({
         <View style={st.stats}>
           {[
             ["身高", p.heightCm ? `${p.heightCm}` : "—", "cm"],
-            ["体重", p.weightKg ? `${p.weightKg}` : "—", "kg"],
+            ["体重", p.weightKg ? formatWeightNumber(p.weightKg, weightUnit) : "—", weightUnitLabel(weightUnit)],
             ["热量目标", p.calorieTarget ? `${p.calorieTarget}` : "—", "kcal/日"],
           ].map(([label, value, unit]) => (
             <View key={label} style={st.stat}>
@@ -100,31 +111,85 @@ export function Me({
       </PressScale>
       </Reveal>
       <Reveal index={2}>
+        <View style={st.weightCard}>
+          <View style={st.weightHeader}>
+            <View style={st.weightHeading}>
+              <Text style={st.cap}>WEIGHT · 身体记录</Text>
+              <Text style={st.recordsTitle}>体重</Text>
+            </View>
+            <PressScale
+              testID="me-weight-add"
+              accessibilityRole="button"
+              accessibilityLabel="记体重"
+              accessibilityHint={weightUnit === "kg" ? "记录测量时间、公斤数和可选备注" : `记录测量时间、${weightUnitLabel(weightUnit)}数和可选备注`}
+              onPress={() => onOpenWeight()}
+              scaleTo={0.96}
+              style={st.weightAdd}
+            >
+              <Ionicons name="add" size={18} color={color.onInk} />
+              <Text style={st.weightAddText}>记体重</Text>
+            </PressScale>
+          </View>
+          {recentWeight ? (
+            <PressScale
+              testID="me-weight-latest"
+              accessibilityRole="button"
+              accessibilityLabel={`编辑最近体重记录，${formatWeight(recentWeight.weightKg, weightUnit)}`}
+              accessibilityHint={`测量于 ${recordLocalDate(recentWeight)} ${timeLabel(recentWeight.occurredAt)}`}
+              onPress={() => onOpenWeight(recentWeight.id)}
+              scaleTo={0.98}
+              style={st.weightRecent}
+            >
+              <View style={st.weightHeading}>
+                <Text style={st.statLabel}>最近测量</Text>
+                <Text style={st.weightValue}>{formatWeightNumber(recentWeight.weightKg, weightUnit)}<Text style={st.weightUnit}> {weightUnitLabel(weightUnit)}</Text></Text>
+                <Text style={st.recordsDetail}>{recordLocalDate(recentWeight)} · {timeLabel(recentWeight.occurredAt)}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={color.inkSoft} />
+            </PressScale>
+          ) : (
+            <View style={st.weightEmpty}>
+              <Text style={st.recordsDetail}>还没有体重记录</Text>
+              <Text style={st.weightHint}>记下一次测量，开始观察变化。</Text>
+            </View>
+          )}
+        </View>
+      </Reveal>
+      <Reveal index={3}>
         <ProfileHealthPanel profile={p} />
       </Reveal>
-      <Reveal index={3} style={st.section}>
+      <Reveal index={4} style={st.section}>
         <Text style={st.group}>RECORDS · 我的记录</Text>
-        <PressScale
-          accessibilityRole="button"
-          accessibilityLabel="全部记录"
-          accessibilityHint="按日期查看、编辑或删除所有记录"
-          onPress={onRecords}
-          scaleTo={0.98}
-          style={st.records}
-        >
+        <View style={st.records}>
           <View style={st.recordTiles}>
             {modules.map(([kind, count]) => {
               const tone = moduleTone[kind];
               return (
-                <View key={kind} style={[st.recordTile, { backgroundColor: tone.tint }]}>
+                <PressScale
+                  key={kind}
+                  testID={`module-history-${kind}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`查看${tone.name}历史`}
+                  accessibilityHint={`共 ${count} 条${tone.name}记录`}
+                  onPress={() => onModuleHistory(kind)}
+                  scaleTo={0.96}
+                  style={[st.recordTile, { backgroundColor: tone.tint }]}
+                >
                   <Ionicons name={tone.icon} size={16} color={tone.text} />
                   <Text style={[st.recordCount, { color: tone.text }]}>{count}</Text>
                   <Text style={st.recordLabel}>{tone.name}</Text>
-                </View>
+                </PressScale>
               );
             })}
           </View>
-          <View style={st.recordsFoot}>
+          <PressScale
+            accessibilityRole="button"
+            accessibilityLabel="全部记录"
+            accessibilityHint="按日期查看、编辑或删除所有记录"
+            onPress={onRecords}
+            scaleTo={0.98}
+            style={st.recordsFoot}
+          >
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={st.recordsTitle}>全部记录</Text>
               <Text style={st.recordsDetail} numberOfLines={1}>
@@ -132,10 +197,10 @@ export function Me({
               </Text>
             </View>
             <View style={st.recordsGo}>
-              <Ionicons name="arrow-forward" size={16} color={color.paper} />
+              <Ionicons name="arrow-forward" size={16} color={color.onInk} />
             </View>
-          </View>
-        </PressScale>
+          </PressScale>
+        </View>
       </Reveal>
       <View style={st.privacy}>
         <Ionicons name="lock-closed" size={14} color={color.inkFaint} />
@@ -169,12 +234,22 @@ function createStyles({ color, type, shadow }: ThemeTokens) {
   profileEdit: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 12, paddingTop: 10, minHeight: 28, borderTopWidth: 1, borderTopColor: color.line },
   profileEditText: { color: color.inkSoft, fontSize: 12.5, fontWeight: "700", flex: 1 },
   group: { ...type.cap, marginTop: 8, paddingHorizontal: 2 },
+  weightCard: { backgroundColor: color.surface, borderRadius: 20, padding: 16, borderWidth: 1, borderColor: color.line, ...shadow.card },
+  weightHeader: { flexDirection: "row", alignItems: "center", gap: space.md },
+  weightHeading: { flex: 1, minWidth: 0, gap: 4 },
+  weightAdd: { minHeight: 44, paddingHorizontal: 12, borderRadius: 22, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: color.ink },
+  weightAddText: { color: color.onInk, fontSize: 12.5, lineHeight: 18, fontWeight: "700" },
+  weightRecent: { flexDirection: "row", alignItems: "center", gap: space.md, marginTop: space.md, padding: space.md, borderRadius: 14, backgroundColor: color.sunken, minHeight: 76 },
+  weightValue: { ...type.mono, color: color.ink, fontSize: 26, lineHeight: 34, fontWeight: "800" },
+  weightUnit: { color: color.inkSoft, fontSize: 13, fontWeight: "600" },
+  weightEmpty: { marginTop: space.md, paddingTop: space.md, borderTopWidth: 1, borderTopColor: color.line },
+  weightHint: { color: color.inkFaint, fontSize: 11, lineHeight: 17, marginTop: 2 },
   records: { backgroundColor: color.surface, borderRadius: 20, padding: 14, borderWidth: 1, borderColor: color.line, ...shadow.card },
   recordTiles: { flexDirection: "row", gap: space.sm },
   recordTile: { flex: 1, minWidth: 0, borderRadius: 14, paddingVertical: 12, paddingHorizontal: 12, gap: 2 },
   recordCount: { fontSize: 22, lineHeight: 28, fontWeight: "800", marginTop: 4, ...type.mono },
   recordLabel: { color: color.inkSoft, fontSize: 11, lineHeight: 15, fontWeight: "700" },
-  recordsFoot: { flexDirection: "row", alignItems: "center", gap: space.md, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: color.line },
+  recordsFoot: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 56, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: color.line },
   recordsTitle: { ...type.label },
   recordsDetail: { ...type.small, marginTop: 1 },
   recordsGo: { width: 34, height: 34, borderRadius: 17, backgroundColor: color.ink, alignItems: "center", justifyContent: "center" },

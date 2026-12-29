@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
 import type { MealRecord, Profile } from "../types";
+import { buildBackgroundMealPlaceholderName } from "../meal-background";
 import { persistMedia } from "../storage";
 import { getAiSettingsVersion, isAiConfigured } from "../ai";
 import { applyEstimatedMealQuantities, buildMealReviewAnalysis, createEmptyMealReviewRow, createMealReviewRows, mealReviewConfirmationMessage, mergeReviewedQuantities, updateMealReviewRow, type MealReviewRow } from "../meal-review";
@@ -65,8 +66,11 @@ export function MealForm({
   session,
   onClose,
   onSave,
+  onSaveAndAnalyze,
+  requestAiConsent,
   onAnalyzePhoto,
   analyzeOnOpen = false,
+  completeOnOpen = false,
   onSaveCorrection,
 }: {
   initial?: MealRecord;
@@ -76,9 +80,13 @@ export function MealForm({
   session: FormSession;
   onClose: () => void;
   onSave: (draft: MealDraft, photoAnalysis?: PhotoAnalysisResult) => Promise<void>;
+  onSaveAndAnalyze?: (meal: MealDraft) => Promise<void>;
+  requestAiConsent?: (title: string, message: string, onConfirm: () => void) => void;
   onAnalyzePhoto: (meal: MealRecord, signal: AbortSignal) => Promise<PhotoAnalysisResult>;
   /** The saved-record entry point has already obtained consent to send. */
   analyzeOnOpen?: boolean;
+  /** Open the local portion editor after draft hydration; never sends an AI request. */
+  completeOnOpen?: boolean;
   onSaveCorrection: SaveNutritionCorrection;
 }) {
   const { color } = useTheme();
@@ -95,7 +103,8 @@ export function MealForm({
   const formRef = useRef(form);
   formRef.current = form;
   const [error, setError] = useState("");
-  const [nutritionEditing, setNutritionEditing] = useState(false);
+  const [quickSubmitting, setQuickSubmitting] = useState(false);
+  const [nutritionEditing, setNutritionEditing] = useState(completeOnOpen);
   const analysisDraft = form.analysisDraft;
   const photoAnalysis = analysisDraft.confirmed ?? undefined;
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -114,6 +123,7 @@ export function MealForm({
   const photoController = useRef<AbortController | undefined>(undefined);
   const photoGeneration = useRef(0);
   const startedOnOpen = useRef(false);
+  const completedOnOpen = useRef(false);
   const updateAnalysisDraft = (patch: Partial<MealAnalysisDraft>) => {
     const next = { ...formRef.current, analysisDraft: { ...formRef.current.analysisDraft, ...patch } };
     formRef.current = next;
@@ -156,6 +166,7 @@ export function MealForm({
     updateReviewDraft({ rows, pending: true });
   };
   const returnToMeal = () => {
+    if (!lifecycle.isIdle()) return;
     if (photoController.current) {
       cancelPhotoRequest();
       setReviewStatus("复核已取消，修改内容已保留。");
@@ -198,7 +209,7 @@ export function MealForm({
     applyEstimatedMealQuantities(profile, formRef.current.mealType, analysis, rows, {
       preserveExistingEstimates: formRef.current.analysisDraft.preserveEstimatedQuantities,
     });
-  const confirmReviewedAnalysis = (analysis: ReturnType<typeof buildMealReviewAnalysis>, note: string, rows = currentRows()) => {
+  const confirmReviewedAnalysis = (analysis: ReturnType<typeof buildMealReviewAnalysis>, note: string, rows = currentRows(), keepReviewOpen = false) => {
     if (!formRef.current.analysisDraft.preserveEstimatedQuantities) {
       analysis = withPortionAssumption(analysis, profile, formRef.current.mealType);
     } else {
@@ -216,12 +227,12 @@ export function MealForm({
     const result: PhotoAnalysisResult = {
       model: LOCAL_REVIEW_MODEL, createdAt: new Date().toISOString(), analysis,
     };
-    appendPhotoSnapshot(result);
     // Confirmation is the user's explicit instruction to apply the edited dishes,
     // including to older records whose previous title had no ownership marker.
     const next = { ...formRef.current, foodName: analysis.foodName, foodNameSource: 'analysis' as const,
       note, ...nutritionFieldsFromAnalysis(analysis), analysisDraft: {
         ...formRef.current.analysisDraft, confirmed: result, preserveEstimatedQuantities: true,
+        history: [...formRef.current.analysisDraft.history, photoAnalysisSnapshot(result)],
         review: { result, rows: createMealReviewRows(analysis), note, mainNote: note,
           status: mealReviewConfirmationMessage(analysis), pending: false },
       } };
@@ -229,11 +240,13 @@ export function MealForm({
     setForm(next);
     setReviewError("");
     setPhotoStatus(mealReviewConfirmationMessage(analysis));
-    setReviewOpen(false);
+    if (!keepReviewOpen) setReviewOpen(false);
+    return next;
   };
   const requestPhotoAnalysis = async (
     reviewedInput?: ReturnType<typeof buildMealReviewAnalysis>,
     confirmAfterReview = false,
+    saveAfterConfirmation = false,
   ) => {
     if (!draft.loaded || draft.readFailed || !lifecycle.isIdle() || photoController.current) return;
     const snapshot = formRef.current;
@@ -255,7 +268,7 @@ export function MealForm({
     const previousAnalysis = reviewedInput ?? snapshot.analysisDraft.confirmed?.analysis ?? latestAnalysis?.analysis;
     const previousRows = reviewedInput ? currentRows() : undefined;
     const preserveSavedQuantities = Boolean(previousAnalysis?.components?.length);
-    const confirmedNote = reviewedInput ? reviewNote.trim() : snapshot.note.trim();
+    const confirmedNote = reviewedInput ? (snapshot.analysisDraft.review?.note ?? snapshot.note).trim() : snapshot.note.trim();
     const generation = ++photoGeneration.current;
     const settingsVersion = getAiSettingsVersion();
     const controller = new AbortController();
@@ -301,7 +314,8 @@ export function MealForm({
         const analysis = buildMealReviewAnalysis(next.analysis, rows);
         const outcome = reviewRefreshOutcome(reviewedInput, next.analysis, analysis);
         if (outcome.kind === 'confirm') {
-          confirmReviewedAnalysis(analysis, confirmedNote, rows);
+          const confirmed = confirmReviewedAnalysis(analysis, confirmedNote, rows, saveAfterConfirmation);
+          if (saveAfterConfirmation) await submit(confirmed);
           return;
         }
         setReviewStatus(outcome.status);
@@ -334,17 +348,20 @@ export function MealForm({
       void requestPhotoAnalysis(analysis);
     } catch (e) { setReviewError(errorText(e)); }
   };
-  const acceptReview = () => {
-    if (!reviewResult || !lifecycle.isIdle() || photoController.current) return;
+  const acceptReview = (saveAfterConfirmation = false) => {
+    const currentReview = formRef.current.analysisDraft.review;
+    if (!currentReview || !lifecycle.isIdle() || photoController.current) return;
     try {
-      const rows = estimatedRows(reviewResult.analysis, currentRows());
-      const analysis = buildMealReviewAnalysis(reviewResult.analysis, rows);
+      const rows = estimatedRows(currentReview.result.analysis, currentReview.rows);
+      const analysis = buildMealReviewAnalysis(currentReview.result.analysis, rows);
       if (analysis.components?.some((component) => component.nutritionReferenceStale && component.userNutritionPer100g == null)) {
         appendPhotoSnapshot({ model: LOCAL_REVIEW_MODEL, createdAt: new Date().toISOString(), analysis });
-        void requestPhotoAnalysis(analysis, true);
+        void requestPhotoAnalysis(analysis, true, saveAfterConfirmation);
         return;
       }
-      confirmReviewedAnalysis(analysis, reviewNote.trim(), rows);
+      const confirmed = confirmReviewedAnalysis(analysis, currentReview.note.trim(), rows, saveAfterConfirmation);
+      // Pass the exact confirmed snapshot to save; React need not render first.
+      if (saveAfterConfirmation) void submit(confirmed);
     } catch (e) { setReviewError(errorText(e)); }
   };
   const editConfirmed = () => {
@@ -368,6 +385,16 @@ export function MealForm({
       setReviewOpen(true);
     } else editConfirmed();
   };
+  useEffect(() => {
+    if (!completeOnOpen || completedOnOpen.current || !draft.loaded || draft.readFailed || !lifecycle.isIdle()) return;
+    completedOnOpen.current = true;
+    const current = formRef.current.analysisDraft;
+    if (current.review?.pending || current.confirmed?.analysis.components?.length || latestAnalysis?.analysis.components?.length) {
+      openReview();
+    }
+    // Without dish references, the main form leads with editable nutrition.
+    // Do not create a review, change draft values, or request AI just by opening.
+  }, [completeOnOpen, draft.loaded, draft.readFailed]);
   const saveCorrection: SaveNutritionCorrection = async (mealId, revision, baseAnalysisId, analysis) => {
     await onSaveCorrection(mealId, revision, baseAnalysisId, analysis);
     if (!lifecycle.isActive()) return;
@@ -396,21 +423,23 @@ export function MealForm({
     }
     const generation = photoGeneration.current;
     const settingsVersion = getAiSettingsVersion();
-    confirmAction(
-      mealBeforePhotoUris(formRef.current).length ? "分析餐前照片？" : "分析这餐？",
-      "本次照片和必要餐食信息将发送到你选择的 AI 服务，用于识别菜品、估算每 100 g 营养，以及在修改菜品后更新营养参考。已有食用量仅按相同菜品和做法保留，确认保存后才更新本餐。服务可能收费，数据按供应商政策处理。",
-      "同意并分析",
-      () => {
-        if (generation === photoGeneration.current && settingsVersion === getAiSettingsVersion())
-          void requestPhotoAnalysis();
-      },
+    const message = "本次照片和必要餐食信息将发送到你选择的 AI 服务，用于识别菜品、估算每 100 g 营养，以及在修改菜品后更新营养参考。已有食用量仅按相同菜品和做法保留，确认保存后才更新本餐。服务可能收费，数据按供应商政策处理。";
+    const onConfirm = () => {
+      if (generation === photoGeneration.current && settingsVersion === getAiSettingsVersion())
+        void requestPhotoAnalysis();
+    };
+    if (requestAiConsent) requestAiConsent(
+      mealBeforePhotoUris(formRef.current).length ? "分析餐前照片？" : "分析这餐？", message, onConfirm,
+    );
+    else confirmAction(
+      mealBeforePhotoUris(formRef.current).length ? "分析餐前照片？" : "分析这餐？", message, "同意并分析", onConfirm,
     );
   };
   useEffect(() => {
-    if (!analyzeOnOpen || !draft.loaded || draft.readFailed || startedOnOpen.current) return;
+    if (completeOnOpen || !analyzeOnOpen || !draft.loaded || draft.readFailed || startedOnOpen.current) return;
     startedOnOpen.current = true;
     void requestPhotoAnalysis();
-  }, [analyzeOnOpen, draft.loaded, draft.readFailed]);
+  }, [analyzeOnOpen, completeOnOpen, draft.loaded, draft.readFailed]);
   const pick = async (camera: boolean) => {
     if (!draft.loaded) return;
     const available = MAX_MEAL_PHOTOS - mealBeforePhotoUris(formRef.current).length - (formRef.current.afterImageUri ? 1 : 0);
@@ -424,7 +453,6 @@ export function MealForm({
       cancelPhotoRequest();
       setPhotoStatus("照片分析已取消，已有照片和输入已保留。");
     }
-    let shouldAnalyze = false;
     try {
       const permission = camera
         ? await ImagePicker.requestCameraPermissionsAsync()
@@ -469,21 +497,72 @@ export function MealForm({
           return next;
         });
         await draft.persist();
-        shouldAnalyze = true;
       }
     } catch (e) {
       if (lifecycle.isActive()) setError(errorText(e));
     } finally {
       lifecycle.endOperation();
     }
-    if (shouldAnalyze) confirmPhotoAnalysis();
   };
-  const submit = async () => {
-    if (!draft.loaded || !lifecycle.beginSave()) return;
+  const saveAndAnalyze = () => {
+    if (!onSaveAndAnalyze || !isAiConfigured() || aiSettingsIssue || quickSubmitting
+      || !draft.loaded || draft.readFailed || !lifecycle.isIdle() || photoController.current) return;
+    const generation = photoGeneration.current;
+    const settingsVersion = getAiSettingsVersion();
+    const message = "照片和必要餐食信息将发送到你选择的 AI 服务，用于识别菜品并尝试自动估算食用量和营养；不适用时会保留待识别状态，之后可自行核对或补录。服务可能收费，数据按供应商政策处理。";
+    const confirmed = () => {
+      if (generation !== photoGeneration.current || settingsVersion !== getAiSettingsVersion()) return;
+      void (async () => {
+        if (!lifecycle.beginSave()) return;
+        setQuickSubmitting(true);
+        setError("");
+        try {
+          const snapshot = formRef.current;
+          const photoUris = mealBeforePhotoUris(snapshot);
+          if (!photoUris.length) throw new Error("请先添加餐前照片。");
+          const occurredAt = parseDateTime(snapshot.occurredAt);
+          const { estimate } = prepareMealAnalysisForSave(snapshot.analysisDraft, snapshot, initial);
+          await draft.persist();
+          if (!lifecycle.isActive()) return;
+          await onSaveAndAnalyze({
+            occurredAt,
+            mealType: snapshot.mealType,
+            foodName: snapshot.foodName.trim() || buildBackgroundMealPlaceholderName(snapshot.mealType),
+            foodNameSource: snapshot.foodName.trim() ? (snapshot.foodNameSource === 'analysis' ? 'analysis' : 'user') : 'analysis',
+            portion: snapshot.portion.trim(),
+            note: snapshot.note.trim(),
+            imageUri: photoUris[0],
+            beforeImageUris: photoUris,
+            afterImageUri: snapshot.afterImageUri,
+            remaining: snapshot.remaining.trim() || undefined,
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            source: "photo",
+            estimate,
+            estimateStatus: estimate ? "estimated" : "unknown",
+          });
+          if (!lifecycle.isActive()) return;
+          await draft.finish().catch((e) => {
+            if (lifecycle.isActive()) notify("记录已保存", `草稿清理失败：${errorText(e)}`);
+          });
+          if (lifecycle.isActive()) onClose();
+        } catch (e) {
+          if (lifecycle.isActive()) setError(errorText(e));
+        } finally {
+          if (lifecycle.isActive()) setQuickSubmitting(false);
+          lifecycle.endOperation();
+        }
+      })();
+    };
+    if (requestAiConsent) requestAiConsent("保存并后台识别？", message, confirmed);
+    else confirmAction("保存并后台识别？", message, "同意并保存", confirmed);
+  };
+  const submit = async (confirmedSnapshot?: MealState) => {
+    if (!draft.loaded || draft.readFailed || (!confirmedSnapshot && photoController.current) || !lifecycle.beginSave()) return;
     cancelPhotoRequest();
     setError("");
+    if (confirmedSnapshot) setReviewError("");
     try {
-      const snapshot = formRef.current;
+      const snapshot = confirmedSnapshot ?? formRef.current;
       const photoUris = mealBeforePhotoUris(snapshot);
       if (!snapshot.foodName.trim() && !photoUris.length)
         throw new Error("请填写食物名称；没有照片也可以手动记录。");
@@ -518,17 +597,24 @@ export function MealForm({
         });
       if (lifecycle.isActive()) onClose();
     } catch (e) {
-      if (lifecycle.isActive()) setError(errorText(e));
+      if (lifecycle.isActive()) {
+        if (confirmedSnapshot) setReviewError(errorText(e));
+        else setError(errorText(e));
+      }
     } finally {
       lifecycle.endOperation();
     }
   };
   let reviewPreview = null;
+  let reviewPreviewHint = "";
   if (reviewResult) {
-    try { reviewPreview = buildMealReviewAnalysis(reviewResult.analysis, reviewRows); } catch { /* Incomplete numeric drafts stay editable. */ }
+    try { reviewPreview = buildMealReviewAnalysis(reviewResult.analysis, reviewRows); }
+    catch (e) { reviewPreviewHint = `暂无法计算预览：${errorText(e)}`; }
   }
   const portionReference = estimateMealPortion(profile, form.mealType, reviewPreview);
+  const reviewPreviewFields = reviewPreview ? nutritionFieldsFromAnalysis(reviewPreview) : null;
   const confirmedAnalysis = photoAnalysis?.analysis ?? latestAnalysis?.analysis;
+  const completionNeedsNutrition = completeOnOpen && !confirmedAnalysis?.components?.length && !analysisDraft.review?.pending;
   const showNutritionSummary = Boolean(confirmedAnalysis?.components?.length) && !nutritionEditing;
   let nutritionRanges: MealNutritionRanges | null = null;
   let nutritionIncomplete = false;
@@ -538,12 +624,98 @@ export function MealForm({
   const isTodayRecord = recordDateText === today();
   const visiblePhotoStatus = photoStatus || (analysisDraft.review?.pending ? "识别结果待确认。"
     : photoAnalysis ? mealReviewConfirmationMessage(photoAnalysis.analysis) : "");
+  const autoEstimated = latestAnalysis?.model === LOCAL_REVIEW_MODEL
+    && latestAnalysis.analysis.components?.some((component) => component.userQuantity?.origin === 'estimated');
+  const showQuickAiPanel = beforePhotos.length > 0 && !photoAnalysis && !analysisDraft.review?.pending
+    && !photoBusy && (!initial || !latestAnalysis);
+  const quickAiReady = Boolean(onSaveAndAnalyze && isAiConfigured() && !aiSettingsIssue);
+  const noteField = <Field
+    label="备注（可选）"
+    value={form.note}
+    onChangeText={(value) => update({ note: value })}
+    placeholder={showQuickAiPanel ? "顺手补一句更准，例如：米饭吃了一半、少油、去皮鸡腿（选填）" : "补充你知道的信息"}
+    multiline
+  />;
+  const quickAiPanel = showQuickAiPanel ? <View testID="meal-quick-ai-panel" style={st.quickAiPanel}>
+    <Text style={st.quickAiTitle}>拍完就走 · 一句话描述（选填）</Text>
+    <Text style={st.quickAiHint}>{quickAiReady ? "顺手补充吃了一半、少油或去皮等信息，点下方按钮立刻保存并在后台自动估算入账。" : "配置 AI 后支持拍照自动后台估算，目前可直接点击右上角保存。"}</Text>
+    {noteField}
+    <View style={st.quickAiActions}>
+      <Pressable testID="meal-save-and-analyze" accessibilityRole="button" accessibilityLabel="保存并后台识别"
+        disabled={!quickAiReady || quickSubmitting || !draft.loaded || draft.readFailed || !lifecycle.isIdle()}
+        accessibilityState={{ disabled: !quickAiReady || quickSubmitting || !draft.loaded || draft.readFailed || !lifecycle.isIdle() }}
+        onPress={saveAndAnalyze} style={({ pressed }) => [st.quickAiPrimary, pressed && base.pressed,
+          (!quickAiReady || quickSubmitting || !lifecycle.isIdle()) && base.dim]}>
+        <Ionicons name="sparkles-outline" size={17} color={color.onMeal} />
+        <Text style={st.quickAiPrimaryText}>{quickSubmitting ? "正在保存…" : "保存并后台识别"}</Text>
+      </Pressable>
+      <Pressable testID="meal-analyze-now" accessibilityRole="button" accessibilityLabel="原地识别并核对"
+        disabled={photoBusy || !lifecycle.isIdle() || !draft.loaded || draft.readFailed}
+        onPress={confirmPhotoAnalysis} style={({ pressed }) => [st.quickAiSecondary, pressed && base.pressed]}>
+        <Text style={st.quickAiSecondaryText}>原地识别并核对</Text>
+      </Pressable>
+    </View>
+  </View> : null;
+  const nutritionSection = (
+    <View style={st.manual}>
+      <View testID="meal-nutrition-header" style={st.nutritionHeader}>
+        <Text style={st.nutritionTitle}>营养值（可选）</Text>
+        <View style={st.nutritionActions}>
+          {Boolean(confirmedAnalysis?.components?.length) && <Pressable
+            testID="meal-edit-portions" accessibilityRole="button" accessibilityLabel="修改本餐食用量"
+            disabled={photoBusy || !lifecycle.isIdle()}
+            accessibilityState={{ disabled: photoBusy || !lifecycle.isIdle() }}
+            onPress={openReview}
+            style={({ pressed }) => [st.nutritionAction, pressed && base.pressed, (photoBusy || !lifecycle.isIdle()) && base.dim]}
+          >
+            <Ionicons name="create-outline" size={16} color={color.mealText} />
+            <Text style={st.nutritionActionText}>修改本餐食用量</Text>
+          </Pressable>}
+          {Boolean(confirmedAnalysis?.components?.length) && <Pressable
+            testID="meal-edit-nutrients" accessibilityRole="button"
+            accessibilityLabel={nutritionEditing ? '完成修改营养值' : '修改营养值'}
+            onPress={() => setNutritionEditing((value) => !value)}
+            style={({ pressed }) => [st.nutritionAction, pressed && base.pressed]}
+          >
+            <Ionicons name={nutritionEditing ? "checkmark-outline" : "create-outline"} size={16} color={color.mealText} />
+            <Text style={st.nutritionActionText}>{nutritionEditing ? "完成" : "修改营养值"}</Text>
+          </Pressable>}
+        </View>
+      </View>
+      {showNutritionSummary ? <>
+        {autoEstimated && <Text testID="meal-auto-estimated-hint" style={st.nutritionHelp}>AI 已按当前资料自动估算食用量，点「修改本餐食用量」可随时微调。</Text>}
+        <Text style={st.nutritionHelp}>按当前菜品营养参考和食用量估算；范围反映营养参考的不确定性。</Text>
+        {nutritionIncomplete && <Text style={st.nutritionIncomplete}>营养值格式无效，请点击“修改营养值”检查已填写的项目。</Text>}
+        <View testID="meal-nutrition-summary" style={st.nutritionSummary}>
+          {nutritionRows.map(([key, label, unit]) => {
+            const display = nutritionEstimateText(nutritionRanges?.[key] ?? null, key);
+            return <View key={key} testID={`meal-nutrition-${key}`} style={st.nutritionSummaryItem}>
+              <Text style={st.nutritionSummaryLabel}>{label}</Text>
+              <Text style={st.nutritionSummaryValue}>{display.estimate}<Text style={st.nutritionSummaryUnit}> {unit}</Text></Text>
+              {display.range ? <Text style={st.nutritionSummaryRange}>估算范围 {display.range} {unit}</Text>
+                : <Text style={st.nutritionSummaryRange}>{display.estimate === '未知' ? '未填写' : '范围未展开'}</Text>}
+            </View>;
+          })}
+        </View>
+      </> : <>
+        <Text style={st.nutritionHelp}>各项可单独填写数值或区间（如 450～550）；未填项不计入汇总。</Text>
+        <View style={st.two}>
+          <Field label="热量 kcal" value={form.calories} onChangeText={(value) => update({ calories: value })} placeholder="例如 500 或 450～550" />
+          <Field label="蛋白质 g" value={form.protein} onChangeText={(value) => update({ protein: value })} placeholder="例如 20 或 18～22" />
+        </View>
+        <View style={st.two}>
+          <Field label="碳水 g" value={form.carbs} onChangeText={(value) => update({ carbs: value })} placeholder="例如 60 或 55～65" />
+          <Field label="脂肪 g" value={form.fat} onChangeText={(value) => update({ fat: value })} placeholder="例如 15 或 12～18" />
+        </View>
+      </>}
+    </View>
+  );
   if (reviewOpen && reviewResult) return <MealReviewPage
-    rows={reviewRows} note={reviewNote} status={reviewStatus} error={reviewError} busy={photoBusy}
-    startedAt={photoStartedAt} preview={reviewPreview}
+    rows={reviewRows} note={reviewNote} status={reviewStatus} error={reviewError} busy={photoBusy || lifecycle.saving || lifecycle.closing}
+    saving={lifecycle.saving} startedAt={photoStartedAt} preview={reviewPreview} previewHint={reviewPreviewHint}
     portionReference={portionReference}
     preservePortions={analysisDraft.preserveEstimatedQuantities}
-    onChange={(id, patch) => { if (!photoBusy) {
+    onChange={(id, patch) => { if (!photoBusy && lifecycle.isIdle()) {
       setReviewError("");
       const current = currentRows().find((row) => row.id === id);
       if (current && ((patch.label !== undefined && patch.label.trim() !== current.label.trim())
@@ -559,7 +731,8 @@ export function MealForm({
       setPreserveQuantities(false);
       setRows(estimatedRows(reviewResult.analysis, currentRows().filter((row) => row.id !== id)));
     }}
-    onBack={returnToMeal} onReview={reviewWithAi} onConfirm={acceptReview}
+    onBack={returnToMeal} onReview={reviewWithAi} onConfirm={() => acceptReview()}
+    onConfirmAndSave={() => acceptReview(true)}
     onCancel={() => { cancelPhotoRequest(); setReviewStatus("复核已取消，修改内容已保留。"); }}
     onClearError={() => setReviewError("")}
   />;
@@ -573,7 +746,7 @@ export function MealForm({
       }}
       saving={lifecycle.saving}
       closing={lifecycle.closing}
-      disabled={lifecycle.busy || !draft.loaded || draft.readFailed}
+      disabled={photoBusy || lifecycle.busy || !draft.loaded || draft.readFailed}
     >
       <>
         <DraftStatus saved={draft.saved} error={draft.draftError} />
@@ -581,6 +754,40 @@ export function MealForm({
         {Boolean(error) && (
           <Banner text={error} danger onClose={() => setError("")} />
         )}
+        {completionNeedsNutrition && <View testID="meal-completion-nutrition">
+          <Text style={st.pendingTitle}>补录本餐营养</Text>
+          <Text style={st.nutritionHelp}>暂无可核对的菜品，直接填写已知的营养值即可保存；未知项可留空。</Text>
+          {nutritionSection}
+        </View>}
+        {analysisDraft.review?.pending && reviewResult && !photoBusy && <View testID="meal-pending-analysis" style={st.pendingPanel}>
+          <View style={st.pendingHeader}>
+            <Ionicons name="sparkles-outline" size={18} color={color.mealText} />
+            <Text style={st.pendingTitle}>AI 结果待确认</Text>
+          </View>
+          <Text testID="meal-pending-names" style={st.pendingNames}>{reviewRows.map((row) => row.label.trim() || "待确认菜品").join("、") || reviewResult.analysis.foodName || "待确认菜品"}</Text>
+          <Text style={st.nutritionHelp}>以下为当前食用量的预览，确认填入后才应用到本餐。</Text>
+          <View testID="meal-pending-nutrition" style={st.pendingNutrition}>
+            {nutritionRows.map(([key, label, unit]) => <View key={key} style={st.pendingNutrient}>
+              <Text style={st.pendingNutrientLabel}>{label}</Text>
+              <Text style={st.pendingNutrientValue}>{reviewPreviewFields?.[key] ? `${reviewPreviewFields[key]} ${unit}` : "—"}</Text>
+            </View>)}
+          </View>
+          {reviewPreviewHint || !reviewPreview?.calories ? <Text style={st.pendingHint}>{reviewPreviewHint || "食用量或营养参考未补全，请去核对明细；未知项不计入。"}</Text> : null}
+          {reviewPreview?.coverage?.missingQuantityLabels?.length ? <Text style={st.pendingHint}>未计入菜品：{reviewPreview.coverage.missingQuantityLabels.join("、")}</Text> : null}
+          {reviewPreview?.coverage?.unknownNutritionLabels?.length ? <Text style={st.pendingHint}>营养值未知：{reviewPreview.coverage.unknownNutritionLabels.join("、")}</Text> : null}
+          <View style={st.pendingActions}>
+            <Pressable accessibilityRole="button" accessibilityLabel="直接填入本餐" disabled={!lifecycle.isIdle()}
+              onPress={() => { openReview(); acceptReview(); }}
+              style={({ pressed }) => [st.pendingPrimary, pressed && base.pressed]}>
+              <Text style={st.pendingPrimaryText}>直接填入本餐</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="去核对明细" disabled={!lifecycle.isIdle()} onPress={openReview}
+              style={({ pressed }) => [st.pendingSecondary, pressed && base.pressed]}>
+              <Text style={st.pendingSecondaryText}>去核对明细</Text>
+              <Ionicons name="arrow-forward" size={16} color={color.mealText} />
+            </Pressable>
+          </View>
+        </View>}
         {beforePhotos.length ? (
           <View testID="meal-before-photos">
             {beforePhotos.map((uri, index) => <MediaPreview
@@ -603,6 +810,7 @@ export function MealForm({
             <View style={st.captureRow}>
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="拍照"
                 disabled={!draft.loaded || !lifecycle.isIdle()}
                 style={({ pressed }) => [st.captureMain, pressed && base.pressed]}
                 onPress={() => {
@@ -614,6 +822,7 @@ export function MealForm({
               </Pressable>
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="选择照片"
                 disabled={!draft.loaded || !lifecycle.isIdle()}
                 style={({ pressed }) => [st.captureAlt, pressed && base.pressed]}
                 onPress={() => {
@@ -626,6 +835,7 @@ export function MealForm({
             </View>
           </View>
         )}
+        {quickAiPanel}
         {beforePhotos.length > 0 && (
           <View style={st.photoTools}>
             <SmallButton icon="sparkles-outline" label="重新识别照片" disabled={photoBusy || !lifecycle.isIdle()}
@@ -695,64 +905,8 @@ export function MealForm({
             <Text style={st.dateHintActionText}>改为现在</Text>
           </Pressable>
         </View>}
-        <View style={st.manual}>
-          <View testID="meal-nutrition-header" style={st.nutritionHeader}>
-            <Text style={st.nutritionTitle}>营养值（可选）</Text>
-            <View style={st.nutritionActions}>
-              {Boolean(confirmedAnalysis?.components?.length) && <Pressable
-                testID="meal-edit-portions" accessibilityRole="button" accessibilityLabel="修改本餐食用量"
-                disabled={photoBusy || !lifecycle.isIdle()}
-                accessibilityState={{ disabled: photoBusy || !lifecycle.isIdle() }}
-                onPress={openReview}
-                style={({ pressed }) => [st.nutritionAction, pressed && base.pressed, (photoBusy || !lifecycle.isIdle()) && base.dim]}
-              >
-                <Ionicons name="create-outline" size={16} color={color.mealText} />
-                <Text style={st.nutritionActionText}>修改本餐食用量</Text>
-              </Pressable>}
-              {Boolean(confirmedAnalysis?.components?.length) && <Pressable
-                testID="meal-edit-nutrients" accessibilityRole="button"
-                accessibilityLabel={nutritionEditing ? '完成修改营养值' : '修改营养值'}
-                onPress={() => setNutritionEditing((value) => !value)}
-                style={({ pressed }) => [st.nutritionAction, pressed && base.pressed]}
-              >
-                <Ionicons name={nutritionEditing ? "checkmark-outline" : "create-outline"} size={16} color={color.mealText} />
-                <Text style={st.nutritionActionText}>{nutritionEditing ? "完成" : "修改营养值"}</Text>
-              </Pressable>}
-            </View>
-          </View>
-          {showNutritionSummary ? <>
-            <Text style={st.nutritionHelp}>按当前菜品营养参考和食用量估算；范围反映营养参考的不确定性。</Text>
-            {nutritionIncomplete && <Text style={st.nutritionIncomplete}>营养值格式无效，请点击“修改营养值”检查已填写的项目。</Text>}
-            <View testID="meal-nutrition-summary" style={st.nutritionSummary}>
-              {nutritionRows.map(([key, label, unit]) => {
-                const display = nutritionEstimateText(nutritionRanges?.[key] ?? null, key);
-                return <View key={key} testID={`meal-nutrition-${key}`} style={st.nutritionSummaryItem}>
-                  <Text style={st.nutritionSummaryLabel}>{label}</Text>
-                  <Text style={st.nutritionSummaryValue}>{display.estimate}<Text style={st.nutritionSummaryUnit}> {unit}</Text></Text>
-                  {display.range ? <Text style={st.nutritionSummaryRange}>估算范围 {display.range} {unit}</Text>
-                    : <Text style={st.nutritionSummaryRange}>{display.estimate === '未知' ? '未填写' : '范围未展开'}</Text>}
-                </View>;
-              })}
-            </View>
-          </> : <>
-            <Text style={st.nutritionHelp}>各项可单独填写数值或区间（如 450～550）；未填项不计入汇总。</Text>
-            <View style={st.two}>
-              <Field label="热量 kcal" value={form.calories} onChangeText={(value) => update({ calories: value })} placeholder="例如 500 或 450～550" />
-              <Field label="蛋白质 g" value={form.protein} onChangeText={(value) => update({ protein: value })} placeholder="例如 20 或 18～22" />
-            </View>
-            <View style={st.two}>
-              <Field label="碳水 g" value={form.carbs} onChangeText={(value) => update({ carbs: value })} placeholder="例如 60 或 55～65" />
-              <Field label="脂肪 g" value={form.fat} onChangeText={(value) => update({ fat: value })} placeholder="例如 15 或 12～18" />
-            </View>
-          </>}
-        </View>
-        <Field
-          label="备注（可选）"
-          value={form.note}
-          onChangeText={(value) => update({ note: value })}
-          placeholder="补充你知道的信息"
-          multiline
-        />
+        {!completionNeedsNutrition && nutritionSection}
+        {!showQuickAiPanel && noteField}
         {initial && !photoAnalysis && <MealAnalysisList meal={initial} onSaveCorrection={saveCorrection} />}
         {!beforePhotos.length && reviewResult && <SmallButton icon="reader-outline" label="查看识别结果" disabled={photoBusy}
           onPress={openReview} />}
@@ -794,6 +948,31 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   },
   captureAltText: { color: color.ink, fontSize: 14.5, fontWeight: "800" },
   photoTools: { flexDirection: "row", flexWrap: "wrap", columnGap: space.sm },
+  quickAiPanel: { padding: space.lg, marginBottom: space.lg, borderRadius: radius.block, backgroundColor: color.mealTint,
+    borderWidth: 1, borderColor: color.mealBorder, borderTopWidth: 3, borderTopColor: color.meal },
+  quickAiTitle: { ...type.heading, color: color.mealText },
+  quickAiHint: { ...type.bodySoft, marginTop: space.xs },
+  quickAiActions: { gap: space.sm, marginTop: space.md },
+  quickAiPrimary: { minHeight: 48, borderRadius: radius.pill, backgroundColor: color.meal, flexDirection: "row",
+    alignItems: "center", justifyContent: "center", gap: space.xs },
+  quickAiPrimaryText: { ...type.label, color: color.onMeal },
+  quickAiSecondary: { minHeight: 44, borderRadius: radius.pill, borderWidth: 1, borderColor: color.meal,
+    alignItems: "center", justifyContent: "center" },
+  quickAiSecondaryText: { ...type.label, color: color.mealText },
+  pendingPanel: { padding: space.lg, marginBottom: space.xl, borderRadius: radius.block, backgroundColor: color.mealTint, borderWidth: 1, borderColor: color.mealBorder, borderTopWidth: 3, borderTopColor: color.meal },
+  pendingHeader: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  pendingTitle: { ...type.heading, color: color.mealText },
+  pendingNames: { ...type.heading, marginTop: space.sm, marginBottom: space.xs },
+  pendingNutrition: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+  pendingNutrient: { flexGrow: 1, flexBasis: "44%", minWidth: 0, paddingVertical: space.sm },
+  pendingNutrientLabel: { ...type.small },
+  pendingNutrientValue: { ...type.label, ...type.mono, marginTop: 2 },
+  pendingHint: { ...type.small, color: color.mealText, marginTop: space.sm },
+  pendingActions: { flexDirection: "row", gap: space.sm, marginTop: space.lg },
+  pendingPrimary: { flex: 1, minHeight: 44, paddingHorizontal: space.sm, borderRadius: radius.pill, backgroundColor: color.meal, alignItems: "center", justifyContent: "center" },
+  pendingPrimaryText: { ...type.label, color: color.onMeal },
+  pendingSecondary: { flex: 1, minHeight: 44, paddingHorizontal: space.sm, borderRadius: radius.pill, borderWidth: 1, borderColor: color.meal, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs },
+  pendingSecondaryText: { ...type.label, color: color.mealText },
   photoPanel: {
     borderLeftWidth: 3, borderColor: color.meal, paddingLeft: space.md, marginBottom: space.xl,
   },

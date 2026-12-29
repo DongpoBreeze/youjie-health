@@ -4,7 +4,7 @@ import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
 import type { ExerciseSet, ExerciseTemplate, TrainingExercise, TrainingRecord, WorkoutTemplate } from "../types";
 import { persistMedia } from "../storage";
-import { trainingAdvice, trainingExercises } from "../domain";
+import { exerciseProgressionAdvice, previousExercisePerformance, sessionProgressionSummary, trainingExercises } from "../domain";
 import { compatibleDraft, type FormSession, useFormDraft, useFormSession } from "./useFormDraft";
 import { Banner, Choice, DraftStatus, Field, Note, Sheet, VideoAttachment, useBaseStyles } from "./components";
 import { errorText, localDateTime, notify, parseDateTime } from "./format";
@@ -16,7 +16,12 @@ import type { DraftKey, TrainingDraft } from "./app-types";
 
 // `id` is a render key only; it is never copied into the saved record.
 type SetState = { id: string; reps: string; weight: string; unit: "kg" | "lb"; warmup: boolean };
-type BlockState = { id: string; name: string; sets: SetState[] };
+type ProgressionFields = Pick<TrainingExercise, "weightBasis" | "targetSets" | "targetMin" | "targetMax" | "increment">;
+type BlockPlan = {
+  name: string; unit: SetState["unit"]; weightBasis: NonNullable<TrainingExercise["weightBasis"]> | "";
+  targetSets: string; targetMin: string; targetMax: string; increment: string;
+};
+type BlockState = { id: string; name: string; sets: SetState[]; plan: BlockPlan };
 type TrainingState = {
   occurredAt: string;
   mode: "strength" | "cardio";
@@ -39,12 +44,26 @@ type TrainingState = {
 const MAX_SETS = 30;
 const MAX_EXERCISES = 20;
 const DEFAULT_SETS = 3;
-const builtInExerciseNames = ["深蹲", "卧推", "硬拉", "肩推", "划船", "引体向上", "弓步蹲", "腿举"];
+const builtInExerciseNames = [
+  "深蹲", "卧推", "硬拉", "肩推", "划船", "引体向上", "弓步蹲", "腿举",
+  "俯卧撑", "卷腹", "双杠臂屈伸", "仰卧起坐", "波比跳", "深蹲跳", "平板支撑", "臀桥", "提踵", "登山跑",
+];
+const defaultBodyweightExercises = new Set([
+  "引体向上", "俯卧撑", "卷腹", "双杠臂屈伸", "仰卧起坐", "波比跳", "深蹲跳",
+]);
+export function isDefaultBodyweightExercise(name: string): boolean {
+  return defaultBodyweightExercises.has(exerciseKey(name));
+}
 let rowSeq = 0;
 const rowId = () => `row-${++rowSeq}`;
+const exerciseKey = (name: string) => name.trim().toLocaleLowerCase();
 const emptySet = (unit: SetState["unit"] = "kg"): SetState => ({ id: rowId(), reps: "", weight: "", unit, warmup: false });
+const blockPlan = (name = "", unit: SetState["unit"] = "kg", fields: ProgressionFields = {}): BlockPlan => ({
+  name, unit, weightBasis: fields.weightBasis ?? "", targetSets: String(fields.targetSets ?? ""),
+  targetMin: String(fields.targetMin ?? ""), targetMax: String(fields.targetMax ?? ""), increment: String(fields.increment ?? ""),
+});
 const emptyBlock = (unit: SetState["unit"] = "kg", name = "", count = DEFAULT_SETS): BlockState =>
-  ({ id: rowId(), name, sets: Array.from({ length: count }, () => emptySet(unit)) });
+  ({ id: rowId(), name, sets: Array.from({ length: count }, () => emptySet(unit)), plan: blockPlan() });
 const toSetState = (set: ExerciseSet): SetState =>
   ({ id: rowId(), reps: String(set.reps), weight: String(set.weight), unit: set.unit, warmup: Boolean(set.isWarmup) });
 const sessionTitle = (initial: TrainingRecord, exercises: TrainingExercise[]) => {
@@ -70,6 +89,7 @@ const trainingState = (initial?: TrainingRecord): TrainingState => {
           id: rowId(),
           name: item.name,
           sets: item.sets.length ? item.sets.map(toSetState) : [emptySet()],
+          plan: blockPlan(item.name, item.sets[0]?.unit, item),
         }))
       : [emptyBlock()],
     note: initial?.note ?? "",
@@ -104,13 +124,65 @@ export function restoreTrainingDraft(value: unknown, reference: TrainingState): 
   if (!compatibleDraft(reference, draft))
     throw new Error("草稿字段不兼容，当前表单保留原始记录内容");
   // Drafts saved before rows carried ids get fresh ones.
-  if (Array.isArray(draft.blocks))
-    draft.blocks = (draft.blocks as Array<Partial<BlockState>>).map((block) => ({
-      ...block,
-      id: rowId(),
-      sets: (block.sets ?? []).map((set) => ({ ...set, id: rowId() })),
-    }));
+  if (Array.isArray(draft.blocks)) {
+    draft.blocks = (draft.blocks as Array<Partial<BlockState>>).map((block) => {
+      const previousPlan = reference.blocks.find((item) => exerciseKey(item.name) === exerciseKey(block.name ?? ""))?.plan;
+      return {
+        ...block, id: rowId(), sets: (block.sets ?? []).map((set) => ({ ...set, id: rowId() })),
+        plan: { ...blockPlan(), ...previousPlan, ...block.plan },
+      };
+    });
+  }
   return draft as Partial<TrainingState>;
+}
+
+function progressionTargets(values: string[]) {
+  const nums = values.map((value) => value.trim() ? Number(value) : undefined);
+  if (nums.some((value) => value !== undefined && (!Number.isFinite(value) || value <= 0)))
+    throw new Error("训练目标必须是大于 0 的数字。");
+  if (nums.slice(0, 3).some((value) => value !== undefined && !Number.isInteger(value)))
+    throw new Error("目标组数和目标次数需要是整数。");
+  if (nums[1] !== undefined && nums[2] !== undefined && nums[1] > nums[2])
+    throw new Error("目标次数下限不能大于上限。");
+  return nums;
+}
+
+// Keep legacy record-level targets until a block's plan is explicitly changed.
+function resolvedBlockPlan(form: TrainingState, block: BlockState): BlockPlan {
+  const unit = block.sets[0]?.unit ?? "kg";
+  const matches = exerciseKey(block.plan.name) === exerciseKey(block.name);
+  const plan = matches ? block.plan : blockPlan(block.name, unit);
+  return {
+    ...plan, name: block.name, unit, weightBasis: plan.weightBasis || (matches ? form.basis : "total"),
+    targetSets: plan.targetSets || (matches ? form.targetSets : ""),
+    targetMin: plan.targetMin || (matches ? form.targetMin : ""),
+    targetMax: plan.targetMax || (matches ? form.targetMax : ""),
+    increment: plan.unit === unit ? plan.increment || (matches ? form.increment : "") : "",
+  };
+}
+
+function blockProgression(block: BlockState): ProgressionFields {
+  const plan = block.plan;
+  if (!plan.name || exerciseKey(plan.name) !== exerciseKey(block.name)) return {};
+  const [targetSets, targetMin, targetMax, increment] = progressionTargets([
+    plan.targetSets, plan.targetMin, plan.targetMax, plan.unit === block.sets[0]?.unit ? plan.increment : "",
+  ]);
+  const weightBasis = plan.weightBasis;
+  return {
+    ...(weightBasis === "total" || weightBasis === "per-hand" || weightBasis === "bodyweight" ? { weightBasis } : {}),
+    ...(targetSets !== undefined ? { targetSets } : {}), ...(targetMin !== undefined ? { targetMin } : {}),
+    ...(targetMax !== undefined ? { targetMax } : {}), ...(increment !== undefined ? { increment } : {}),
+  };
+}
+
+function validPreviewSets(block: BlockState, basis: BlockPlan["weightBasis"]): ExerciseSet[] {
+  return block.sets.flatMap((set) => {
+    const reps = Number(set.reps);
+    const weight = basis === "bodyweight" ? 0 : Number(set.weight);
+    return set.reps.trim() && (basis === "bodyweight" || set.weight.trim())
+      && Number.isInteger(reps) && reps > 0 && Number.isFinite(weight) && weight >= 0
+      ? [{ reps, weight, unit: set.unit, isWarmup: set.warmup }] : [];
+  });
 }
 
 const round = (value: number) => Math.round(value * 10) / 10;
@@ -158,6 +230,7 @@ export function TrainingForm({
   const [templateMessage, setTemplateMessage] = useState("");
   const [pickerOpen, setPickerOpen] = useState<number | null>(null);
   const [detailOpen, setDetailOpen] = useState<number | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const lifecycle = useFormSession(session, {
     onClose,
     beforeClose: formDraft.persist,
@@ -176,6 +249,27 @@ export function TrainingForm({
   };
   const updateSet = (index: number, setIndex: number, patch: Partial<SetState>) =>
     updateBlock(index, (block) => ({ ...block, sets: block.sets.map((set, item) => item === setIndex ? { ...set, ...patch } : set) }));
+  const updatePlan = (index: number, patch: Partial<BlockPlan>) => {
+    if (!lifecycle.isIdle()) return;
+    setForm((current) => ({
+      ...current,
+      // Materialize inherited targets first so clearing one action cannot restore legacy values.
+      basis: "total", targetSets: "", targetMin: "", targetMax: "", increment: "",
+      blocks: current.blocks.map((block, item) => {
+        const previousPlan = resolvedBlockPlan(current, block);
+        const plan = { ...previousPlan, ...(item === index ? patch : {}) };
+        if (item !== index || patch.weightBasis === undefined) return { ...block, plan };
+        if (patch.weightBasis === "bodyweight") {
+          return { ...block, plan, sets: block.sets.map((set) => ({ ...set, weight: "0" })) };
+        }
+        const wasBodyweight = previousPlan.weightBasis === "bodyweight";
+        const allZero = block.sets.every((set) => set.weight.trim() === "0");
+        return wasBodyweight && allZero
+          ? { ...block, plan, sets: block.sets.map((set) => ({ ...set, weight: "" })) }
+          : { ...block, plan };
+      }),
+    }));
+  };
   const setSetCount = (index: number, count: number) => {
     const block = form.blocks[index];
     const next = Math.max(1, Math.min(MAX_SETS, count));
@@ -193,14 +287,20 @@ export function TrainingForm({
     if (form.blocks.length >= MAX_EXERCISES) return;
     animateLayout();
     const unit = form.blocks.at(-1)?.sets[0]?.unit ?? "kg";
-    update({ blocks: [...form.blocks, emptyBlock(unit)] });
+    update({
+      blocks: [...form.blocks.map((block) => ({ ...block, plan: resolvedBlockPlan(form, block) })), emptyBlock(unit)],
+      basis: "total", targetSets: "", targetMin: "", targetMax: "", increment: "",
+    });
     setPickerOpen(form.blocks.length);
     setDetailOpen(null);
   };
   const removeBlock = (index: number) => {
     if (form.blocks.length <= 1) return;
     animateLayout();
-    update({ blocks: form.blocks.filter((_, item) => item !== index) });
+    update({
+      blocks: form.blocks.filter((_, item) => item !== index).map((block) => ({ ...block, plan: resolvedBlockPlan(form, block) })),
+      basis: "total", targetSets: "", targetMin: "", targetMax: "", increment: "",
+    });
     setPickerOpen(null);
     setDetailOpen(null);
   };
@@ -209,27 +309,24 @@ export function TrainingForm({
     ...exerciseTemplates.map((item) => item.name),
     ...builtInExerciseNames,
   ])];
-  // The most recent strength performance per exercise name, shown as a hint.
-  const lastByName = new Map<string, ExerciseSet[]>();
-  [...history]
-    .filter((record) => record.id !== initial?.id && record.mode !== "cardio")
-    .sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt))
-    .forEach((record) => trainingExercises(record).forEach((item) => {
-      const work = item.sets.filter((set) => !set.isWarmup);
-      if (work.length) lastByName.set(item.name.trim(), work);
-    }));
+  let before = "";
+  try { before = parseDateTime(form.occurredAt); } catch { /* Don't compare against an invalid date. */ }
   const lastText = (name: string) => {
-    const sets = lastByName.get(name.trim());
+    const previous = before ? previousExercisePerformance(name, before, initial?.id, history) : undefined;
+    const sets = previous?.sets;
     if (!sets?.length) return "";
     const first = sets[0];
-    const same = sets.every((set) => set.reps === first.reps && set.weight === first.weight);
+    const same = sets.every((set) => set.reps === first.reps && set.weight === first.weight && set.unit === first.unit);
+    const load = (set: ExerciseSet) => previous?.weightBasis === "bodyweight" ? "自重"
+      : `${set.weight} ${set.unit}${previous?.weightBasis === "per-hand" ? "（单手）" : ""}`;
     return same
-      ? `上次 ${sets.length}×${first.reps}${first.weight ? ` · ${first.weight} ${first.unit}` : ""}`
-      : `上次 ${sets.length} 组 · ${sets.map((set) => set.reps).join("/")} 次`;
+      ? `上次 ${sets.length}×${first.reps} · ${load(first)}`
+      : `上次 ${sets.length} 组 · ${sets.map((set) => `${load(set)} × ${set.reps}`).join(" / ")}`;
   };
   const title = form.exercise.trim();
   const isSavedTemplate = workoutTemplates.some((template) => template.name.trim() === title);
-  const totals = sessionTotals(form.blocks);
+  const totals = sessionTotals(form.blocks.map((block) => resolvedBlockPlan(form, block).weightBasis === "bodyweight"
+    ? { ...block, sets: block.sets.map((set) => ({ ...set, weight: "0" })) } : block));
   const namedCount = form.blocks.filter((block) => block.name.trim()).length;
   const totalText = totals.reps
     ? `${form.blocks.length} 个动作 · ${totals.sets} 组 · ${totals.reps} 次${totals.volumeText ? ` · ${totals.volumeText}` : ""}`
@@ -238,8 +335,9 @@ export function TrainingForm({
     animateLayout();
     update({
       exercise: template.name,
-      blocks: template.exercises.map((item) => emptyBlock(item.weightUnit, item.name, item.setCount)),
-      basis: template.exercises[0]?.weightBasis ?? form.basis,
+      blocks: template.exercises.map((item) => ({ ...emptyBlock(item.weightUnit, item.name, item.setCount),
+        plan: blockPlan(item.name, item.weightUnit, { ...item, targetSets: item.setCount }) })),
+      basis: template.exercises.length === 1 ? template.exercises[0].weightBasis : "total",
       targetSets: "", targetMin: "", targetMax: "", increment: "",
     });
     setTemplateMenuOpen(false);
@@ -249,7 +347,7 @@ export function TrainingForm({
   };
   const startBlank = () => {
     animateLayout();
-    update({ exercise: "", blocks: [emptyBlock(form.blocks[0]?.sets[0]?.unit ?? "kg")], targetSets: "", targetMin: "", targetMax: "", increment: "" });
+    update({ exercise: "", blocks: [emptyBlock(form.blocks[0]?.sets[0]?.unit ?? "kg")], basis: "total", targetSets: "", targetMin: "", targetMax: "", increment: "" });
     setTemplateMenuOpen(false);
     setPickerOpen(0);
     setDetailOpen(null);
@@ -265,12 +363,15 @@ export function TrainingForm({
     try {
       await onSaveTemplate({
         name: title,
-        exercises: form.blocks.map((block) => ({
-          name: block.name.trim(),
-          setCount: Math.max(1, block.sets.length),
-          weightUnit: block.sets[0]?.unit ?? "kg",
-          weightBasis: form.basis,
-        })),
+        exercises: form.blocks.map((block) => {
+          const { weightBasis, targetMin, targetMax, increment } = blockProgression({ ...block, plan: resolvedBlockPlan(form, block) });
+          return {
+            name: block.name.trim(), setCount: Math.max(1, block.sets.length), weightUnit: block.sets[0]?.unit ?? "kg",
+            weightBasis: weightBasis ?? "total",
+            ...(targetMin !== undefined ? { targetMin } : {}), ...(targetMax !== undefined ? { targetMax } : {}),
+            ...(increment !== undefined ? { increment } : {}),
+          };
+        }),
       });
       if (lifecycle.isActive()) setTemplateMessage(`已保存“${title}”模板 · ${form.blocks.length} 个动作`);
     } catch (e) {
@@ -334,47 +435,44 @@ export function TrainingForm({
         const exercises: TrainingExercise[] = form.blocks.map((block, blockIndex) => {
           const name = block.name.trim();
           if (!name) throw new Error(`请填写第 ${blockIndex + 1} 个动作的名称。`);
+          const inherited = form.blocks.length > 1 && (form.basis !== "total"
+            || [form.targetSets, form.targetMin, form.targetMax, form.increment].some((value) => value.trim()));
+          const settings = blockProgression(inherited ? { ...block, plan: resolvedBlockPlan(form, block) } : block);
+          const basis = settings.weightBasis ?? resolvedBlockPlan(form, block).weightBasis;
           const sets = block.sets.map((set, index) => {
-            if (!set.reps.trim() || (form.basis !== "bodyweight" && !set.weight.trim()))
+            if (!set.reps.trim() || (basis !== "bodyweight" && !set.weight.trim()))
               throw new Error(`请填写${name}第 ${index + 1} 组的实际次数和重量。`);
             const reps = Number(set.reps);
-            const weight = form.basis === "bodyweight" ? 0 : Number(set.weight);
+            const weight = basis === "bodyweight" ? 0 : Number(set.weight);
             if (!Number.isFinite(reps) || reps < 1 || !Number.isInteger(reps) || !Number.isFinite(weight) || weight < 0)
               throw new Error(`${name}第 ${index + 1} 组的次数和重量需要填写有效数字。`);
             return { reps, weight, unit: set.unit, isWarmup: set.warmup };
           });
-          return { name, sets };
+          return { name, sets, ...settings };
         });
         const sets = exercises.flatMap((item) => item.sets);
         if (!sets.some((set) => !set.isWarmup))
           throw new Error("请至少填写一组工作组。");
         const single = exercises.length === 1;
-        // Progression targets only apply to a single-exercise session.
-        const values = single ? [form.targetSets, form.targetMin, form.targetMax, form.increment] : [];
-        const nums = values.map((value) => value.trim() ? Number(value) : undefined);
-        if (nums.some((value) => value !== undefined && (!Number.isFinite(value) || value <= 0)))
-          throw new Error("训练目标必须是大于 0 的数字。");
-        if (nums.slice(0, 3).some((value) => value !== undefined && !Number.isInteger(value)))
-          throw new Error("目标组数和目标次数需要是整数。");
-        if (nums[1] !== undefined && nums[2] !== undefined && nums[1] > nums[2])
-          throw new Error("目标次数下限不能大于上限。");
+        // Preserve legacy targets while reflecting edits and explicit clears in the block plan.
+        const singlePlan = single ? blockProgression({ ...form.blocks[0], plan: resolvedBlockPlan(form, form.blocks[0]) }) : {};
         const exercise = form.exercise.trim() || exercises.map((item) => item.name).join("、");
         draft = {
           occurredAt,
           mode: "strength",
           exercise,
           sets,
-          // A one-exercise session named after its exercise keeps the legacy shape.
-          exercises: single && exercise === exercises[0].name ? undefined : exercises,
+          // Keep an explicit plan/one-exercise session, but don't migrate ordinary legacy saves.
+          exercises: single && exercise === exercises[0].name && Object.keys(exercises[0]).length === 2 && !initial?.exercises?.length ? undefined : exercises,
           note: form.note.trim(),
           pain: form.pain,
           controlled: form.controlled,
           rir: form.rir,
-          targetSets: nums[0],
-          targetMin: nums[1],
-          targetMax: nums[2],
-          increment: nums[3],
-          weightBasis: form.basis,
+          targetSets: singlePlan.targetSets,
+          targetMin: singlePlan.targetMin,
+          targetMax: singlePlan.targetMax,
+          increment: singlePlan.increment,
+          weightBasis: singlePlan.weightBasis ?? "total",
           videoUri: form.videoUri || undefined,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         };
@@ -396,13 +494,36 @@ export function TrainingForm({
       lifecycle.endOperation();
     }
   };
-  const advice =
-    initial?.targetSets && form.mode === "strength" ? trainingAdvice(initial, history) : "";
+  const previews = form.blocks.map((block) => {
+    const plan = resolvedBlockPlan(form, block);
+    let fields: ProgressionFields = { weightBasis: plan.weightBasis || "total" };
+    let planError = "";
+    try { fields = blockProgression({ ...block, plan }); }
+    catch (e) { planError = errorText(e); }
+    const exercise: TrainingExercise = {
+      name: block.name.trim(), sets: validPreviewSets(block, plan.weightBasis), ...fields,
+      targetSets: fields.targetSets ?? block.sets.filter((set) => !set.warmup).length,
+    };
+    const ready = Boolean(before && exercise.name && exercise.sets.some((set) => !set.isWarmup));
+    const advice = ready ? exerciseProgressionAdvice(exercise, {
+      occurredAt: before, recordId: initial?.id, pain: form.pain, controlled: form.controlled, rir: form.rir,
+    }, history) : undefined;
+    return { plan, planError, exercise, advice, ready };
+  });
+  const previewExercises = previews.filter((item) => item.ready).map((item) => item.exercise);
+  const summary = form.mode === "strength" && previewExercises.length ? sessionProgressionSummary({
+    id: initial?.id ?? "", type: "training", createdAt: initial?.createdAt ?? before, occurredAt: before,
+    mode: "strength", exercise: title || previewExercises.map((item) => item.name).join("、"),
+    exercises: previewExercises, sets: previewExercises.flatMap((item) => item.sets), note: form.note,
+    pain: form.pain, controlled: form.controlled, rir: form.rir,
+  }, history) : undefined;
   const renderBlock = (block: BlockState, index: number) => {
     const n = index + 1;
     const tag = `动作${n}`;
     const unit = block.sets[0]?.unit ?? "kg";
-    const uniform = block.sets.every((set) => set.reps === block.sets[0]?.reps && set.weight === block.sets[0]?.weight);
+    const preview = previews[index];
+    const bodyweight = preview.plan.weightBasis === "bodyweight";
+    const uniform = block.sets.every((set) => set.reps === block.sets[0]?.reps && (bodyweight || set.weight === block.sets[0]?.weight));
     const work = block.sets.filter((set) => !set.warmup);
     const reps = work.reduce((sum, set) => sum + (Number(set.reps) || 0), 0);
     const picking = pickerOpen === index;
@@ -456,7 +577,21 @@ export function TrainingForm({
                     accessibilityState={{ selected: on }}
                     onPress={() => {
                       animateLayout();
-                      updateBlock(index, (current) => ({ ...current, name }));
+                      updateBlock(index, (current) => {
+                        const unit = current.sets[0]?.unit ?? "kg";
+                        const sameExercise = exerciseKey(current.name) === exerciseKey(name);
+                        const useBodyweight = isDefaultBodyweightExercise(name)
+                          && current.sets.every((set) => !set.weight.trim());
+                        const plan = sameExercise
+                          ? { ...resolvedBlockPlan(form, current), name, ...(useBodyweight ? { weightBasis: "bodyweight" as const } : {}) }
+                          : blockPlan(name, unit, useBodyweight ? { weightBasis: "bodyweight" } : {});
+                        return {
+                          ...current,
+                          name,
+                          plan,
+                          sets: useBodyweight ? current.sets.map((set) => ({ ...set, weight: "0" })) : current.sets,
+                        };
+                      });
                       setPickerOpen(null);
                     }}
                     style={[st.chip, on && st.chipOn]}
@@ -522,10 +657,11 @@ export function TrainingForm({
           <Text style={st.quickTimes}>×</Text>
           <View style={st.quickCell}>
             <View style={st.quickLabelRow}>
-              <Text style={st.quickLabel}>重量</Text>
+              <Text style={st.quickLabel}>{bodyweight ? "自重" : "重量"}</Text>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`${tag} 重量单位：${unit === "kg" ? "公斤" : "磅"}，点按切换`}
+                disabled={locked}
                 onPress={() => setAll({ unit: unit === "kg" ? "lb" : "kg" })}
                 hitSlop={8}
                 style={st.unitToggle}
@@ -535,9 +671,10 @@ export function TrainingForm({
               </Pressable>
             </View>
             <TextInput
-              style={[st.quickInput, !uniform && st.quickInputMixed]}
-              value={uniform ? block.sets[0]?.weight ?? "" : ""}
+              style={[st.quickInput, !uniform && st.quickInputMixed, bodyweight && st.quickInputBodyweight]}
+              value={bodyweight ? "自重" : uniform ? block.sets[0]?.weight ?? "" : ""}
               accessibilityLabel={`${tag} 每组重量`}
+              editable={!locked && !bodyweight}
               onChangeText={(value) => setAll({ weight: value })}
               placeholder={uniform ? "20" : "各组不同"}
               placeholderTextColor={color.inkFaint}
@@ -546,6 +683,32 @@ export function TrainingForm({
             />
           </View>
         </View>
+        <View style={st.loadModeRow}>
+          <Text style={st.loadModeHint}>{bodyweight ? "只记录次数，不填写外加负重" : "记录器械或额外负重"}</Text>
+          <Pressable
+            testID={`training-bodyweight-toggle-${n}`}
+            accessibilityRole="button"
+            accessibilityLabel={`${tag} 自重模式`}
+            accessibilityState={{ selected: bodyweight }}
+            aria-pressed={bodyweight}
+            disabled={locked}
+            onPress={() => updatePlan(index, { weightBasis: bodyweight ? "total" : "bodyweight" })}
+            style={({ pressed }) => [st.bodyweightToggle, bodyweight && st.bodyweightToggleOn, pressed && base.pressed]}
+          >
+            <Ionicons name="fitness-outline" size={15} color={bodyweight ? color.trainingText : color.inkSoft} />
+            <Text style={[st.bodyweightToggleText, bodyweight && st.bodyweightToggleTextOn]}>自重</Text>
+          </Pressable>
+        </View>
+        {Boolean(block.name.trim() && before) && (
+          <View testID={`training-exercise-advice-${n}`} style={st.blockAdvice}>
+            <Text testID={`training-previous-performance-${n}`} style={st.previousText}>
+              {hint || "暂无同动作的历史工作组"}
+            </Text>
+            {preview.advice && (
+              <Text style={st.adviceText}>{[preview.advice.message, preview.advice.nextHint].filter(Boolean).join(" ")}</Text>
+            )}
+          </View>
+        )}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${tag} 各组详情`}
@@ -554,7 +717,7 @@ export function TrainingForm({
           style={({ pressed }) => [st.detailToggle, pressed && base.pressed]}
         >
           <Text style={st.detailHint} numberOfLines={1}>
-            {hint || (uniform ? "每组相同 · 点开可分别调整" : `已分别填写 ${block.sets.length} 组`)}
+            {uniform ? "每组相同 · 目标选填" : `已分别填写 ${block.sets.length} 组`}
           </Text>
           <Text style={st.detailTitle}>{detail ? "收起" : "各组详情"}</Text>
           <Ionicons name={detail ? "chevron-up" : "chevron-forward"} size={14} color={color.inkFaint} />
@@ -576,9 +739,10 @@ export function TrainingForm({
                 />
                 <Text style={st.times}>×</Text>
                 <TextInput
-                  style={st.setInput}
-                  value={set.weight}
+                  style={[st.setInput, bodyweight && st.setInputBodyweight]}
+                  value={bodyweight ? "自重" : set.weight}
                   accessibilityLabel={`${tag} 第${setIndex + 1}组重量`}
+                  editable={!locked && !bodyweight}
                   onChangeText={(value) => updateSet(index, setIndex, { weight: value })}
                   placeholder={`重量 ${set.unit}`}
                   placeholderTextColor={color.inkFaint}
@@ -611,6 +775,47 @@ export function TrainingForm({
               <Ionicons name="add" size={16} color={color.trainingText} />
               <Text style={st.addSetText}>添加一组</Text>
             </Pressable>
+            <View style={st.plan}>
+              <Text style={st.planTitle}>进阶目标（选填）</Text>
+              <View style={st.planRow}>
+                {([['targetMin', '目标次数下限', '如 8'], ['targetMax', '目标次数上限', '如 12']] as const).map(([key, label, placeholder]) => (
+                  <View key={key} style={st.quickCell}>
+                    <Text style={st.planLabel}>{label}</Text>
+                    <TextInput
+                      style={st.planInput}
+                      value={preview.plan[key]}
+                      accessibilityLabel={`${tag} ${label}`}
+                      editable={!locked}
+                      onChangeText={(value) => updatePlan(index, { [key]: value })}
+                      placeholder={placeholder}
+                      placeholderTextColor={color.inkFaint}
+                      keyboardAppearance={scheme}
+                      keyboardType="numeric"
+                    />
+                  </View>
+                ))}
+              </View>
+              <Text style={st.planLabel}>最小加重（{unit}）</Text>
+              <TextInput
+                style={st.planInput}
+                value={preview.plan.increment}
+                accessibilityLabel={`${tag} 最小加重`}
+                editable={!locked}
+                onChangeText={(value) => updatePlan(index, { increment: value })}
+                placeholder="例如：2.5"
+                placeholderTextColor={color.inkFaint}
+                keyboardAppearance={scheme}
+                keyboardType="numeric"
+              />
+              <Choice
+                label="重量口径"
+                tone="training"
+                value={preview.plan.weightBasis || "total"}
+                choices={[["total", "总重"], ["per-hand", "单手"], ["bodyweight", "自重"]]}
+                onChange={(value) => updatePlan(index, { weightBasis: value })}
+              />
+              {Boolean(preview.planError) && <Text style={st.planError}>{preview.planError}</Text>}
+            </View>
           </View>
         )}
       </View>
@@ -784,8 +989,62 @@ export function TrainingForm({
               placeholder="记录实际感受"
               multiline
             />
-            {Boolean(advice) && (
-              <Note icon="trending-up-outline" text={advice} tone={color.trainingText} tint={color.trainingTint} />
+            <View style={st.feedback}>
+              <Pressable
+                testID="training-feedback-toggle"
+                accessibilityRole="button"
+                accessibilityLabel="训练反馈与加重评估（选填）"
+                accessibilityState={{ expanded: feedbackOpen }}
+                aria-expanded={feedbackOpen}
+                disabled={locked}
+                onPress={() => { animateLayout(); setFeedbackOpen((open) => !open); }}
+                style={({ pressed }) => [st.feedbackToggle, pressed && base.pressed]}
+              >
+                <Ionicons name="options-outline" size={18} color={color.trainingText} />
+                <Text style={st.feedbackTitle}>训练反馈与加重评估（选填）</Text>
+                <Ionicons name={feedbackOpen ? "chevron-up" : "chevron-down"} size={16} color={color.trainingText} />
+              </Pressable>
+              {feedbackOpen && (
+                <View style={st.feedbackBody}>
+                  <Text style={st.feedbackHint}>按本次整体感受填写；再次点选可取消，未填写也能保存。</Text>
+                  <Choice
+                    label="身体与关节状态"
+                    tone="training"
+                    value={form.pain}
+                    choices={[["no", "无不适"], ["yes", "有不适"]]}
+                    onChange={(value) => update({ pain: form.pain === value ? "unknown" : value })}
+                  />
+                  <Choice
+                    label="动作稳定性"
+                    tone="training"
+                    value={form.controlled}
+                    choices={[["yes", "稳定可控"], ["no", "控制不足"]]}
+                    onChange={(value) => update({ controlled: form.controlled === value ? "unknown" : value })}
+                  />
+                  <Choice
+                    label="组间余力 (RIR)"
+                    tone="training"
+                    value={form.rir}
+                    choices={[["0", "0"], ["1", "1"], ["2", "2"], ["3", "3"], ["4+", "4+"]]}
+                    onChange={(value) => update({ rir: form.rir === value ? "unknown" : value })}
+                  />
+                </View>
+              )}
+            </View>
+            {summary && (
+              <View testID="training-session-progression-summary" style={st.summary}>
+                <Text style={st.summaryTitle}>本次训练小结</Text>
+                <Note
+                  icon="trending-up-outline"
+                  text={[
+                    summary.headline,
+                    ...summary.items.map((item) => summary.items.length > 1
+                      ? `${item.exerciseName}：${[item.message, item.nextHint].filter(Boolean).join(" ")}` : item.nextHint),
+                  ].filter(Boolean).join("\n")}
+                  tone={color.trainingText}
+                  tint={color.trainingTint}
+                />
+              </View>
             )}
           </>
         )}
@@ -906,10 +1165,33 @@ const createStyles = ({ color, type, shadow }: ThemeTokens) => StyleSheet.create
     borderRadius: radius.pill, backgroundColor: color.trainingTint,
   },
   unitToggleText: { fontSize: 11, lineHeight: 15, fontWeight: "800", color: color.trainingText, ...type.mono },
+  quickInputBodyweight: { color: color.inkFaint, backgroundColor: color.surface, fontSize: 14 },
+  loadModeRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, marginTop: space.sm },
+  loadModeHint: { flex: 1, minWidth: 0, color: color.inkFaint, fontSize: 11.5, lineHeight: 16 },
+  bodyweightToggle: {
+    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, minHeight: 34,
+    paddingHorizontal: 12, borderRadius: radius.pill, borderWidth: 1, borderColor: color.line,
+    backgroundColor: color.surface,
+  },
+  bodyweightToggleOn: { borderColor: color.training, backgroundColor: color.trainingTint },
+  bodyweightToggleText: { color: color.inkSoft, fontSize: 12, fontWeight: "800" },
+  bodyweightToggleTextOn: { color: color.trainingText },
   detailToggle: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, marginTop: space.sm },
   detailHint: { flex: 1, minWidth: 0, fontSize: 11.5, lineHeight: 16, color: color.inkFaint, ...type.mono },
   detailTitle: { fontSize: 12.5, lineHeight: 17, fontWeight: "800", color: color.inkSoft },
   detailList: { marginTop: 4, gap: 6 },
+  blockAdvice: { marginTop: space.sm, gap: 4, paddingHorizontal: 2 },
+  previousText: { fontSize: 11.5, lineHeight: 17, color: color.inkSoft, ...type.mono },
+  adviceText: { fontSize: 12, lineHeight: 18, color: color.trainingText },
+  plan: { marginTop: space.sm, paddingTop: space.md, borderTopWidth: 1, borderTopColor: color.line, gap: 6 },
+  planTitle: { fontSize: 12.5, lineHeight: 18, fontWeight: "800", color: color.trainingText, marginBottom: 2 },
+  planRow: { flexDirection: "row", gap: space.sm, marginBottom: 4 },
+  planLabel: { fontSize: 11.5, lineHeight: 17, fontWeight: "700", color: color.inkSoft, marginBottom: 4 },
+  planInput: {
+    minHeight: 42, minWidth: 0, borderRadius: 10, backgroundColor: color.sunken, paddingHorizontal: 12,
+    fontSize: 16, lineHeight: 22, fontWeight: "700", color: color.ink, ...type.mono,
+  },
+  planError: { fontSize: 12, lineHeight: 18, color: color.danger },
   setRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   setNumber: {
     width: 24, height: 24, borderRadius: 12, backgroundColor: color.trainingTint, color: color.trainingText,
@@ -919,6 +1201,7 @@ const createStyles = ({ color, type, shadow }: ThemeTokens) => StyleSheet.create
     flex: 1, minWidth: 0, minHeight: 42, borderRadius: 10, backgroundColor: color.sunken,
     paddingHorizontal: 10, fontSize: 16, fontWeight: "700", color: color.ink, textAlign: "center", ...type.mono,
   },
+  setInputBodyweight: { color: color.inkFaint, backgroundColor: color.surface, fontSize: 14 },
   times: { color: color.inkFaint, fontSize: 14 },
   setUnit: { width: 20, fontSize: 11, color: color.inkFaint, ...type.mono },
   removeSet: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
@@ -938,6 +1221,13 @@ const createStyles = ({ color, type, shadow }: ThemeTokens) => StyleSheet.create
   },
   totalLabel: { ...type.cap, color: color.trainingText },
   totalValue: { flex: 1, minWidth: 0, textAlign: "right", fontSize: 13.5, fontWeight: "800", color: color.ink, ...type.mono },
+  feedback: { marginBottom: space.lg, borderRadius: 16, borderWidth: 1, borderColor: color.line, backgroundColor: color.surface },
+  feedbackToggle: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 52, padding: space.md },
+  feedbackTitle: { flex: 1, minWidth: 0, fontSize: 13, lineHeight: 20, fontWeight: "800", color: color.trainingText },
+  feedbackBody: { paddingHorizontal: space.md, paddingBottom: space.sm },
+  feedbackHint: { fontSize: 12, lineHeight: 18, color: color.inkSoft, marginBottom: space.md },
+  summary: { marginBottom: space.sm },
+  summaryTitle: { ...type.label, color: color.trainingText, marginBottom: space.sm },
   attachment: {
     flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, marginTop: space.sm,
     backgroundColor: color.surface, borderRadius: radius.block, borderWidth: 1, borderColor: color.line,

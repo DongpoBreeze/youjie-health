@@ -1,4 +1,5 @@
-import { AppData, DailySummary, MealRecord, SleepRecord, TrainingExercise, TrainingRecord } from './types';
+import type { AppData, DailySummary, MealRecord, NutrientRange, NutrientRanges, SleepRecord, TrainingExercise, TrainingRecord, WeightRecord } from './types';
+import { latestWeightRecord, syncProfileWeight } from './weight-records';
 
 export function localDate(value: string | Date = new Date()): string {
   const d = new Date(value);
@@ -9,7 +10,7 @@ export function uid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
-export function recordLocalDate(record: MealRecord | TrainingRecord | SleepRecord): string {
+export function recordLocalDate(record: MealRecord | TrainingRecord | SleepRecord | WeightRecord): string {
   const value = record.type === 'sleep' ? record.wokeAt : record.occurredAt;
   if (!record.timezone) return localDate(value);
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: record.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(value));
@@ -25,6 +26,73 @@ export function sleepStats(record: Pick<SleepRecord, 'fellAsleepAt' | 'wokeAt' |
   // Missing optional waking time does not invalidate the entered sleep interval.
   // Keep the raw null in storage; subtract waking minutes only when supplied.
   return { intervalMinutes, asleepMinutes: intervalMinutes - (awake ?? 0) };
+}
+
+const minutesInDay = 1440;
+const minutesToAngle = 2 * Math.PI / minutesInDay;
+
+function clockMinutes(timestamp: string, timezone?: string): number {
+  const date = new Date(timestamp);
+  if (!timezone) return date.getHours() * 60 + date.getMinutes() + date.getSeconds() / 60;
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date);
+  const value = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === type)!.value);
+  return value('hour') * 60 + value('minute') + value('second') / 60;
+}
+
+function circularMean(minutes: number[]): number | null {
+  if (!minutes.length) return null;
+  const vector = minutes.reduce(({ x, y }, minute) => ({
+    x: x + Math.cos(minute * minutesToAngle), y: y + Math.sin(minute * minutesToAngle),
+  }), { x: 0, y: 0 });
+  // Opposing clock times have no meaningful mean, not an arbitrary midday value.
+  if (Math.hypot(vector.x, vector.y) / minutes.length < 1e-10) return null;
+  return (Math.atan2(vector.y, vector.x) / minutesToAngle + minutesInDay) % minutesInDay;
+}
+
+function minuteClock(minute: number | null): string | null {
+  if (minute === null) return null;
+  const rounded = Math.round(minute) % minutesInDay;
+  return `${String(Math.floor(rounded / 60)).padStart(2, '0')}:${String(rounded % 60).padStart(2, '0')}`;
+}
+
+export function sleepRegularityStats(sleeps: SleepRecord[]) {
+  const bedtimes: number[] = [];
+  const wakeTimes: number[] = [];
+  let sleepMinutes = 0;
+  let quality = 0;
+  let qualitySampleCount = 0;
+  for (const record of sleeps) {
+    try {
+      const { asleepMinutes } = sleepStats(record);
+      const bedtime = clockMinutes(record.fellAsleepAt, record.timezone);
+      const wakeTime = clockMinutes(record.wokeAt, record.timezone);
+      bedtimes.push(bedtime);
+      wakeTimes.push(wakeTime);
+      sleepMinutes += asleepMinutes;
+      if (record.quality !== undefined) {
+        quality += record.quality;
+        qualitySampleCount++;
+      }
+    } catch {
+      // A damaged interval or time zone doesn't become a zero-valued sample.
+    }
+  }
+  const sampleCount = bedtimes.length;
+  const meanBedtime = circularMean(bedtimes);
+  // Population deviation using each time's shortest distance around the clock.
+  const bedtimeVariabilityMinutes = meanBedtime === null ? null : Math.sqrt(bedtimes.reduce((sum, minute) => {
+    const distance = Math.abs(minute - meanBedtime);
+    return sum + Math.min(distance, minutesInDay - distance) ** 2;
+  }, 0) / sampleCount);
+  return {
+    sampleCount, qualitySampleCount,
+    averageBedtime: minuteClock(meanBedtime), averageWakeTime: minuteClock(circularMean(wakeTimes)),
+    bedtimeVariabilityMinutes,
+    averageSleepMinutes: sampleCount ? sleepMinutes / sampleCount : null,
+    averageQuality: qualitySampleCount ? quality / qualitySampleCount : null,
+  };
 }
 
 export function parseSleepTimes(date: string, start: string, end: string): { fellAsleepAt: string; wokeAt: string } {
@@ -45,60 +113,278 @@ export function trainingExercises(record: Pick<TrainingRecord, 'exercise' | 'set
 
 const setsText = (sets: TrainingExercise['sets']) => sets.map((s) => `${s.isWarmup ? '热身' : '工作组'} ${s.weight} ${s.unit} × ${s.reps} 次`).join('，');
 
-export function trainingAdvice(record: TrainingRecord, history: TrainingRecord[]): string {
-  if (record.mode === 'cardio') return `已完成 ${record.durationMinutes ?? 0} 分钟${record.exercise}。根据身体感受安排恢复。`;
-  if (record.pain === 'yes') return '记录了疼痛，暂停增加负荷，先评估不适原因。';
-  if (record.controlled === 'no' || record.rir === '0' || record.rir === '1') return '本次动作控制或余力不足，暂不增加重量和次数。';
-  if ((record.exercises?.length ?? 0) > 1) {
-    const work = record.sets.filter((s) => !s.isWarmup).length;
-    return `本次完成 ${record.exercises!.length} 个动作、${work} 个工作组。动作稳定、余力充足时再逐个动作小幅加重。`;
+type ExerciseTargets = Pick<TrainingExercise, 'weightBasis' | 'targetSets' | 'targetMin' | 'targetMax' | 'increment'>;
+
+export type ExercisePerformance = ExerciseTargets & {
+  sets: TrainingExercise['sets'];
+  occurredAt: string;
+  recordId: string;
+};
+
+export function previousExercisePerformance(exerciseName: string, beforeOccurredAt: string, excludeRecordId: string | undefined, history: TrainingRecord[]): ExercisePerformance | undefined {
+  const name = exerciseName.trim().toLocaleLowerCase();
+  const before = Date.parse(beforeOccurredAt);
+  if (!name) return undefined;
+  let previous: { record: TrainingRecord; exercise: TrainingExercise } | undefined;
+  let previousTime = -Infinity;
+  for (const record of history) {
+    if (record.id === excludeRecordId || record.mode === 'cardio') continue;
+    const time = Date.parse(record.occurredAt);
+    if (!(time < before) || time < previousTime || (time === previousTime && previous && record.id >= previous.record.id)) continue;
+    const exercise = trainingExercises(record).find((item) => item.name.trim().toLocaleLowerCase() === name && item.sets.some((set) => !set.isWarmup));
+    if (exercise) {
+      previous = { record, exercise };
+      previousTime = time;
+    }
   }
-  const { targetSets, targetMin, targetMax, increment } = record;
-  if (!targetSets || !targetMin || !targetMax || !increment || targetMin > targetMax || increment <= 0 || !record.weightBasis || record.weightBasis === 'bodyweight') return '补充目标组数、次数区间和最小加重后，再提供进阶参考。';
-  if (record.pain !== 'no' || record.controlled !== 'yes' || !['2', '3', '4+'].includes(record.rir)) return '补充疼痛、动作控制与剩余次数反馈后，再提供进阶参考。';
-  const work = record.sets.filter((s) => !s.isWarmup);
-  if (work.length !== targetSets || !work.length || work.some((s) => !Number.isFinite(s.weight) || s.weight <= 0 || !Number.isInteger(s.reps) || s.reps <= 0 || s.weight !== work[0].weight || s.unit !== work[0].unit)) return '工作组数量或重量不一致，暂不提供进阶建议。';
-  const previous = previousTraining(record, history);
-  const prevWork = previous?.sets.filter((s) => !s.isWarmup);
-  if (!previous || previous.targetSets !== targetSets || previous.weightBasis !== record.weightBasis || prevWork?.length !== targetSets || prevWork.some((s) => s.weight !== work[0].weight || s.unit !== work[0].unit)) return '还没有可比较的同动作、同重量、同目标组数记录，先保持当前记录。';
-  if (work.every((s) => s.reps >= targetMax)) return `全部工作组达标，下次可尝试 ${work[0].weight + increment} ${work[0].unit}，增加 ${increment} ${work[0].unit}。`;
-  return `保持 ${work[0].weight} ${work[0].unit}，下次可尝试 ${work.map((s) => Math.min(s.reps + 1, targetMax)).join('/')} 次。`;
+  if (!previous) return undefined;
+  const { record, exercise } = previous;
+  return {
+    sets: exercise.sets.filter((set) => !set.isWarmup),
+    weightBasis: exercise.weightBasis ?? record.weightBasis,
+    targetSets: exercise.targetSets ?? record.targetSets,
+    targetMin: exercise.targetMin ?? record.targetMin,
+    targetMax: exercise.targetMax ?? record.targetMax,
+    increment: exercise.increment ?? record.increment,
+    occurredAt: record.occurredAt,
+    recordId: record.id,
+  };
 }
 
-function previousTraining(record: TrainingRecord, history: TrainingRecord[]): TrainingRecord | undefined {
-  return history.filter((r) => r.id !== record.id && r.exercise.trim() === record.exercise.trim() && Date.parse(r.occurredAt) < Date.parse(record.occurredAt)).sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt))[0];
+type ExerciseAdviceContext = Pick<TrainingRecord, 'occurredAt' | 'pain' | 'controlled' | 'rir'> & {
+  recordId?: string;
+  fallbackWeightBasis?: TrainingRecord['weightBasis'];
+  fallbackTargetSets?: number;
+  fallbackTargetMin?: number;
+  fallbackTargetMax?: number;
+  fallbackIncrement?: number;
+};
+
+export type ExerciseAdviceResult = {
+  exerciseName: string;
+  status: 'increase-weight' | 'increase-reps' | 'hold' | 'caution' | 'baseline' | 'needs-info';
+  message: string;
+  /** Empty when there's nothing additional to suggest, or no historical performance to show. */
+  nextHint: string;
+  previousSummary: string;
+};
+
+const positiveNumber = (value: number | undefined): value is number => value !== undefined && Number.isFinite(value) && value > 0;
+const positiveInteger = (value: number | undefined): value is number => positiveNumber(value) && Number.isInteger(value);
+
+function uniformLoad(sets: TrainingExercise['sets']) {
+  const first = sets[0];
+  return first && Number.isFinite(first.weight) && first.weight >= 0
+    && sets.every((set) => positiveInteger(set.reps) && set.weight === first.weight && set.unit === first.unit) ? first : undefined;
 }
 
-export function mealCalories(meal: MealRecord): { min: number; max: number } | null {
-  if (meal.estimate && meal.estimateStatus === 'estimated') return { min: meal.estimate.calories, max: meal.estimate.calories };
-  const analysis = meal.analyses?.at(-1);
-  if (analysis && analysis.sourceVersion === (meal.revision ?? 1)
-    && (analysis.analysis.status === 'estimated'
-      || (analysis.analysis.status === 'approximate' && (analysis.analysis.coverage?.counted ?? 0) > 0))) return analysis.analysis.calories;
-  return null;
+function trainingLoadLabel(set: TrainingExercise['sets'][number], basis: TrainingRecord['weightBasis']): string {
+  if (basis === 'bodyweight') return '自重';
+  return `${set.weight} ${set.unit}${basis === 'per-hand' ? '（每只）' : ''}`;
+}
+
+function progressionAdvice(exercise: TrainingExercise, context: ExerciseAdviceContext, history: TrainingRecord[], legacy = false): ExerciseAdviceResult {
+  const exerciseName = exercise.name.trim();
+  const previous = previousExercisePerformance(exerciseName, context.occurredAt, context.recordId, history);
+  const previousSummary = previous ? `上次：${previous.sets.map((set) => `工作组 ${trainingLoadLabel(set, previous.weightBasis)} × ${set.reps} 次`).join('，')}。` : '';
+  const result = (status: ExerciseAdviceResult['status'], message: string, nextHint = ''): ExerciseAdviceResult =>
+    ({ exerciseName, status, message, nextHint, previousSummary });
+  if (context.pain === 'yes') return result('caution', '记录了疼痛，暂停增加负荷，先评估不适原因。');
+  if (context.controlled === 'no' || context.rir === '0' || context.rir === '1') {
+    return result('hold', '本次动作控制或余力不足，暂不增加重量和次数。');
+  }
+
+  const work = exercise.sets.filter((set) => !set.isWarmup);
+  const basis = exercise.weightBasis ?? context.fallbackWeightBasis;
+  const targetSets = exercise.targetSets ?? context.fallbackTargetSets ?? (legacy ? undefined : work.length);
+  const targetMin = exercise.targetMin ?? context.fallbackTargetMin;
+  const targetMax = exercise.targetMax ?? context.fallbackTargetMax;
+  const increment = exercise.increment ?? context.fallbackIncrement;
+  const load = uniformLoad(work);
+  const previousLoad = previous && uniformLoad(previous.sets);
+  const sameLoad = Boolean(previous && previous.weightBasis === basis && load && previousLoad
+    && load.weight === previousLoad.weight && load.unit === previousLoad.unit);
+  const feedback = '补充疼痛、动作控制与剩余次数反馈后，再提供进阶参考。';
+  const safe = context.pain === 'no' && context.controlled === 'yes' && ['2', '3', '4+'].includes(context.rir);
+
+  if (!positiveInteger(targetSets) || !positiveInteger(targetMin) || !positiveInteger(targetMax) || targetMin > targetMax
+    || (legacy && (!positiveNumber(increment) || !basis || basis === 'bodyweight'))) {
+    const hint = '补充目标组数、次数区间和最小加重后，再提供进阶参考。';
+    if (sameLoad && previous) {
+      const reps = work.reduce((sum, set) => sum + set.reps, 0);
+      const difference = reps - previous.sets.reduce((sum, set) => sum + set.reps, 0);
+      const change = difference > 0 ? `增加 ${difference} 次` : difference < 0 ? `略减 ${-difference} 次` : '持平';
+      return result('needs-info', `同重量下，本次工作组总次数为 ${reps} 次，较上次${change}。`, hint);
+    }
+    return result('needs-info', previous ? '可回顾上次工作组；重量或口径不同时不直接比较总次数。' : hint, previous ? hint : '');
+  }
+  // The legacy string surface never gives tentative progression numbers without feedback.
+  if (legacy && !safe) return result('needs-info', feedback);
+  if (!basis || basis === 'bodyweight' || !load || load.weight <= 0 || work.length !== targetSets) {
+    return result('hold', '工作组数量或重量无法与目标比较，暂不提供进阶建议。');
+  }
+  if (!previous || !sameLoad || previous.sets.length !== targetSets || (previous.targetSets ?? previous.sets.length) !== targetSets) {
+    return result(previous ? 'hold' : 'baseline', '还没有可比较的同动作、同重量、同目标组数记录，先保持当前记录。');
+  }
+
+  if (work.every((set) => set.reps >= targetMax)) {
+    const reached = '本次已达目标上限。';
+    if (!positiveNumber(increment)) return result('needs-info', reached, safe ? '填写最小加重后，再评估下次重量。' : feedback);
+    const step = trainingLoadLabel({ ...load, weight: increment }, basis);
+    if (!safe) return result('needs-info', reached, `勾选无疼痛、动作可控且余力≥2 后，可评估下次加重 ${step}。`);
+    const nextWeight = Number((load.weight + increment).toPrecision(15));
+    if (!Number.isFinite(nextWeight) || nextWeight <= load.weight) return result('hold', reached, '请核对重量和最小加重。');
+    return result('increase-weight', '全部工作组达标。', `下次可尝试 ${trainingLoadLabel({ ...load, weight: nextWeight }, basis)}，增加 ${step}。`);
+  }
+  const nextReps = work.map((set) => Math.min(set.reps + 1, targetMax)).join('/');
+  const weight = trainingLoadLabel(load, basis);
+  return safe
+    ? result('increase-reps', '部分工作组未达目标上限。', `保持 ${weight}，下次可尝试 ${nextReps} 次。`)
+    : result('needs-info', feedback, `保持 ${weight}，巩固动作，状态良好时可尝试 ${nextReps} 次。`);
+}
+
+export function exerciseProgressionAdvice(exercise: TrainingExercise, context: ExerciseAdviceContext, history: TrainingRecord[]): ExerciseAdviceResult {
+  return progressionAdvice(exercise, context, history);
+}
+
+function progressionSummary(record: TrainingRecord, history: TrainingRecord[], legacy = false): { headline: string; items: ExerciseAdviceResult[] } {
+  if (record.mode === 'cardio') {
+    return { headline: `已完成 ${record.durationMinutes ?? 0} 分钟${record.exercise}。根据身体感受安排恢复。`, items: [] };
+  }
+  const exercises = trainingExercises(record);
+  const context: ExerciseAdviceContext = {
+    occurredAt: record.occurredAt, recordId: record.id, pain: record.pain, controlled: record.controlled, rir: record.rir,
+    fallbackWeightBasis: record.weightBasis, fallbackTargetSets: record.targetSets,
+    fallbackTargetMin: record.targetMin, fallbackTargetMax: record.targetMax, fallbackIncrement: record.increment,
+  };
+  const items = exercises.map((exercise) => progressionAdvice(exercise, context, history, legacy));
+  const work = exercises.reduce((sum, exercise) => sum + exercise.sets.filter((set) => !set.isWarmup).length, 0);
+  const headline = items.length === 1 ? items[0].message : `本次完成 ${items.length} 个动作、${work} 个工作组。`;
+  return { headline, items };
+}
+
+export function sessionProgressionSummary(record: TrainingRecord, history: TrainingRecord[]): { headline: string; items: ExerciseAdviceResult[] } {
+  return progressionSummary(record, history);
+}
+
+export function trainingAdvice(record: TrainingRecord, history: TrainingRecord[]): string {
+  const { headline, items } = progressionSummary(record, history, !record.exercises?.length);
+  const text = (item: ExerciseAdviceResult) => [item.message, item.nextHint, item.previousSummary].filter(Boolean).join(' ');
+  if (!items.length) return headline;
+  if (items.length === 1) return text(items[0]);
+  return [headline, ...items.map((item) => `${item.exerciseName}：${text(item)}`)].join(' ');
+}
+
+export type MealNutrient = keyof NutrientRanges;
+export type MealNutritionStatus = Record<MealNutrient, NutrientRange | null> & {
+  hasCalories: boolean;
+  hasAnyNutrient: boolean;
+  isIncomplete: boolean;
+  missingLabels: string[];
+  countedDishes: number;
+  totalDishes: number;
+  needsPortionInput: boolean;
+};
+
+const quantityNutritionMethods = new Set(['user-quantity-v2', 'ai-per100g-v3', 'reference-quantity-v1']);
+
+/** Only the latest analysis of the saved revision can contribute to today's totals. */
+export function mealNutritionStatus(meal: MealRecord): MealNutritionStatus {
+  const version = meal.analyses?.at(-1);
+  const analysis = version?.sourceVersion === (meal.revision ?? 1) ? version.analysis : undefined;
+  const coverage = analysis?.coverage;
+  const components = analysis?.components?.length ?? 0;
+  const totalDishes = coverage?.total ?? components;
+  const quantityBased = quantityNutritionMethods.has(analysis?.nutritionSource?.method ?? '');
+  const countedDishes = coverage?.counted ?? (analysis?.status === 'estimated' && !quantityBased ? totalDishes : 0);
+  const missingQuantity = coverage?.missingQuantityLabels ?? [];
+  const unknownNutrition = coverage?.unknownNutritionLabels ?? [];
+  const analysisIsCountable = analysis?.status === 'estimated'
+    || (analysis?.status === 'approximate' && countedDishes > 0);
+  const estimate = meal.estimateStatus === 'estimated' ? meal.estimate : undefined;
+  const range = (nutrient: MealNutrient): NutrientRange | null => {
+    if (estimate) {
+      const value = estimate[nutrient];
+      return Number.isFinite(value) ? { min: value, max: value } : null;
+    }
+    return analysisIsCountable ? analysis?.[nutrient] ?? null : null;
+  };
+  const calories = range('calories');
+  const protein = range('protein');
+  const carbs = range('carbs');
+  const fat = range('fat');
+  return {
+    calories, protein, carbs, fat,
+    hasCalories: calories !== null,
+    hasAnyNutrient: [calories, protein, carbs, fat].some((value) => value !== null),
+    isIncomplete: quantityBased && (analysis?.nutritionSource?.coverage === 'incomplete' || missingQuantity.length > 0 || unknownNutrition.length > 0),
+    missingLabels: quantityBased ? [...new Set([...missingQuantity, ...unknownNutrition])] : [],
+    countedDishes,
+    totalDishes,
+    needsPortionInput: missingQuantity.length > 0 || ((components > 0 || totalDishes > 0) && countedDishes === 0),
+  };
+}
+
+export function mealNutrientRange(meal: MealRecord, nutrient: MealNutrient): NutrientRange | null {
+  return mealNutritionStatus(meal)[nutrient];
+}
+
+export function mealCalories(meal: MealRecord): NutrientRange | null {
+  return mealNutrientRange(meal, 'calories');
+}
+
+export function todayFocusMessage(data: AppData, date = localDate()): string {
+  const training = data.trainings.filter((record) => recordLocalDate(record) === date);
+  if (training.some((record) => record.pain === 'yes')) return '训练时有疼痛，暂停增加负荷，先评估不适原因。';
+  const sleep = data.sleeps.filter((record) => recordLocalDate(record) === date);
+  const nutrition = data.meals.filter((record) => recordLocalDate(record) === date).map(mealNutritionStatus);
+  if (!training.length && !sleep.length && !nutrition.length) {
+    const weightOnly = data.weights?.some((record) => recordLocalDate(record) === date);
+    return `今天暂无${weightOnly ? '饮食、训练或睡眠' : ''}记录，可从一餐、一次训练或一段睡眠开始。`;
+  }
+  if (nutrition.length && nutrition.every((status) => !status.hasAnyNutrient)) {
+    return '补充本餐食用量或确认识别结果，即可实时查看今日热量与三大营养素。';
+  }
+  const target = data.profile.calorieTarget;
+  if (target !== undefined && Number.isFinite(target) && target > 0) {
+    const min = nutrition.reduce((sum, status) => sum + (status.calories?.min ?? 0), 0);
+    // An uncertain range crossing the threshold isn't a definite overage.
+    if (min - target > target / 10) {
+      const max = nutrition.reduce((sum, status) => sum + (status.calories?.max ?? 0), 0);
+      return `今日已知热量已超出目标约 ${Math.round((min + max) / 2 - target)} kcal，下一餐可适当控制份量。`;
+    }
+  }
+  const latestSleep = sleep.reduce<SleepRecord | undefined>((latest, record) =>
+    !latest || Date.parse(record.wokeAt) > Date.parse(latest.wokeAt) ? record : latest, undefined);
+  if (latestSleep) {
+    const hours = sleepStats(latestSleep).asleepMinutes / 60;
+    if (hours < 6) return `本次估算睡眠偏短（${hours.toFixed(1)} 小时），今晚尽量提前安排休息。`;
+  }
+  if (nutrition.length && !sleep.length) return '补充睡眠记录，回顾休息是否充足。';
+  const partial = nutrition.filter((status) => status.isIncomplete);
+  if (partial.length) {
+    const reason = partial.every((status) => status.countedDishes > 0 && status.needsPortionInput)
+      ? '尚未填写食用量' : '尚未填写食用量或缺少有效营养参考';
+    return `有 ${partial.length} 餐部分菜品${reason}，补全后小计会更准确。`;
+  }
+  return '根据身体感受安排饮食、活动与休息。';
 }
 
 export function summaryMarkdown(data: AppData, date = localDate()): string {
   const meals = data.meals.filter((r) => recordLocalDate(r) === date);
   const training = data.trainings.filter((r) => recordLocalDate(r) === date);
   const sleep = data.sleeps.filter((r) => recordLocalDate(r) === date);
-  const known = meals.map(mealCalories).filter((v) => v !== null);
-  const partial = meals.filter((meal) => {
-    const version = meal.analyses?.at(-1);
-    const analysis = version?.sourceVersion === (meal.revision ?? 1) ? version.analysis : undefined;
-    return ['user-quantity-v2', 'ai-per100g-v3', 'reference-quantity-v1'].includes(analysis?.nutritionSource?.method ?? '')
-      && ((analysis?.coverage?.missingQuantityLabels?.length ?? 0) > 0 || (analysis?.coverage?.unknownNutritionLabels?.length ?? 0) > 0);
-  });
+  const weight = latestWeightRecord((data.weights ?? []).filter((r) => recordLocalDate(r) === date));
+  const nutrition = meals.map(mealNutritionStatus);
+  const known = nutrition.map((status) => status.calories).filter((v) => v !== null);
+  const partial = nutrition.filter((status) => status.isIncomplete);
   const min = known.reduce((sum, r) => sum + r.min, 0);
   const max = known.reduce((sum, r) => sum + r.max, 0);
   const lines = [
     `# ${date} 健康摘要`, '', '## 饮食',
     meals.length ? `${meals.length} 餐，${known.length ? `已填写菜品小计 ${Math.floor(min)}～${Math.ceil(max)} kcal` : '热量未记录'}。${meals.length > known.length ? ` ${meals.length - known.length} 餐未记录热量或可计算的食用量。` : ''}${partial.length ? ` ${partial.length} 餐数据不完整，有菜品缺少实际食用数量或有效营养参考。` : ''}` : '未记录',
-    ...meals.map((r) => {
-      const version = r.analyses?.at(-1);
-      const analysis = version?.sourceVersion === (r.revision ?? 1) ? version.analysis : undefined;
-      const missing = ['user-quantity-v2', 'ai-per100g-v3', 'reference-quantity-v1'].includes(analysis?.nutritionSource?.method ?? '')
-        ? [...new Set([...(analysis?.coverage?.missingQuantityLabels ?? []), ...(analysis?.coverage?.unknownNutritionLabels ?? [])])] : [];
+    ...meals.map((r, index) => {
+      const { missingLabels: missing } = nutrition[index];
       return [`- ${r.mealType}：${r.foodName}${r.portion ? ` ${r.portion}` : ''}`,
         ...(missing.length ? [`未计入：${missing.join('、')}`] : []),
         ...(r.remaining ? [`剩余：${r.remaining}`] : []),
@@ -106,7 +392,7 @@ export function summaryMarkdown(data: AppData, date = localDate()): string {
     }),
     '', '## 训练',
     ...(training.length ? training.map((r) => [
-      `- ${r.exercise}：${r.mode === 'cardio' ? `${r.durationMinutes} 分钟` : (r.exercises?.length ?? 0) > 1 ? r.exercises!.map((e) => `${e.name}（${setsText(e.sets)}）`).join('；') : setsText(r.sets)}`,
+      `- ${r.exercise}：${r.mode === 'cardio' ? `${r.durationMinutes} 分钟` : r.exercises?.length ? r.exercises.map((e) => `${e.name}（${setsText(e.sets)}）`).join('；') : setsText(r.sets)}`,
       ...(r.pain === 'unknown' ? [] : [`疼痛：${r.pain === 'yes' ? '有' : '无'}`]),
       ...(r.controlled === 'unknown' ? [] : [`动作可控：${r.controlled === 'yes' ? '是' : '否'}`]),
       ...(r.rir === 'unknown' ? [] : [`最少剩余次数：${r.rir}`]),
@@ -120,37 +406,90 @@ export function summaryMarkdown(data: AppData, date = localDate()): string {
         ...(r.quality === undefined ? [] : [`主观质量 ${r.quality}/5`]),
         ...(r.note ? [`备注：${r.note}`] : [])].join('；');
     }) : ['未记录']),
+    ...(weight ? ['', '## 体重', `体重：${weight.weightKg} kg`] : []),
     '', '## 今日关注',
-    training.some((r) => r.pain === 'yes') ? '训练时有疼痛，暂停增加负荷，先评估不适原因。' : meals.length + training.length + sleep.length === 0 ? '今天暂无记录。' : meals.length && !known.length ? '补充餐食份量，帮助判断实际摄入。' : !sleep.length ? '补充睡眠记录，回顾休息是否充足。' : '根据身体感受安排饮食、活动与休息。',
+    todayFocusMessage(data, date),
     '', '来源：本地记录与规则整理。',
   ];
   return lines.join('\n');
 }
 
 export function summaryInputSnapshot(data: AppData, date: string): NonNullable<DailySummary['inputSnapshot']> {
-  const records = [...data.meals, ...data.trainings, ...data.sleeps].filter((record) => recordLocalDate(record) === date);
-  for (const record of [...records]) {
+  const records = [...data.meals, ...data.trainings, ...data.sleeps, ...(data.weights ?? [])].filter((record) => recordLocalDate(record) === date);
+  const dependencies = new Map(records.map((record) => [record.id, record]));
+  const trainingsById = new Map(data.trainings.map((record) => [record.id, record]));
+  for (const record of records) {
     if (record.type !== 'training' || record.mode === 'cardio') continue;
-    const previous = previousTraining(record, data.trainings);
-    if (previous && !records.some((item) => item.id === previous.id)) records.push(previous);
+    for (const exercise of trainingExercises(record)) {
+      const previous = previousExercisePerformance(exercise.name, record.occurredAt, record.id, data.trainings);
+      const previousRecord = previous && trainingsById.get(previous.recordId);
+      if (previousRecord) dependencies.set(previousRecord.id, previousRecord);
+    }
   }
   return {
     date,
     profile: { ...data.profile },
     summary: summaryMarkdown(data, date),
-    recordVersions: records.map((record) => ({ id: record.id, version: record.type === 'meal' ? String(record.revision ?? 1) : record.updatedAt ?? record.createdAt })),
+    recordVersions: Array.from(dependencies.values(), (record) => ({
+      id: record.id,
+      version: record.type === 'meal'
+        ? `${record.revision ?? 1}${record.nutritionRevision ? `:${record.nutritionRevision}` : ''}`
+        : record.updatedAt ?? record.createdAt,
+    })),
   };
+}
+
+const byKey = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+const normalizedProfile = (profile: AppData['profile']) =>
+  JSON.stringify(Object.fromEntries(Object.entries(profile).sort(([a], [b]) => byKey(a, b))));
+
+export function isAiSummaryCurrent(summary: DailySummary, data: AppData): boolean {
+  const input = summary.inputSnapshot;
+  if (!input) return summary.sourceVersion === data.sourceVersion;
+  const current = summaryInputSnapshot(data, summary.date);
+  if (input.date !== current.date || normalizedProfile(input.profile) !== normalizedProfile(current.profile)
+    || input.recordVersions.length !== current.recordVersions.length) return false;
+  const sortVersions = (versions: typeof input.recordVersions) =>
+    [...versions].sort((a, b) => byKey(a.id, b.id) || byKey(a.version, b.version));
+  const saved = sortVersions(input.recordVersions);
+  return sortVersions(current.recordVersions).every((record, index) =>
+    record.id === saved[index].id && record.version === saved[index].version);
 }
 
 export function refreshSummaries(data: AppData, now = new Date()): AppData {
   const yesterday = new Date(now); yesterday.setDate(yesterday.getDate() - 1);
-  const dates = new Set([localDate(now), localDate(yesterday), ...data.meals.map(recordLocalDate), ...data.trainings.map(recordLocalDate), ...data.sleeps.map(recordLocalDate)]);
-  const ai = data.summaries.filter((r) => r.source === 'ai').map((r): DailySummary => ({ ...r, status: r.sourceVersion === data.sourceVersion ? r.status : 'stale' }));
+  const dates = new Set([localDate(now), localDate(yesterday), ...data.meals.map(recordLocalDate), ...data.trainings.map(recordLocalDate), ...data.sleeps.map(recordLocalDate), ...(data.weights ?? []).map(recordLocalDate)]);
+  const ai = data.summaries.filter((r) => r.source === 'ai').map((r): DailySummary =>
+    r.status === 'stale' || isAiSummaryCurrent(r, data) ? r : { ...r, status: 'stale' });
   return { ...data, summaries: [...ai, ...Array.from(dates, (date): DailySummary => ({ id: `local-${date}`, date, markdown: summaryMarkdown(data, date), sourceVersion: data.sourceVersion, source: 'local', status: 'current', createdAt: now.toISOString() }))] };
 }
 
-export function removeRecord(data: AppData, type: 'meal' | 'training' | 'sleep', recordId: string): AppData {
+export function removeRecord(data: AppData, type: 'meal' | 'training' | 'sleep' | 'weight', recordId: string): AppData {
   const drafts = data.drafts ? { ...data.drafts } : undefined;
-  if (drafts?.[type]?.id === recordId) delete drafts[type];
-  return refreshSummaries({ ...data, ...(drafts ? { drafts } : {}), meals: type === 'meal' ? data.meals.filter((r) => r.id !== recordId) : data.meals, trainings: type === 'training' ? data.trainings.filter((r) => r.id !== recordId) : data.trainings, sleeps: type === 'sleep' ? data.sleeps.filter((r) => r.id !== recordId) : data.sleeps, summaries: data.summaries.filter((s) => s.source !== 'ai' || (s.sourceRecordIds && !s.sourceRecordIds.includes(recordId) && !s.inputSnapshot?.recordVersions.some((r) => r.id === recordId))), sourceVersion: data.sourceVersion + 1 });
+  if (type !== 'weight' && drafts?.[type]?.id === recordId) delete drafts[type];
+  const summaries = data.summaries.filter((summary) => summary.source !== 'ai'
+    || (Boolean(summary.inputSnapshot || summary.sourceRecordIds)
+      && !summary.sourceRecordIds?.includes(recordId)
+      && !summary.inputSnapshot?.recordVersions.some((record) => record.id === recordId)));
+  const weights = type === 'weight' ? (data.weights ?? []).filter((r) => r.id !== recordId) : undefined;
+  return refreshSummaries({
+    ...data,
+    ...(drafts ? { drafts } : {}),
+    ...(weights ? { weights, profile: syncProfileWeight(data.profile, weights) } : {}),
+    meals: type === 'meal' ? data.meals.filter((r) => r.id !== recordId) : data.meals,
+    trainings: type === 'training' ? data.trainings.filter((r) => r.id !== recordId) : data.trainings,
+    sleeps: type === 'sleep' ? data.sleeps.filter((r) => r.id !== recordId) : data.sleeps,
+    summaries,
+    sourceVersion: data.sourceVersion + 1,
+  });
+}
+
+/** Removes a single saved AI summary version while leaving local summaries and raw records intact. */
+export function removeAiSummary(data: AppData, summaryId: string): AppData {
+  const exists = data.summaries.some((summary) => summary.source === 'ai' && summary.id === summaryId);
+  if (!exists) return data;
+  return {
+    ...data,
+    summaries: data.summaries.filter((summary) => !(summary.source === 'ai' && summary.id === summaryId)),
+  };
 }
