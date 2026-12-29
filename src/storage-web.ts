@@ -2,8 +2,29 @@ import { BackupError } from './backup';
 import type { SnapshotStore } from './local-store';
 
 const DATABASE_NAME = 'health-compass-local-v1';
+const SNAPSHOT_LOCK = 'youjie-health-snapshot-v1';
+const SYNC_CHANNEL = 'youjie-health-sync';
 let opening: Promise<IDBDatabase> | undefined;
+let syncChannel: BroadcastChannel | undefined;
 const downloadUrls = new Set<string>();
+
+function snapshotSyncChannel(): BroadcastChannel | undefined {
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return;
+  try { return syncChannel ??= new BroadcastChannel(SYNC_CHANNEL); }
+  catch { return undefined; }
+}
+
+export function notifyWebSnapshotChange(): void {
+  try { snapshotSyncChannel()?.postMessage('changed'); }
+  catch { /* The snapshot has already committed. */ }
+}
+
+export function subscribeToWebSnapshotChanges(onChange: () => void): () => void {
+  const channel = snapshotSyncChannel();
+  const listener = (event: MessageEvent) => { if (event.data === 'changed') onChange(); };
+  channel?.addEventListener('message', listener);
+  return () => channel?.removeEventListener('message', listener);
+}
 
 function database(): Promise<IDBDatabase> {
   if (opening) return opening;
@@ -40,9 +61,25 @@ async function transaction<T>(store: 'snapshots' | 'media', mode: IDBTransaction
 }
 
 export const webSnapshotStore: SnapshotStore = {
+  async withLock(operation) {
+    const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+    return typeof locks?.request === 'function' ? locks.request(SNAPSHOT_LOCK, operation) : operation();
+  },
   async getItem(key) { return await transaction('snapshots', 'readonly', (store) => store.get(key)) ?? null; },
   async setItem(key, value) {
     await transaction('snapshots', 'readwrite', (store) => store.put(value, key));
+    autoRequestWebPersistenceOnce();
+  },
+  async compareAndSetItem(key, expected, value) {
+    // IndexedDB rejects stale writes even in browsers without Web Locks.
+    const previous = await transaction('snapshots', 'readwrite', (store) => {
+      const request = store.get(key);
+      request.addEventListener('success', () => {
+        if ((request.result ?? null) === expected) store.put(value, key);
+      });
+      return request;
+    });
+    if ((previous ?? null) !== expected) throw new BackupError('snapshot-conflict', '另一标签页刚保存了本机数据，请重试本次保存。');
     autoRequestWebPersistenceOnce();
   },
   async removeItem(key) { await transaction('snapshots', 'readwrite', (store) => store.delete(key)); },

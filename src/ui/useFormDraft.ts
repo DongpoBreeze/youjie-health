@@ -17,6 +17,16 @@ export type FormSession = {
   requestClose?: () => void;
 };
 
+class DraftReadError extends Error {}
+
+async function persistOnClose<T>(save: () => Promise<T>): Promise<T | true> {
+  try { return await save(); }
+  catch (error) {
+    if (error instanceof DraftReadError) return true;
+    throw error;
+  }
+}
+
 export function useFormSession(
   session: FormSession,
   callbacks: {
@@ -56,7 +66,7 @@ export function useFormSession(
     if (!begin("close")) return;
     void (async () => {
       try {
-        if (latest.current.beforeClose) await latest.current.beforeClose();
+        if (latest.current.beforeClose) await persistOnClose(latest.current.beforeClose);
         if (isActive()) latest.current.onClose();
       } catch (error) {
         if (isActive()) latest.current.onError(error);
@@ -112,6 +122,16 @@ export function compatibleDraft(reference: unknown, value: unknown): boolean {
   return typeof reference === typeof value;
 }
 
+function sameFormValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object"
+    || Array.isArray(left) !== Array.isArray(right)) return false;
+  const entries = Object.entries(left);
+  return entries.length === Object.keys(right).length && entries.every(([key, value]) =>
+    Object.hasOwn(right, key) && sameFormValue(value, (right as Record<string, unknown>)[key]),
+  );
+}
+
 export function useFormDraft<T extends object>(
   key: string,
   initial: T,
@@ -124,6 +144,9 @@ export function useFormDraft<T extends object>(
   const [saved, setSaved] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const readFailed = useRef(false);
+  const existingDraft = useRef<Partial<T> | null>(null);
+  const latestInitial = useRef(initial);
+  latestInitial.current = initial;
   const restore = useRef(options?.restore);
   restore.current = options?.restore;
   const current = useRef(form);
@@ -133,6 +156,8 @@ export function useFormDraft<T extends object>(
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const hydration = useRef<Promise<void>>(Promise.resolve());
+  const isNewForm = /^(?:meal|training|sleep)-new(?:-|$)/.test(key);
+  const isSavedMeal = key.startsWith("meal-") && !isNewForm;
   current.current = form;
   const isActive = useCallback(
     () => active.current && (!session || session.isActive()),
@@ -148,18 +173,41 @@ export function useFormDraft<T extends object>(
           : update;
       for (const field of Object.keys(next) as (keyof T)[])
         if (!Object.is(previous[field], next[field])) edited.current.add(field);
+      if (isSavedMeal) {
+        const photoFields = ["imageUri", "beforeImageUris", "afterImageUri"] as (keyof T)[];
+        // Persist the photo group together so an omitted after URI can encode a removal.
+        if (photoFields.some((field) => edited.current.has(field))) {
+          for (const field of photoFields)
+            if (Object.hasOwn(next, field)) edited.current.add(field);
+        }
+        if (edited.current.has("foodName" as keyof T) && Object.hasOwn(next, "foodNameSource"))
+          edited.current.add("foodNameSource" as keyof T);
+      }
       current.current = next;
       setFormState(next);
     },
-    [isActive],
+    [isActive, isSavedMeal],
   );
 
   const persist = useCallback(async () => {
     if (!isActive() || stopped.current) return false;
+    if (timer.current) clearTimeout(timer.current);
     await hydration.current;
     if (!isActive() || stopped.current) return false;
-    if (readFailed.current) throw new Error("草稿读取失败，未覆盖原草稿；请先重试读取。");
-    const value = current.current;
+    if (readFailed.current) throw new DraftReadError("草稿读取失败，未覆盖原草稿；请先重试读取。");
+    let value = existingDraft.current;
+    if (isNewForm && edited.current.size > 0) value = current.current;
+    if (!isNewForm && (value || edited.current.size > 0)) {
+      const changes: Partial<T> = { ...value };
+      for (const field of edited.current) changes[field] = current.current[field];
+      if (isSavedMeal && Object.hasOwn(changes, "imageUri") && !Object.hasOwn(changes, "afterImageUri")) {
+        // The loader derives a before-photo list for legacy primary-only drafts.
+        // Writing that list would turn an inherited after photo into a removal.
+        delete changes["beforeImageUris" as keyof T];
+      }
+      value = changes;
+    }
+    if (value === null) return true;
     const pending = queue.current.then(async () => {
       if (!isActive() || stopped.current) return false;
       await saveDraft(key, value);
@@ -180,7 +228,7 @@ export function useFormDraft<T extends object>(
       );
       throw error;
     }
-  }, [isActive, key]);
+  }, [isActive, isNewForm, isSavedMeal, key]);
 
   useEffect(() => {
     let live = true;
@@ -189,13 +237,17 @@ export function useFormDraft<T extends object>(
     hydration.current = loadDraft<unknown>(key)
       .then((draft) => {
         if (!live || !isActive()) return;
+        const base = latestInitial.current;
         if (draft !== null && restore.current) draft = restore.current(draft);
-        else if (draft !== null && !compatibleDraft(initial, draft))
+        else if (draft !== null && !compatibleDraft(base, draft))
           throw new Error("草稿字段不兼容，当前表单保留原始记录内容");
-        if (draft) {
-          const next = { ...current.current };
-          for (const field of Object.keys(draft) as (keyof T)[])
-            if (!edited.current.has(field)) next[field] = (draft as T)[field];
+        existingDraft.current = draft as Partial<T> | null;
+        if (draft || base !== initial) {
+          const next = { ...base };
+          for (const field of Object.keys(base) as (keyof T)[]) {
+            if (edited.current.has(field)) next[field] = current.current[field];
+            else if (draft && Object.hasOwn(draft, field)) next[field] = (draft as T)[field];
+          }
           current.current = next;
           setFormState(next);
         }
@@ -221,7 +273,26 @@ export function useFormDraft<T extends object>(
   }, [isActive, key, loadAttempt]);
 
   useEffect(() => {
+    if (!isSavedMeal || !isActive() || stopped.current) return;
+    // MealForm recreates its initial arrays and objects on each render.
+    const previous = current.current;
+    const draft = existingDraft.current;
+    let next = previous;
+    for (const field of Object.keys(initial) as (keyof T)[]) {
+      if (edited.current.has(field) || (draft && Object.hasOwn(draft, field))) continue;
+      if (sameFormValue(previous[field], initial[field])) continue;
+      if (next === previous) next = { ...previous };
+      next[field] = initial[field];
+    }
+    if (next !== previous) {
+      current.current = next;
+      setFormState(next);
+    }
+  }, [initial, isActive, isSavedMeal]);
+
+  useEffect(() => {
     if (!loaded || !isActive() || stopped.current || readFailed.current) return;
+    if (!existingDraft.current && edited.current.size === 0) return;
     setSaved(false);
     timer.current = setTimeout(() => {
       void persist().catch(() => undefined);
@@ -244,8 +315,7 @@ export function useFormDraft<T extends object>(
 
   const saveBeforeClose = useCallback(
     async (close: () => void) => {
-      if (timer.current) clearTimeout(timer.current);
-      if ((await persist()) && isActive()) close();
+      if ((await persistOnClose(persist)) && isActive()) close();
     },
     [isActive, persist],
   );

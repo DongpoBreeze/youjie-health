@@ -11,6 +11,7 @@ export const IOS_SOURCE_FILES = Object.freeze([
   '.easignore',
   '.github/workflows/ios-unsigned.yml',
   'App.tsx',
+  'LICENSE',
   'app.json',
   'assets/adaptive-icon-monochrome.png',
   'assets/adaptive-icon.png',
@@ -31,6 +32,8 @@ export const IOS_SOURCE_FILES = Object.freeze([
   'shared/meal-review.mjs',
   'shared/nutrition.d.mts',
   'shared/nutrition.mjs',
+  'src/ai-consent.ts',
+  'src/ai-presets.ts',
   'src/ai-provider.ts',
   'src/ai-settings-store.ts',
   'src/ai-settings-web.ts',
@@ -39,21 +42,26 @@ export const IOS_SOURCE_FILES = Object.freeze([
   'src/appearance-store.ts',
   'src/appearance.ts',
   'src/backup.ts',
+  'src/demo-data.ts',
   'src/domain.ts',
   'src/local-store.ts',
   'src/meal-analysis-draft.ts',
+  'src/meal-background.ts',
   'src/meal-nutrition-fields.ts',
   'src/meal-photo-autofill.ts',
   'src/meal-photos.ts',
   'src/meal-portion-reference.ts',
   'src/meal-review.ts',
   'src/meal-review-refresh.ts',
+  'src/meal-time.ts',
   'src/nutrition-correction.ts',
   'src/nutrition-schema.ts',
   'src/nutrition.ts',
   'src/profile-health.ts',
+  'src/pwa-web.ts',
   'src/record-updates.ts',
   'src/sleep-time.ts',
+  'src/storage-native.ts',
   'src/storage-web.ts',
   'src/storage.ts',
   'src/types.ts',
@@ -66,7 +74,12 @@ export const IOS_SOURCE_FILES = Object.freeze([
   'src/ui/meal-analysis.tsx',
   'src/ui/meal-form.tsx',
   'src/ui/meal-review.tsx',
+  'src/ui/module-history-cards.tsx',
+  'src/ui/module-history-data.ts',
+  'src/ui/module-history-heroes.tsx',
+  'src/ui/module-history.tsx',
   'src/ui/motion.tsx',
+  'src/ui/preferences-provider.tsx',
   'src/ui/profile-health.tsx',
   'src/ui/records.tsx',
   'src/ui/rhythm.tsx',
@@ -77,12 +90,19 @@ export const IOS_SOURCE_FILES = Object.freeze([
   'src/ui/tab-bar.tsx',
   'src/ui/theme-provider.tsx',
   'src/ui/theme.ts',
+  'src/ui/toast.tsx',
   'src/ui/today.tsx',
   'src/ui/training-form.tsx',
+  'src/ui/trends-data.ts',
   'src/ui/trends.tsx',
   'src/ui/useAiSettings.ts',
   'src/ui/useAppData.ts',
+  'src/ui/useBackgroundMeals.ts',
+  'src/ui/useDemoData.ts',
   'src/ui/useFormDraft.ts',
+  'src/ui/weight-form.tsx',
+  'src/weight-records.ts',
+  'src/weight-unit.ts',
   'tsconfig.json',
 ].sort());
 
@@ -90,6 +110,7 @@ const allowed = new Set(IOS_SOURCE_FILES);
 const buildScripts = new Set(IOS_SOURCE_FILES.filter((file) => file.startsWith('scripts/')));
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const privatePngChunks = new Set(['eXIf', 'tEXt', 'zTXt', 'iTXt']);
+const sourceExtensions = ['.js', '.jsx', '.json', '.ts', '.tsx', '.mjs', '.mts'];
 
 export function canonicalSourcePath(input) {
   if (typeof input !== 'string' || !input || /[\0\r\n:]/.test(input)) return null;
@@ -210,10 +231,14 @@ function assertClientText(file, text) {
     [/-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/, 'private key material'],
     [/\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/, 'a credential-shaped literal'],
     [/(?:apiKey|api_key|access_token|refresh_token|password)\s*["']?\s*[:=]\s*["'][^"'\r\n]{8,}["']/i, 'an embedded credential'],
-    [/\b(?:heightCm|weightKg)\s*:\s*\d+(?:\.\d+)?\b/, 'a prefilled body measurement'],
     [/data:(?:image|video)\/[\w.+-]+;base64,[A-Za-z0-9+/]{64,}/, 'embedded personal media'],
     [/(?:C:\\\\?Users\\|\/Users\/|\/home\/)[^\s"']+/i, 'a developer home path'],
   ];
+  // This file contains synthetic seven-day measurements loaded only on explicit
+  // demo opt-in. emptyData() always starts with an empty profile.
+  if (file !== 'src/demo-data.ts') {
+    checks.push([/\b(?:heightCm|weightKg)\s*:\s*\d+(?:\.\d+)?\b/, 'a prefilled body measurement']);
+  }
   if (!buildScripts.has(file)) {
     checks.push([/\bprocess\s*(?:\.\s*env|\[\s*["']env["']\s*\])|\bimport\.meta\.env/, 'client build environment access']);
   }
@@ -267,6 +292,10 @@ export function assertIosConfiguration(app, eas, packageJson) {
 async function approvedFile(root, file) {
   const relative = canonicalSourcePath(file);
   if (!relative || !allowed.has(relative)) throw new Error('An unapproved source path was requested.');
+  return regularSourceFile(root, relative);
+}
+
+async function regularSourceFile(root, relative) {
   let current = root;
   const parts = relative.split('/');
   for (let index = 0; index < parts.length; index += 1) {
@@ -281,10 +310,245 @@ async function approvedFile(root, file) {
   return actual;
 }
 
+// This policy also runs before npm ci, so scan the relevant JS/TS tokens using
+// Node alone. Keep comments and literal text out of the module syntax.
+function sourceTokens(source, jsx) {
+  const lexeme = /(?<trivia>\s+|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\/)|(?<string>'(?:\\[\s\S]|[^'\\\r\n])*'|"(?:\\[\s\S]|[^"\\\r\n])*")|(?<word>[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*)|(?<punct>=>|\?\.|\+\+|--|.)/gsuy;
+  const regexLiteral = /\/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/\\[\r\n])+\/[a-z]*/y;
+  const templateChunk = /(?:\\[\s\S]|[^\x60\\$]|\$(?!\{))*(\x60|\$\{)/y;
+  const jsxOpening = /<(?:([$_\p{ID_Start}][$\p{ID_Continue}.:-]*)(?=[\s/<>])|(?=>))/uy;
+  const jsxSpecial = /[<{]/g;
+  const expressionStart = /^(?:[=([{,:;!?~&|%^*/+\-<>]|=>|case|return|throw|void|yield|await)?$/;
+  const tokens = [];
+  let offset = 0;
+
+  function scanJsx(start) {
+    jsxOpening.lastIndex = start;
+    const opening = jsxOpening.exec(source);
+    if (!opening) return false;
+    const tag = opening[1] ?? '';
+    offset = jsxOpening.lastIndex;
+    let typeDepth = 0;
+    while (offset < source.length) {
+      const char = source[offset++];
+      if (char === '/' && source[offset] === '>') {
+        offset += 1;
+        return true;
+      }
+      if (char === '<') typeDepth += 1;
+      if (char === '>') {
+        if (typeDepth === 0) break;
+        typeDepth -= 1;
+      }
+      if (char === '{') scan(true);
+      if (char === '"' || char === "'") {
+        const close = source.indexOf(char, offset);
+        if (close === -1) return false;
+        offset = close + 1;
+      }
+    }
+    while (offset < source.length) {
+      jsxSpecial.lastIndex = offset;
+      const next = jsxSpecial.exec(source);
+      if (!next) return false;
+      offset = jsxSpecial.lastIndex;
+      if (next[0] === '{') {
+        scan(true);
+      } else if (source[offset] === '/') {
+        const end = source.indexOf('>', offset);
+        if (end === -1 || source.slice(offset + 1, end).trimEnd() !== tag) return false;
+        offset = end + 1;
+        return true;
+      } else if (!scanJsx(next.index)) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  function scan(stopAtBrace = false) {
+    let depth = 0;
+    let previous = '';
+    while (offset < source.length) {
+      lexeme.lastIndex = offset;
+      const { groups } = lexeme.exec(source);
+      offset = lexeme.lastIndex;
+      if (groups.trivia) continue;
+      if (groups.punct === '}' && stopAtBrace && depth === 0) return;
+      if (groups.punct === '{') depth += 1;
+      if (groups.punct === '}') depth -= 1;
+      if (jsx && groups.punct === '<' && expressionStart.test(previous)) {
+        const resume = offset;
+        const tokenCount = tokens.length;
+        tokens.push({ kind: 'literal' });
+        if (scanJsx(offset - 1)) {
+          tokens.push({ kind: 'literal' });
+          previous = 'literal';
+          continue;
+        }
+        // A TSX generic such as <T extends ...> can resemble an opening tag.
+        offset = resume;
+        tokens.length = tokenCount;
+      }
+      if (groups.punct === '/' && expressionStart.test(previous)) {
+        regexLiteral.lastIndex = offset - 1;
+        if (regexLiteral.test(source)) {
+          offset = regexLiteral.lastIndex;
+          tokens.push({ kind: 'literal' });
+          previous = 'literal';
+          continue;
+        }
+      }
+      if (groups.punct === '\x60') {
+        templateChunk.lastIndex = offset;
+        let chunk = templateChunk.exec(source);
+        if (chunk?.[1] === '\x60') {
+          tokens.push({ kind: 'string', value: chunk[0].slice(0, -1) });
+          offset = templateChunk.lastIndex;
+        } else {
+          tokens.push({ kind: 'literal' });
+          while (chunk) {
+            offset = templateChunk.lastIndex;
+            if (chunk[1] === '\x60') break;
+            scan(true);
+            tokens.push({ kind: 'literal' });
+            templateChunk.lastIndex = offset;
+            chunk = templateChunk.exec(source);
+          }
+        }
+        previous = 'literal';
+        continue;
+      }
+      if (groups.string) {
+        tokens.push({ kind: 'string', value: groups.string.slice(1, -1) });
+        previous = 'literal';
+      } else {
+        previous = groups.word ?? groups.punct;
+        tokens.push({ kind: groups.word ? 'word' : 'punct', value: previous });
+      }
+    }
+  }
+
+  scan();
+  return tokens;
+}
+
+function localModuleSpecifiers(source, file) {
+  const tokens = sourceTokens(source, /\.(?:tsx|jsx|js)$/.test(file));
+  const syntax = (index) => tokens[index]?.kind !== 'string' ? tokens[index]?.value : undefined;
+  const specifiers = new Set();
+  function add(index) {
+    if (tokens[index]?.kind !== 'string') return;
+    const specifier = tokens[index].value.replace(/\\(?:u\{([\da-f]{1,6})\}|u([\da-f]{4})|x([\da-f]{2})|(\r\n|[\s\S]))/gi,
+      (_, codePoint, unicode, hex, escaped) => {
+        if (codePoint || unicode || hex) {
+          const code = Number.parseInt(codePoint ?? unicode ?? hex, 16);
+          return code <= 0x10ffff ? String.fromCodePoint(code) : '\0';
+        }
+        return ({ '0': '\0', n: '\n', r: '\r', t: '\t', '\r': '', '\n': '', '\r\n': '' })[escaped] ?? escaped;
+      }).replaceAll('\\', '/');
+    if (/^\.\.?(?:\/|$)/.test(specifier)) specifiers.add(specifier);
+  }
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    const keyword = syntax(index);
+    if (!['import', 'export', 'require'].includes(keyword) || ['.', '?.', '#'].includes(syntax(index - 1))) continue;
+    let next = index + 1;
+    if (keyword !== 'export' && syntax(next) === '(') {
+      if ([')', ','].includes(syntax(next + 2))) add(next + 1);
+      continue;
+    }
+    if (keyword === 'require') continue;
+    if (keyword === 'import' && tokens[next]?.kind === 'string') {
+      add(next);
+      continue;
+    }
+    if (syntax(next) === 'type' && !['from', ','].includes(syntax(next + 1))) next += 1;
+    if (keyword === 'import' && tokens[next]?.kind === 'word') {
+      next += 1;
+      if (syntax(next) === ',') next += 1;
+    }
+    if (syntax(next) === '{') {
+      const close = tokens.findIndex((_, offset) => offset > next && syntax(offset) === '}');
+      if (close === -1) continue;
+      next = close + 1;
+    } else if (syntax(next) === '*') {
+      next += syntax(next + 1) === 'as' ? 3 : 1;
+    }
+    if (syntax(next) === 'from') add(next + 1);
+  }
+  return specifiers;
+}
+
+async function assertIosImportGraph(root, sources) {
+  const visited = new Set();
+  const unlisted = new Set();
+  const unresolved = new Set();
+  const directories = new Map();
+
+  async function readDirectory(directory) {
+    if (directory !== '.') {
+      const parent = await directoryEntries(path.posix.dirname(directory));
+      if (!parent?.get(path.posix.basename(directory))?.isDirectory()) return null;
+    }
+    const entries = await fs.readdir(path.join(root, directory), { withFileTypes: true });
+    return new Map(entries.map((entry) => [entry.name, entry]));
+  }
+
+  function directoryEntries(directory) {
+    if (!directories.has(directory)) directories.set(directory, readDirectory(directory));
+    return directories.get(directory);
+  }
+
+  async function resolve(base) {
+    const candidates = base === '.' ? [] : [base];
+    for (const stem of base === '.' ? ['index'] : [base, path.posix.join(base, 'index')]) {
+      for (const extension of sourceExtensions) {
+        candidates.push(stem + '.ios' + extension, stem + '.native' + extension, stem + extension);
+      }
+    }
+    for (const file of candidates) {
+      if (allowed.has(file)) return file;
+      // Exact casing keeps resolution consistent on Windows and the macOS/Linux runners.
+      const directory = await directoryEntries(path.posix.dirname(file));
+      const entry = directory?.get(path.posix.basename(file));
+      if (entry?.isFile() || entry?.isSymbolicLink()) return file;
+    }
+    return null;
+  }
+
+  async function visit(file) {
+    if (visited.has(file)) return;
+    visited.add(file);
+    if (!allowed.has(file)) unlisted.add(file);
+    if (buildScripts.has(file)) throw new Error('An iOS client dependency points to a build-only script: ' + file);
+    const extension = path.posix.extname(file);
+    if (extension === '.json' || !sourceExtensions.includes(extension)) return;
+    const source = sources.get(file) ?? await fs.readFile(await regularSourceFile(root, file), 'utf8');
+    for (const specifier of localModuleSpecifiers(source, file)) {
+      const base = path.posix.join(path.posix.dirname(file), specifier).replace(/\/$/, '');
+      if (base !== '.' && !canonicalSourcePath(base)) {
+        unresolved.add(file + ' imports a path outside the allowed source root');
+        continue;
+      }
+      const resolved = await resolve(base);
+      if (resolved) await visit(resolved);
+      else unresolved.add(base + ' (imported by ' + file + ')');
+    }
+  }
+
+  await visit('index.ts');
+  const errors = [];
+  if (unlisted.size) errors.push('iOS dependencies missing from IOS_SOURCE_FILES:\n' + [...unlisted].sort().join('\n'));
+  if (unresolved.size) errors.push('Unresolved local dependencies in the iOS import graph:\n' + [...unresolved].sort().join('\n'));
+  if (errors.length) throw new Error(errors.join('\n'));
+}
+
 export async function inspectSource(rootInput) {
   const root = await fs.realpath(rootInput);
   const entries = [];
   const json = {};
+  const sources = new Map();
   for (const file of IOS_SOURCE_FILES) {
     const actual = await approvedFile(root, file);
     const bytes = await fs.readFile(actual);
@@ -295,6 +559,7 @@ export async function inspectSource(rootInput) {
       // Build scripts contain controlled malicious fixtures and detection patterns,
       // but are never part of Metro's runtime import graph.
       if (!buildScripts.has(file)) assertClientText(file, text);
+      if (sourceExtensions.includes(path.posix.extname(file)) && !file.endsWith('.json')) sources.set(file, text);
       if (['app.json', 'eas.json', 'package.json'].includes(file)) json[file] = JSON.parse(text);
       if (file === 'package-lock.json') {
         const lock = JSON.parse(text);
@@ -309,12 +574,13 @@ export async function inspectSource(rootInput) {
     }
     entries.push(entry);
   }
+  await assertIosImportGraph(root, sources);
   assertIosConfiguration(json['app.json'], json['eas.json'], json['package.json']);
-  const defaults = await fs.readFile(path.join(root, 'src/types.ts'), 'utf8');
+  const defaults = sources.get('src/types.ts');
   if (!/export\s+const\s+emptyData\s*=\s*\([^)]*\)[^=]*=>\s*\(\{\s*version:\s*1,\s*profile:\s*\{\s*\},/.test(defaults)) {
     throw new Error('Fresh health records must begin with an empty profile. Review emptyData before packaging.');
   }
-  const secureStore = await fs.readFile(path.join(root, 'src/ai-settings.ts'), 'utf8');
+  const secureStore = sources.get('src/ai-settings.ts');
   if (!secureStore.includes('keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY')) throw new Error('The iOS AI credential store must remain unlocked-device-only and non-migrating.');
   return { entries, totalBytes: entries.reduce((total, entry) => total + entry.bytes, 0) };
 }

@@ -169,6 +169,77 @@ test('private runtime configuration and prefilled body measurements fail closed'
   await assert.rejects(inspectSource(source), /prefilled body measurement/);
 });
 
+test('the real worktree satisfies the iOS source allowlist and import graph', async () => {
+  const report = await inspectSource(root);
+  assert.deepEqual(report.entries.map((entry) => entry.path), IOS_SOURCE_FILES);
+});
+
+test('the import graph lists unregistered direct and transitive client dependencies', async (t) => {
+  const { source } = await fixture(t);
+  const entry = path.join(source, 'index.ts');
+  await fs.appendFile(entry, [
+    '',
+    '// import "./absent-line-comment";',
+    '/* export * from "./absent-block-comment"; require("./absent-comment-call"); */',
+    'const note = "require(\'./absent-string\')";',
+    'const pattern = /import\\(".\\/absent-regex"\\)/;',
+    'const text = `import("./absent-template-text")`;',
+    'import "./src/ios-policy-new-entry";',
+  ].join('\n'));
+  const newDirectory = path.join(source, 'src/ios-policy-new-directory');
+  await fs.mkdir(newDirectory);
+  await fs.writeFile(path.join(source, 'src/ios-policy-new-entry.ts'), [
+    'import App from "../App";',
+    'export { default as payload } from "./ios-policy-new-directory";',
+    'export const nested = import(',
+    '  /* whitespace and comments between tokens */ "./ios-policy-new-directory/lazy.mjs",',
+    ');',
+  ].join('\n'));
+  await fs.writeFile(path.join(newDirectory, 'index.mts'), 'export default require("./data.json");');
+  await fs.writeFile(path.join(newDirectory, 'data.json'), '{}');
+  await fs.writeFile(path.join(newDirectory, 'lazy.mjs'), 'import "../ios-policy-new-entry"; import "./view";');
+  await fs.writeFile(path.join(newDirectory, 'view.tsx'), [
+    'export const view = <Text>It\'s a sample. require("./absent-jsx-text")',
+    '  {`before ${require("./nested.js")} after`}',
+    '</Text>;',
+  ].join('\n'));
+  await fs.writeFile(path.join(newDirectory, 'nested.js'), 'export default "fixture";');
+  await assert.rejects(inspectSource(source), (error) => {
+    assert.deepEqual(error.message.split('\n'), [
+      'iOS dependencies missing from IOS_SOURCE_FILES:',
+      'src/ios-policy-new-directory/data.json',
+      'src/ios-policy-new-directory/index.mts',
+      'src/ios-policy-new-directory/lazy.mjs',
+      'src/ios-policy-new-directory/nested.js',
+      'src/ios-policy-new-directory/view.tsx',
+      'src/ios-policy-new-entry.ts',
+    ]);
+    return true;
+  });
+  await fs.unlink(path.join(source, 'src/ios-policy-new-entry.ts'));
+  await assert.rejects(inspectSource(source), /Unresolved local dependencies[\s\S]+src\/ios-policy-new-entry \(imported by index\.ts\)/);
+});
+
+test('only the demo body measurements are exempt from client text checks', async (t) => {
+  const { source } = await fixture(t);
+  const demo = path.join(source, 'src/demo-data.ts');
+  const withMeasurements = await fs.readFile(demo, 'utf8') + '\nconst synthetic = { heightCm: 175, weightKg: 71.2 };\n';
+  await fs.writeFile(demo, withMeasurements);
+  await inspectSource(source);
+
+  const rejected = [
+    ['const apiKey = "test-only-credential";', /embedded credential in src\/demo-data\.ts/],
+    ['const key = "-----BEGIN PRIVATE KEY-----";', /private key material in src\/demo-data\.ts/],
+    ['const home = "/Users/test-fixture/health";', /developer home path in src\/demo-data\.ts/],
+    ['const value = process.env.TEST_ONLY;', /client build environment access in src\/demo-data\.ts/],
+    ['const photo = "data:image/png;base64,' + 'A'.repeat(64) + '";', /embedded personal media in src\/demo-data\.ts/],
+  ];
+  for (const [fixtureText, diagnostic] of rejected) {
+    await fs.writeFile(demo, withMeasurements + fixtureText);
+    await assert.rejects(inspectSource(source), diagnostic);
+  }
+});
+
 test('the unsigned native build requires a compatible Xcode/SDK and uses device Release signing exclusions', () => {
   const compatible = { xcodeVersion: '26.3', sdkVersion: '26.2', swiftVersion: '6.2.3', minimumXcode: '16.1', minimumIos: '16.4', minimumSwift: '6.2' };
   assert.deepEqual(validateUnsignedToolchain(compatible), compatible);

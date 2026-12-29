@@ -19,7 +19,7 @@ const MIME_TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
 };
 
-function startSubpathServer() {
+function startSubpathServer(rewriteWorker?: (source: string) => Promise<string>) {
   const notFoundPaths: string[] = [];
   const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -49,7 +49,8 @@ function startSubpathServer() {
     try {
       const stat = await fs.stat(filePath);
       const target = stat.isDirectory() ? path.join(filePath, 'index.html') : filePath;
-      const body = await fs.readFile(target);
+      const file = await fs.readFile(target);
+      const body = rewriteWorker && relPath === 'sw.js' ? await rewriteWorker(file.toString('utf8')) : file;
       const ext = path.extname(target).toLowerCase();
       res.writeHead(200, {
         'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
@@ -79,6 +80,67 @@ function startSubpathServer() {
     });
   });
 }
+
+test('first PWA install preserves the open meal form and updates reload only after clicking Update', async ({ page }) => {
+  let releaseInstall = () => {};
+  const installGate = new Promise<void>((resolve) => { releaseInstall = resolve; });
+  let installRequested = false;
+  let workerRevision = '';
+  const srv = await startSubpathServer(async (source) => {
+    installRequested = true;
+    await installGate;
+    return source + workerRevision;
+  });
+  const navigations: string[] = [];
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame()) navigations.push(frame.url());
+  });
+
+  try {
+    await page.goto(srv.url, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: '记饮食', exact: true }).click();
+    const form = page.getByRole('dialog');
+    const foodName = form.getByLabel('食物名称', { exact: true });
+    await foodName.fill('首装期间填写的午餐');
+    await expect.poll(() => installRequested).toBe(true);
+    expect(await page.evaluate(() => navigator.serviceWorker.controller)).toBeNull();
+
+    releaseInstall();
+    const controllerState = () => page.evaluate(() => navigator.serviceWorker.controller?.state);
+    await expect.poll(controllerState).toBe('activated');
+    await expect(foodName).toHaveValue('首装期间填写的午餐');
+    expect(navigations).toEqual([srv.url]);
+
+    await form.getByLabel('关闭', { exact: true }).click();
+    await expect(form).toHaveCount(0);
+    await page.getByRole('tab', { name: '设置', exact: true }).click();
+    const updateButton = page.getByTestId('settings-pwa-update');
+    await expect(updateButton).toHaveCount(0);
+
+    // Change the served worker bytes so Chromium installs a new waiting worker.
+    workerRevision = '\n// Test deployment revision 2\n';
+    await page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.ready;
+      await registration.update();
+    });
+    await expect(updateButton).toBeVisible();
+    expect(await page.evaluate(async () => (await navigator.serviceWorker.ready).waiting?.state)).toBe('installed');
+    expect(navigations).toEqual([srv.url]);
+
+    await Promise.all([
+      page.waitForEvent('framenavigated', { predicate: (frame) => frame === page.mainFrame() }),
+      updateButton.click(),
+    ]);
+    await expect(page.getByRole('tab', { name: '今天', exact: true })).toBeVisible();
+    await expect.poll(controllerState).toBe('activated');
+    expect(navigations).toEqual([srv.url, srv.url]);
+    expect(srv.notFoundPaths).toEqual([]);
+  } finally {
+    releaseInstall();
+    await page.close();
+    await srv.close();
+  }
+});
 
 test('GitHub Pages subpath (/youjie-health/): ?demo=1 auto-loads 7-day sample, PWA SW caches offline, IndexedDB persists across reload', async ({ browser }) => {
   test.setTimeout(90_000);
@@ -140,6 +202,18 @@ test('GitHub Pages subpath (/youjie-health/): ?demo=1 auto-loads 7-day sample, P
     await expect(page.getByTestId('settings-web-storage')).toBeVisible();
     await expect(page.getByTestId('settings-web-pwa')).toContainText('添加到主屏幕（PWA）');
     await expect(page.getByTestId('settings-web-storage')).toContainText('浏览器 IndexedDB 持久化');
+    await page.getByText('AI 服务设置', { exact: true }).click();
+    const aiSettings = page.getByRole('dialog');
+    const zhipu = aiSettings.getByRole('radio', { name: '智谱', exact: true });
+    const corsNote = aiSettings.getByText(/^智谱开放平台未返回浏览器跨域头/);
+    await expect(zhipu).toContainText('仅 App');
+    await expect(corsNote).toHaveCount(0);
+    await zhipu.click();
+    await expect(corsNote).toBeVisible();
+    await aiSettings.getByRole('radio', { name: 'Gemini', exact: true }).click();
+    await expect(corsNote).toHaveCount(0);
+    await aiSettings.getByLabel('关闭', { exact: true }).click();
+    await expect(aiSettings).toHaveCount(0);
 
     // 3) Go COMPLETELY OFFLINE and reload clean subpath URL -> must render from SW + IndexedDB!
     await context.setOffline(true);

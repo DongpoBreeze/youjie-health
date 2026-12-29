@@ -6,6 +6,8 @@ export type AiProviderPreset = {
   baseUrl: string;
   protocol: AiConnection['protocol'];
   hint: string;
+  webCorsLimited?: boolean;
+  webNote?: string;
 };
 
 export const DEFAULT_AI_URL_PLACEHOLDER = 'https://api.openai.com/v1';
@@ -46,6 +48,8 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     protocol: 'chat_completions',
     hint: '国内直连 · 支持 GLM-4V 视觉模型',
+    webCorsLimited: true,
+    webNote: '智谱开放平台未返回浏览器跨域头，仅支持 Android / iOS 原生端直连；Web 版请改用 OpenRouter / Gemini / 硅基流动 / 阿里云百炼 / OpenAI，或自行填写支持跨域的代理地址。',
   },
   {
     id: 'dashscope',

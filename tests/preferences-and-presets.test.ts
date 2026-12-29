@@ -146,3 +146,11 @@ test('AI provider preset matching trims trailing slashes and prefers a matching 
   assert.equal(matchAiProviderPreset('', 'responses'), null);
   assert.equal(matchAiProviderPreset('https://custom.example/v1'), null);
 });
+
+test('only the Zhipu preset has a Web CORS restriction', () => {
+  const limitedPresets = AI_PROVIDER_PRESETS.filter((preset) => preset.webCorsLimited);
+  assert.deepEqual(limitedPresets.map((preset) => preset.id), ['zhipu']);
+  assert.equal(AI_PROVIDER_PRESETS.length - limitedPresets.length, 5);
+  assert.equal(limitedPresets[0]?.webCorsLimited, true);
+  assert.match(limitedPresets[0]?.webNote ?? '', /支持跨域的代理地址/);
+});

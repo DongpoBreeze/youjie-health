@@ -29,10 +29,18 @@ jobs:
 
       - run: npm ci
 
+      - run: npm run ios:check
+
       # The script suite includes a real local JPEG cropper backed by Chromium.
       - name: Install the browser required by script tests
         run: npx playwright install --with-deps chromium
 
-      # Typecheck plus unit, gateway and script tests. Browser (Playwright) tests
-      # need a running Expo web server and stay local for now.
       - run: npm run test:all
+
+      - name: Build Web PWA for GitHub Pages
+        run: npm run build:web:pages
+
+      - name: Smoke-test the built Web PWA
+        env:
+          TEST_AI_MOCK: '1'
+        run: npx playwright test tests/web-pwa-demo-ui.e2e.ts

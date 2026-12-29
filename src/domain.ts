@@ -10,10 +10,25 @@ export function uid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+function formatterByTimezone(locale: string, options: Intl.DateTimeFormatOptions) {
+  const cache = new Map<string, Intl.DateTimeFormat>();
+  return (timezone: string) => {
+    const cached = cache.get(timezone);
+    if (cached) return cached;
+    const formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone: timezone });
+    if (cache.size >= 64) cache.delete(cache.keys().next().value!);
+    cache.set(timezone, formatter);
+    return formatter;
+  };
+}
+
+const recordDateFormatter = formatterByTimezone('en-US', { year: 'numeric', month: '2-digit', day: '2-digit' });
+const clockFormatter = formatterByTimezone('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+
 export function recordLocalDate(record: MealRecord | TrainingRecord | SleepRecord | WeightRecord): string {
   const value = record.type === 'sleep' ? record.wokeAt : record.occurredAt;
   if (!record.timezone) return localDate(value);
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: record.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(value));
+  const parts = recordDateFormatter(record.timezone).formatToParts(new Date(value));
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)!.value;
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
@@ -34,9 +49,7 @@ const minutesToAngle = 2 * Math.PI / minutesInDay;
 function clockMinutes(timestamp: string, timezone?: string): number {
   const date = new Date(timestamp);
   if (!timezone) return date.getHours() * 60 + date.getMinutes() + date.getSeconds() / 60;
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: timezone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-  }).formatToParts(date);
+  const parts = clockFormatter(timezone).formatToParts(date);
   const value = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === type)!.value);
   return value('hour') * 60 + value('minute') + value('second') / 60;
 }
@@ -249,7 +262,8 @@ export function exerciseProgressionAdvice(exercise: TrainingExercise, context: E
 
 function progressionSummary(record: TrainingRecord, history: TrainingRecord[], legacy = false): { headline: string; items: ExerciseAdviceResult[] } {
   if (record.mode === 'cardio') {
-    return { headline: `已完成 ${record.durationMinutes ?? 0} 分钟${record.exercise}。根据身体感受安排恢复。`, items: [] };
+    const completed = record.durationMinutes === undefined ? `${record.exercise}时长未填写。` : `已完成 ${record.durationMinutes} 分钟${record.exercise}。`;
+    return { headline: `${completed}根据身体感受安排恢复。`, items: [] };
   }
   const exercises = trainingExercises(record);
   const context: ExerciseAdviceContext = {
@@ -392,7 +406,7 @@ export function summaryMarkdown(data: AppData, date = localDate()): string {
     }),
     '', '## 训练',
     ...(training.length ? training.map((r) => [
-      `- ${r.exercise}：${r.mode === 'cardio' ? `${r.durationMinutes} 分钟` : r.exercises?.length ? r.exercises.map((e) => `${e.name}（${setsText(e.sets)}）`).join('；') : setsText(r.sets)}`,
+      `- ${r.exercise}：${r.mode === 'cardio' ? (r.durationMinutes === undefined ? '时长未填写' : `${r.durationMinutes} 分钟`) : r.exercises?.length ? r.exercises.map((e) => `${e.name}（${setsText(e.sets)}）`).join('；') : setsText(r.sets)}`,
       ...(r.pain === 'unknown' ? [] : [`疼痛：${r.pain === 'yes' ? '有' : '无'}`]),
       ...(r.controlled === 'unknown' ? [] : [`动作可控：${r.controlled === 'yes' ? '是' : '否'}`]),
       ...(r.rir === 'unknown' ? [] : [`最少剩余次数：${r.rir}`]),

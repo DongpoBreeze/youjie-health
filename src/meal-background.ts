@@ -1,4 +1,4 @@
-import type { AnalysisVersion, MealRecord, Profile } from './types';
+import type { AnalysisVersion, AppData, MealRecord, Profile } from './types';
 import { uid } from './domain';
 import { applyEstimatedMealQuantities, buildMealReviewAnalysis, createMealReviewRows } from './meal-review';
 import { LOCAL_REVIEW_MODEL, withPortionAssumption } from './meal-review-refresh';
@@ -25,9 +25,21 @@ export function buildBackgroundMealPlaceholderName(mealType: MealRecord['mealTyp
   return `${mealType}${BACKGROUND_MEAL_PLACEHOLDER_SUFFIX}`;
 }
 
-export function revertBackgroundMealPlaceholderName(meal: MealRecord): MealRecord {
-  if (!isBackgroundPlaceholderName(meal.foodName)) return meal;
+export function revertBackgroundMealPlaceholderName<T extends Pick<MealRecord, 'mealType' | 'foodName' | 'foodNameSource'>>(meal: T): T {
+  if (meal.foodNameSource === 'user' || !meal.foodName.endsWith(BACKGROUND_MEAL_PLACEHOLDER_SUFFIX)
+    || !isBackgroundPlaceholderName(meal.foodName)) return meal;
   return { ...meal, foodName: `${meal.mealType}${BACKGROUND_MEAL_PENDING_SUFFIX}` };
+}
+
+export function revertOrphanedBackgroundMealPlaceholders(data: AppData, activeIds: ReadonlySet<string>): { data: AppData; revertedCount: number } {
+  let revertedCount = 0;
+  const meals = data.meals.map((meal) => {
+    if (activeIds.has(meal.id)) return meal;
+    const reverted = revertBackgroundMealPlaceholderName(meal);
+    if (reverted !== meal) revertedCount += 1;
+    return reverted;
+  });
+  return { data: revertedCount > 0 ? { ...data, meals } : data, revertedCount };
 }
 
 export function applyBackgroundMealAnalysis(

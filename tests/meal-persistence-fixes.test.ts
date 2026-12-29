@@ -280,9 +280,8 @@ test('failure, explicit cancellation, settings changes and closed sessions canno
       assert.equal(h.field('热量 kcal').value, '500');
       await h.act(() => h.sheet().onClose());
     }
-    const state = drafts.get('meal-saved-meal') as any;
-    assert.equal(state.analysisDraft.history.length, 0);
-    assert.equal(state.analysisDraft.review, null);
+    assert.equal(h.closed(), true);
+    assert.equal(drafts.has('meal-saved-meal'), false);
     assert.equal(h.requests[0].signal.aborted, reason !== 'settings');
   }
 });
@@ -320,31 +319,39 @@ test('legacy flat drafts and backups retain the saved analysis; malformed analys
   assert.equal(JSON.stringify(valid), original);
 });
 
-test('failed or incompatible hydration never autosaves initial data over the original draft and permits an explicit read retry', async () => {
+test('failed or incompatible hydration preserves the original draft during a read retry or close', async () => {
   const original = { beforeImageUris: [image], foodName: '不可丢失的原草稿' };
   for (const fail of ['read', 'invalid'] as const) {
     let recovered = false;
     const drafts = new Map<string, unknown>([['meal-new', structuredClone(original)]]);
-    const h = mealFormHarness({ drafts, load: async () => {
+    const load = async () => {
       if (recovered) return original;
       if (fail === 'read') throw new Error('mock read error');
       return { ...original, analysisDraft: { version: 1, confirmed: { broken: true } } };
-    } });
+    };
+    const h = mealFormHarness({ drafts, load });
     await h.flush();
     await new Promise((resolve) => setTimeout(resolve, 380));
     await h.flush();
     assert.equal(h.writes.length, 0);
     assert.deepEqual(drafts.get('meal-new'), original);
     assert.match(h.get('DraftStatus').error, /读取草稿失败/);
-    await h.act(() => h.sheet().onClose());
-    assert.equal(h.closed(), false);
-    assert.equal(h.writes.length, 0);
     recovered = true;
     await h.act(() => h.button('重试读取餐食草稿').onPress());
     assert.equal(h.field('食物名称').value, original.foodName);
     await h.act(() => h.sheet().onClose());
     assert.equal(h.closed(), true);
     assert.ok(h.writes.length > 0);
+
+    recovered = false;
+    const reopened = mealFormHarness({ drafts, load });
+    const beforeClose = drafts.get('meal-new');
+    await reopened.flush();
+    assert.match(reopened.get('DraftStatus').error, /读取草稿失败/);
+    await reopened.act(() => reopened.sheet().onClose());
+    assert.equal(reopened.closed(), true);
+    assert.equal(reopened.writes.length, 0);
+    assert.strictEqual(drafts.get('meal-new'), beforeClose);
   }
 });
 

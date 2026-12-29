@@ -11,6 +11,7 @@ import {
   Easing,
   Modal,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -18,6 +19,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import * as Sharing from "expo-sharing";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   type DailySummary,
@@ -26,26 +28,27 @@ import {
   type Profile,
   type WorkoutTemplate,
 } from "./src/types";
-import { exportBackup, exportDailyMarkdown } from "./src/storage";
+import { exportBackup, exportDailyMarkdown, exportRawRecoverySnapshot, readRawSnapshotForRecovery } from "./src/storage";
 import { isAiSummaryCurrent, mealNutritionStatus, recordLocalDate, removeAiSummary, removeRecord, sessionProgressionSummary, uid } from "./src/domain";
-import { applyBackgroundMealAnalysis, revertBackgroundMealPlaceholderName } from "./src/meal-background";
+import { revertBackgroundMealPlaceholderName } from "./src/meal-background";
 import { latestWeightRecord } from "./src/weight-records";
 import { formatWeight, formatWeightDelta } from "./src/weight-unit";
-import { buildDemoAppData, hasDemoData, hasOnlyEmptyData } from "./src/demo-data";
-import { hasDemoQueryFlag, initWebPwa } from "./src/pwa-web";
+import { initWebPwa } from "./src/pwa-web";
 import { useAppData } from "./src/ui/useAppData";
 import { aiServiceHost, useAiSettings } from "./src/ui/useAiSettings";
+import { useBackgroundMeals } from "./src/ui/useBackgroundMeals";
+import { useDemoData } from "./src/ui/useDemoData";
 import { upsertMeal, upsertProfileWithWeight, upsertSleep, upsertTraining, upsertWeight, upsertWorkoutTemplate } from "./src/record-updates";
 import { analyzeMeal, analyzeSummary, getAiSettingsVersion, isAiConfigured } from "./src/ai";
 import { type AiSettings } from "./src/ai-provider";
 import { appendNutritionCorrection } from "./src/nutrition-correction";
 import type { FormSession } from "./src/ui/useFormDraft";
-import type { BackgroundMealJob, Kind, MealDraft, ModalKind, PhotoAnalysisResult, SleepDraft, Tab, TrainingDraft, WeightDraft } from "./src/ui/app-types";
+import type { Kind, MealDraft, ModalKind, PhotoAnalysisResult, SleepDraft, Tab, TrainingDraft, WeightDraft } from "./src/ui/app-types";
 import { confirmAction, errorText, notify, sleepHours, today } from "./src/ui/format";
 import { space, type ThemeTokens } from "./src/ui/theme";
 import { ThemeProvider, useTheme, useThemedStyles } from "./src/ui/theme-provider";
 import { PreferencesProvider, usePreferences } from "./src/ui/preferences-provider";
-import { Banner, SmallButton } from "./src/ui/components";
+import { Banner, SmallButton, useBaseStyles } from "./src/ui/components";
 import { Toast, type ToastTone } from "./src/ui/toast";
 import { TABS, TabBar, tabLabel } from "./src/ui/tab-bar";
 import { AnalysisWaitTime } from "./src/ui/analysis-wait-time";
@@ -83,12 +86,15 @@ type ToastState = {
 };
 
 function AppShell() {
-  const { type, scheme, error: appearanceError } = useTheme();
+  const { type, color, scheme, error: appearanceError } = useTheme();
   const { weightUnit, aiConsent, needsConsentForHost, rememberConsentHost, clearConsentHosts } = usePreferences();
   const styles = useThemedStyles(createStyles);
+  const base = useBaseStyles();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [error, setError] = useState("");
+  const [recoveryExporting, setRecoveryExporting] = useState(false);
+  const [recoveryExportMessage, setRecoveryExportMessage] = useState("");
   const {
     data, dataRef, ready, readFailure, storageWarning, setStorageWarning, takeWarning,
     commit, importFromBackup, clearAll, reload,
@@ -96,7 +102,6 @@ function AppShell() {
   const [tab, setTabState] = useState<Tab>("today");
   // Archive and module history occupy the same stack slot, keeping the originating tab selected.
   const [subPage, setSubPage] = useState<"records" | Kind | null>(null);
-  const demoAutoLoadedRef = useRef(false);
   useEffect(() => {
     if (Platform.OS === "web") initWebPwa();
   }, []);
@@ -151,8 +156,6 @@ function AppShell() {
   const toastSeq = useRef(0);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiStartedAt, setAiStartedAt] = useState<number | null>(null);
-  const [bgMealJobs, setBgMealJobs] = useState<Record<string, BackgroundMealJob>>({});
-  const bgMealControllers = useRef<Map<string, AbortController>>(new Map());
   const ai = useAiSettings();
   const aiSettings = ai.settings;
   const aiSettingsIssue = ai.issue;
@@ -173,11 +176,6 @@ function AppShell() {
       onAction: options?.onAction,
     });
   }, []);
-  const abortAllBackgroundMeals = useCallback(() => {
-    for (const controller of bgMealControllers.current.values()) controller.abort();
-    bgMealControllers.current.clear();
-    setBgMealJobs({});
-  }, []);
   const contentStyle = useMemo(
     () => [
       styles.content,
@@ -188,8 +186,6 @@ function AppShell() {
   useEffect(
     () => () => {
       aiController.current?.abort();
-      for (const controller of bgMealControllers.current.values()) controller.abort();
-      bgMealControllers.current.clear();
       sessionRef.current = null;
     },
     [],
@@ -216,7 +212,7 @@ function AppShell() {
       };
     });
   };
-  const dismissForm = () => {
+  const dismissForm = useCallback(() => {
     sessionRef.current = null;
     setFormSession(null);
     takeWarning();
@@ -224,11 +220,11 @@ function AppShell() {
     setEditId(undefined);
     setMealEntry(undefined);
     setError("");
-  };
+  }, [takeWarning]);
   const close = (session: FormSession) => {
     if (sessionRef.current === session) dismissForm();
   };
-  const open = (kind: Exclude<ModalKind, null>, id?: string, entry?: "analyze" | "complete") => {
+  const open = useCallback((kind: Exclude<ModalKind, null>, id?: string, entry?: "analyze" | "complete") => {
     const session: FormSession = {
       id: ++sessionId.current,
       epoch: epoch.current,
@@ -243,7 +239,7 @@ function AppShell() {
     setEditId(id);
     setMealEntry(kind === "meal" ? entry : undefined);
     setModal(kind);
-  };
+  }, []);
   const openWeight = (id?: string) => open("weight", id);
   const requireSession = (session: FormSession) => {
     if (!session.isActive() || session.epoch !== epoch.current)
@@ -270,138 +266,28 @@ function AppShell() {
     );
   }, [aiConsent.askEveryTime, aiSettings, needsConsentForHost, rememberConsentHost]);
 
-  const startBackgroundMealAnalysis = useCallback(async (meal: MealRecord) => {
-    if (aiSettingsIssue) {
-      showToast(aiSettingsIssue, { tone: "warning", durationMs: 4200 });
-      return;
-    }
-    if (!isAiConfigured()) {
-      showToast("AI 尚未配置。照片已保存，配置后可重新识别。", { tone: "info", durationMs: 4200 });
-      return;
-    }
-    bgMealControllers.current.get(meal.id)?.abort();
-    const controller = new AbortController();
-    const startedAt = Date.now();
-    const requestEpoch = epoch.current;
-    const settingsVersion = getAiSettingsVersion();
-    const expectedRevision = meal.revision ?? 1;
-    bgMealControllers.current.set(meal.id, controller);
-    setBgMealJobs((current) => ({ ...current, [meal.id]: { status: "analyzing", startedAt } }));
-    try {
-      const result = await analyzeMeal(meal, dataRef.current.profile, controller.signal, uid());
-      if (
-        controller.signal.aborted
-        || requestEpoch !== epoch.current
-        || settingsVersion !== getAiSettingsVersion()
-      ) return;
-      let outcome: ReturnType<typeof applyBackgroundMealAnalysis> | null = null;
-      await commit((current) => {
-        const latest = current.meals.find((item) => item.id === meal.id);
-        if (!latest) return current;
-        const applied = applyBackgroundMealAnalysis(latest, result, current.profile, expectedRevision);
-        if (applied.skippedReason) return current;
-        outcome = applied;
-        return {
-          ...current,
-          meals: current.meals.map((item) => item.id === meal.id ? applied.updated : item),
-        };
-      });
-      if (bgMealControllers.current.get(meal.id) === controller) {
-        bgMealControllers.current.delete(meal.id);
-        setBgMealJobs((current) => {
-          const next = { ...current };
-          delete next[meal.id];
-          return next;
-        });
-      }
-      if (!outcome || requestEpoch !== epoch.current) return;
-      const resolved = outcome as ReturnType<typeof applyBackgroundMealAnalysis>;
-      if (resolved.autoEstimated && resolved.estimatedCalories !== null) {
-        showToast(
-          `「${resolved.updated.foodName}」识别完成：约 ${Math.round(resolved.estimatedCalories)} kcal（AI 估算，可随时微调）`,
-          { tone: "success", durationMs: 5500, actionLabel: "去微调", onAction: () => open("meal", meal.id, "complete") },
-        );
-      } else {
-        showToast(
-          `「${resolved.updated.foodName}」已识别菜品，补充食用量后计入今日营养。`,
-          { tone: "info", durationMs: 5500, actionLabel: "去补录", onAction: () => open("meal", meal.id, "complete") },
-        );
-      }
-    } catch (e) {
-      if (bgMealControllers.current.get(meal.id) === controller) {
-        bgMealControllers.current.delete(meal.id);
-      }
-      if (controller.signal.aborted || requestEpoch !== epoch.current) {
-        setBgMealJobs((current) => {
-          const next = { ...current };
-          delete next[meal.id];
-          return next;
-        });
-        return;
-      }
-      const reason = errorText(e);
-      await commit((current) => {
-        const latest = current.meals.find((item) => item.id === meal.id);
-        if (!latest || (latest.revision ?? 1) !== expectedRevision) return current;
-        const reverted = revertBackgroundMealPlaceholderName(latest);
-        if (reverted === latest) return current;
-        return { ...current, meals: current.meals.map((item) => item.id === meal.id ? reverted : item) };
-      }).catch(() => undefined);
-      setBgMealJobs((current) => ({ ...current, [meal.id]: { status: "error", startedAt, error: reason } }));
-      showToast(`后台识别未完成：${reason}`, {
-        tone: "warning",
-        durationMs: 5500,
-        actionLabel: "重试",
-        onAction: () => {
-          const latest = dataRef.current.meals.find((item) => item.id === meal.id);
-          if (latest) void startBackgroundMealAnalysis(latest);
-        },
-      });
-    }
-  }, [aiSettingsIssue, commit, dataRef, showToast]);
-
-  const cancelBackgroundMeal = useCallback((mealId: string) => {
-    const controller = bgMealControllers.current.get(mealId);
-    if (controller) {
-      controller.abort();
-      bgMealControllers.current.delete(mealId);
-    }
-    setBgMealJobs((current) => {
-      if (!(mealId in current)) return current;
-      const next = { ...current };
-      delete next[mealId];
-      return next;
-    });
-    void commit((current) => {
-      const latest = current.meals.find((item) => item.id === mealId);
-      if (!latest) return current;
-      const reverted = revertBackgroundMealPlaceholderName(latest);
-      if (reverted === latest) return current;
-      return { ...current, meals: current.meals.map((item) => item.id === mealId ? reverted : item) };
-    }).catch(() => undefined);
-    showToast("已取消后台识别，照片已保留。", { tone: "info", durationMs: 3200 });
-  }, [commit, showToast]);
-
-  const retryBackgroundMeal = useCallback((mealId: string) => {
-    const meal = dataRef.current.meals.find((item) => item.id === mealId);
-    if (!meal) return;
-    if (aiSettingsIssue) {
-      showToast(aiSettingsIssue, { tone: "warning", durationMs: 4200 });
-      return;
-    }
-    if (!isAiConfigured()) {
-      showToast("AI 尚未配置。请先在“设置 → AI 服务设置”中连接 AI。", { tone: "info", durationMs: 4200 });
-      return;
-    }
-    requestAiConsent(
-      "重新识别这餐？",
-      `本次将照片和补充说明直接发送至 ${aiServiceHost(aiSettings)}，由该服务按其政策处理和计费。`,
-      () => {
-        const latest = dataRef.current.meals.find((item) => item.id === mealId);
-        if (latest) void startBackgroundMealAnalysis(latest);
-      },
-    );
-  }, [aiSettings, aiSettingsIssue, dataRef, requestAiConsent, showToast, startBackgroundMealAnalysis]);
+  const openMealForCompletion = useCallback((id: string) => open("meal", id, "complete"), [open]);
+  const {
+    bgMealJobs, startBackgroundMealAnalysis, abortBackgroundMeal,
+    cancelBackgroundMeal, retryBackgroundMeal, abortAllBackgroundMeals, restoreOrphanedPlaceholders,
+  } = useBackgroundMeals({
+    dataRef, commit, ready, readFailure, epoch, aiSettings, aiSettingsIssue,
+    requestAiConsent, openMealForCompletion, onError: setError, showToast,
+  });
+  const resetDataContext = useCallback(() => {
+    epoch.current += 1;
+    abortAllBackgroundMeals();
+    dismissForm();
+  }, [abortAllBackgroundMeals, dismissForm]);
+  const beforeClearDemo = useCallback(() => {
+    aiController.current?.abort();
+    resetDataContext();
+    setMessage("");
+  }, [resetDataContext]);
+  const { hasDemo, loadDemoData, clearDemoData } = useDemoData({
+    data, dataRef, commit, ready, readFailure,
+    beforeLoad: resetDataContext, beforeClear: beforeClearDemo, onError: setError, showToast,
+  });
 
   const saveMeal = async (
     draft: MealDraft,
@@ -409,19 +295,10 @@ function AppShell() {
     id?: string,
     photoAnalysis?: PhotoAnalysisResult,
   ) => {
-    if (id) {
-      bgMealControllers.current.get(id)?.abort();
-      bgMealControllers.current.delete(id);
-      setBgMealJobs((current) => {
-        if (!(id in current)) return current;
-        const next = { ...current };
-        delete next[id];
-        return next;
-      });
-    }
+    if (id) void abortBackgroundMeal(id);
     const next = await commit((current) => {
       requireSession(session);
-      return upsertMeal(current, draft, id, photoAnalysis);
+      return upsertMeal(current, revertBackgroundMealPlaceholderName(draft), id, photoAnalysis);
     });
     const saved = id ? next.meals.find((item) => item.id === id) : next.meals[0];
     if (!saved || !session.isActive()) return;
@@ -448,7 +325,11 @@ function AppShell() {
       return upsertMeal(current, draft, id);
     });
     const saved = id ? next.meals.find((item) => item.id === id) : next.meals[0];
-    if (!saved || !session.isActive()) return;
+    if (!saved) return;
+    if (!session.isActive()) {
+      void restoreOrphanedPlaceholders();
+      return;
+    }
     const date = recordLocalDate(saved);
     if (date !== today() && tab === "today" && subPage === null) openRecords();
     showToast("已保存本餐，正在后台识别营养…", { tone: "info", durationMs: 3200 });
@@ -534,16 +415,7 @@ function AppShell() {
       "关联分析和含此记录的 AI 总结也会删除。",
       "删除",
       () => {
-        if (kind === "meal") {
-          bgMealControllers.current.get(id)?.abort();
-          bgMealControllers.current.delete(id);
-          setBgMealJobs((current) => {
-            if (!(id in current)) return current;
-            const next = { ...current };
-            delete next[id];
-            return next;
-          });
-        }
+        if (kind === "meal") void abortBackgroundMeal(id);
         // A summary in flight is checked against its dependencies inside commit.
         // Deleting an unrelated record should not cancel it.
         if (aiController.current !== summaryController.current) aiController.current?.abort();
@@ -738,9 +610,7 @@ function AppShell() {
     try {
       if (!(await importFromBackup())) return;
       // Open forms and in-flight requests refer to the replaced data.
-      epoch.current += 1;
-      abortAllBackgroundMeals();
-      dismissForm();
+      resetDataContext();
       notify("恢复完成", "备份中的记录已载入本机。");
     } catch (e) {
       setError(`恢复失败：${errorText(e)}`);
@@ -771,61 +641,28 @@ function AppShell() {
       setError(`摘要导出失败：${errorText(e)}`);
     }
   };
-  const applyDemoData = useCallback(async () => {
+  const exportRecoveryData = async () => {
+    setRecoveryExporting(true);
+    setRecoveryExportMessage("");
     try {
-      epoch.current += 1;
-      abortAllBackgroundMeals();
-      dismissForm();
-      await commit(() => buildDemoAppData(new Date()));
-      showToast("已加载 7 天示例数据，可随意体验编辑、趋势和 ZIP 导出；随时可清空开始自用。", { tone: "info", durationMs: 5200 });
+      const { raw, note } = await readRawSnapshotForRecovery();
+      if (!raw) {
+        setRecoveryExportMessage("本机没有可导出的原始数据。");
+        return;
+      }
+      if (Platform.OS !== "web" && !(await Sharing.isAvailableAsync())) {
+        setRecoveryExportMessage("当前设备无法打开系统分享，暂时无法导出原始数据。");
+        return;
+      }
+      await exportRawRecoverySnapshot(raw);
+      const successMessage = "原始数据已准备好，请妥善保管导出的文件。";
+      setRecoveryExportMessage(note ? `${successMessage}\n${note}` : successMessage);
     } catch (e) {
-      setError(`加载示例数据失败：${errorText(e)}`);
+      setRecoveryExportMessage(`导出原始数据失败：${errorText(e)}`);
+    } finally {
+      setRecoveryExporting(false);
     }
-  }, [abortAllBackgroundMeals, commit, showToast]);
-  const loadDemoData = useCallback(() => {
-    if (hasOnlyEmptyData(dataRef.current)) {
-      void applyDemoData();
-      return;
-    }
-    confirmAction(
-      "加载 7 天示例数据？",
-      "这会用一套包含饮食、训练、睡眠与体重的 7 天示例替换当前本机记录（不影响已保存的 AI Key）。建议先导出备份。",
-      "替换并体验",
-      () => { void applyDemoData(); },
-      true,
-    );
-  }, [applyDemoData, dataRef]);
-  const clearDemoData = useCallback(() => {
-    confirmAction(
-      "清空示例数据，开始真实记录？",
-      "清空后即可记录你自己的饮食、训练、睡眠和体重；已保存的 AI 配置和外观偏好会保留。",
-      "清空并开始",
-      () => {
-        void (async () => {
-          try {
-            await clearAll(async () => {
-              epoch.current += 1;
-              aiController.current?.abort();
-              abortAllBackgroundMeals();
-              dismissForm();
-              setMessage("");
-            });
-            showToast("示例数据已清空，现在可以开始你自己的记录。", { tone: "success", durationMs: 4000 });
-          } catch (e) {
-            setError(`清空示例失败：${errorText(e)}`);
-          }
-        })();
-      },
-      true,
-    );
-  }, [abortAllBackgroundMeals, clearAll, showToast]);
-  useEffect(() => {
-    if (Platform.OS !== "web" || !ready || readFailure || demoAutoLoadedRef.current) return;
-    if (!hasDemoQueryFlag()) return;
-    demoAutoLoadedRef.current = true;
-    if (!hasOnlyEmptyData(dataRef.current)) return;
-    void applyDemoData();
-  }, [applyDemoData, dataRef, readFailure, ready]);
+  };
   const deleteAll = () =>
     confirmAction(
       "删除本机数据？",
@@ -833,9 +670,7 @@ function AppShell() {
       "确认删除",
       () => {
         aiController.current?.abort();
-        abortAllBackgroundMeals();
-        epoch.current += 1;
-        dismissForm();
+        resetDataContext();
         void clearAll(async () => {
           await ai.clear();
           await clearConsentHosts();
@@ -856,14 +691,33 @@ function AppShell() {
       <SafeAreaView style={styles.loading}>
         <Text style={type.title}>无法读取本机数据</Text>
         <Text style={[type.bodySoft, { marginVertical: space.md, textAlign: "center" }]}>{error}</Text>
-        <SmallButton
-          icon="refresh-outline"
-          label="重新读取"
-          onPress={() => {
-            setError("");
-            reload();
-          }}
-        />
+        <View style={styles.recoveryActions}>
+          <SmallButton
+            icon="refresh-outline"
+            label="重新读取"
+            disabled={recoveryExporting}
+            onPress={() => {
+              setError("");
+              setRecoveryExportMessage("");
+              reload();
+            }}
+          />
+          <Pressable
+            testID="recovery-export-raw"
+            accessibilityRole="button"
+            accessibilityLabel="导出原始损坏数据"
+            disabled={recoveryExporting}
+            style={({ pressed }) => [base.smallButton, pressed && base.pressed, recoveryExporting && base.dim]}
+            onPress={() => { void exportRecoveryData(); }}
+          >
+            <Text style={[base.smallButtonText, { color: color.pine }]}>
+              {recoveryExporting ? "正在导出…" : "导出原始损坏数据"}
+            </Text>
+          </Pressable>
+        </View>
+        {Boolean(recoveryExportMessage) && (
+          <Text accessibilityLiveRegion="polite" style={[type.bodySoft, styles.recoveryMessage]}>{recoveryExportMessage}</Text>
+        )}
       </SafeAreaView>
     );
   return (
@@ -944,7 +798,7 @@ function AppShell() {
           backgroundMeals={bgMealJobs}
           onRetryBackgroundMeal={retryBackgroundMeal}
           onCancelBackgroundMeal={cancelBackgroundMeal}
-          hasDemo={hasDemoData(data)}
+          hasDemo={hasDemo}
           onLoadDemo={loadDemoData}
           onClearDemo={clearDemoData}
         />
@@ -977,7 +831,7 @@ function AppShell() {
           onExport={exportData}
           onMarkdown={exportMarkdown}
           onDelete={deleteAll}
-          hasDemo={hasDemoData(data)}
+          hasDemo={hasDemo}
           onLoadDemo={loadDemoData}
           onClearDemo={clearDemoData}
         />
@@ -1124,6 +978,8 @@ function createStyles({ color, type }: ThemeTokens) {
     flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: color.paper, padding: space.xl,
   },
   loadingText: { ...type.bodySoft },
+  recoveryActions: { flexDirection: "row", justifyContent: "center", flexWrap: "wrap", gap: space.sm },
+  recoveryMessage: { marginTop: space.md, textAlign: "center" },
   content: {
     width: "100%",
     alignSelf: "center",

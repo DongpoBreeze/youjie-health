@@ -174,6 +174,7 @@ export function AiSettingsForm({ initial, loadError, session, onClose, onSave, o
           onPress={() => changed(() => { setBaseUrl(preset.baseUrl); setProtocol(preset.protocol); })}
           style={[st.preset, activePresetId === preset.id && st.presetOn]}>
           <Text style={[st.presetText, activePresetId === preset.id && st.presetTextOn]}>{preset.label}</Text>
+          {Platform.OS === "web" && preset.webCorsLimited && <Text style={st.presetBadge}>仅 App</Text>}
         </Pressable>)}
         <Pressable testID="ai-preset-custom" accessibilityRole="radio" accessibilityLabel="自定义"
           aria-checked={activePresetId === "custom"} accessibilityState={{ checked: activePresetId === "custom", disabled: !lifecycle.isIdle() }}
@@ -183,6 +184,9 @@ export function AiSettingsForm({ initial, loadError, session, onClose, onSave, o
         </Pressable>
       </View>
       {selectedPreset && <Text testID="ai-preset-hint" style={st.presetHint}>{selectedPreset.hint}</Text>}
+      {Platform.OS === "web" && selectedPreset?.webCorsLimited && selectedPreset.webNote && (
+        <Note text={selectedPreset.webNote} />
+      )}
       <View style={base.field}>
         <Text style={base.fieldLabel}>API 地址</Text>
         <TextInput accessibilityLabel="API 地址" style={base.input} value={baseUrl}
@@ -503,10 +507,11 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   optionText: { ...type.body, flexShrink: 1 },
   chosen: { fontWeight: "700", marginBottom: space.sm },
   presetList: { flexDirection: "row", flexWrap: "wrap", gap: space.xs, marginBottom: space.xs },
-  preset: { borderRadius: radius.pill, borderWidth: 1, borderColor: color.lineStrong, backgroundColor: color.surface, paddingHorizontal: space.md, minHeight: 34, alignItems: "center", justifyContent: "center" },
+  preset: { borderRadius: radius.pill, borderWidth: 1, borderColor: color.lineStrong, backgroundColor: color.surface, paddingHorizontal: space.md, minHeight: 34, flexDirection: "row", gap: space.xs, alignItems: "center", justifyContent: "center" },
   presetOn: { backgroundColor: color.ink, borderColor: color.ink },
   presetText: { ...type.small, fontSize: 11.5, color: color.inkSoft, fontWeight: "700" },
   presetTextOn: { color: color.onInk },
+  presetBadge: { ...type.small, fontSize: 10, color: color.inkSoft, backgroundColor: color.sunken, borderRadius: radius.pill, paddingHorizontal: space.xs },
   presetHint: { ...type.small, color: color.inkSoft, marginBottom: space.md },
   advancedToggle: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 50, paddingHorizontal: space.md, borderRadius: radius.block, borderWidth: 1, borderColor: color.line, backgroundColor: color.softSurface, marginTop: space.sm, marginBottom: space.sm },
   advancedTitle: { ...type.label, fontSize: 12.5 },

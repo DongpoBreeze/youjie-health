@@ -3,6 +3,7 @@ name: Deploy Web Demo & PWA to GitHub Pages
 on:
   push:
     branches:
+      - codex/health-recording-updates
       - master
   workflow_dispatch:
 
@@ -35,7 +36,16 @@ jobs:
       - run: npm ci
 
       - name: Build static Web Demo & PWA for GitHub Pages
-        run: npm run build:web:pages
+        env:
+          PAGES_CUSTOM_DOMAIN: ${{ vars.PAGES_CUSTOM_DOMAIN }}
+          PAGES_BASE_PATH: ${{ vars.PAGES_BASE_PATH }}
+        run: |
+          if [[ "$PAGES_CUSTOM_DOMAIN" == 'true' ]]; then
+            base_path=''
+          else
+            base_path="${PAGES_BASE_PATH:-/youjie-health}"
+          fi
+          node scripts/build-web-pwa.mjs --base-path "$base_path"
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

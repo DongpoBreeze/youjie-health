@@ -103,7 +103,7 @@ try {
     }
 
     $originalSettings = [System.IO.File]::ReadAllText($settingsPath)
-    $settings = $originalSettings.Replace("`r`n", "`n")
+    $settings = $originalSettings -replace '\r+\n', "`n"
     $autolinkingPatch = @'
     // health-compass:ascii-autolinking:start
     ex.autolinkLibrariesFromCommand(
@@ -113,6 +113,7 @@ try {
     )
     // health-compass:ascii-autolinking:end
 '@
+    $autolinkingPatch = $autolinkingPatch.Replace("`r`n", "`n")
     $legacyAutolinking = @'
     ex.autolinkLibrariesFromCommand(
       ["node", new File(rootDir, "autolinking-ascii.mjs").absolutePath, rootDir.parentFile.absolutePath] + expoAutolinking.rnConfigCommand,
@@ -120,6 +121,7 @@ try {
       files("../package-lock.json", "../package.json", "settings.gradle", "autolinking-ascii.mjs")
     )
 '@
+    $legacyAutolinking = $legacyAutolinking.Replace("`r`n", "`n")
     $autolinkingMarker = '(?ms)^    // health-compass:ascii-autolinking:start\n.*?^    // health-compass:ascii-autolinking:end'
     if ([regex]::IsMatch($settings, $autolinkingMarker)) {
         $settings = Replace-Once $settings $autolinkingMarker $autolinkingPatch 'managed autolinking block'
@@ -151,6 +153,7 @@ mapProjectDirectories = { descriptor ->
 mapProjectDirectories(rootProject)
 // health-compass:ascii-project-directories:end
 '@
+    $directoryPatch = $directoryPatch.Replace("`r`n", "`n")
     $directoryMarker = '(?ms)^// health-compass:ascii-project-directories:start\n.*?^// health-compass:ascii-project-directories:end'
     $legacyDirectory = '(?ms)^// Windows native tools cannot reliably encode canonical Unicode paths in generated headers\.\n.*?^mapProjectDirectories\(rootProject\)'
     if ([regex]::IsMatch($settings, $directoryMarker)) {
@@ -179,7 +182,8 @@ mapProjectDirectories(rootProject)
 
     $appGradlePath = Join-Path $androidDirectory 'app\build.gradle'
     $originalAppGradle = [System.IO.File]::ReadAllText($appGradlePath)
-    $appGradle = $originalAppGradle.Replace("`r`n", "`n")
+    # Earlier patch writes could leave an extra CR before a CRLF.
+    $appGradle = $originalAppGradle -replace '\r+\n', "`n"
     $bundlePatch = @'
 // health-compass:fresh-bundle:start
 // Environment values are not Gradle task inputs; always rebuild the standalone JS bundle.
@@ -189,12 +193,52 @@ tasks.withType(com.facebook.react.tasks.BundleHermesCTask).configureEach {
 }
 // health-compass:fresh-bundle:end
 '@
+    $bundlePatch = $bundlePatch.Replace("`r`n", "`n")
     $bundleMarker = '(?ms)^// health-compass:fresh-bundle:start\n.*?^// health-compass:fresh-bundle:end'
     if ([regex]::IsMatch($appGradle, $bundleMarker)) {
         $appGradle = Replace-Once $appGradle $bundleMarker $bundlePatch 'managed fresh bundle block'
     }
     else { $appGradle = $appGradle.TrimEnd() + "`n`n$bundlePatch`n" }
-    Write-IfChanged $appGradlePath $appGradle $originalAppGradle
+
+    $signingPatch = @'
+// health-compass:release-signing:start
+def uploadSigningValue = { name ->
+    def propertyValue = providers.gradleProperty(name).orNull
+    propertyValue?.trim() ? propertyValue : providers.environmentVariable(name).orNull
+}
+def uploadStorePath = uploadSigningValue('YOUJIE_UPLOAD_STORE_FILE')
+// Relative keystore paths are resolved from the Android Gradle project root.
+def uploadStoreFile = uploadStorePath?.trim() ? rootProject.file(uploadStorePath) : null
+def uploadStorePassword = uploadSigningValue('YOUJIE_UPLOAD_STORE_PASSWORD')
+def uploadKeyAlias = uploadSigningValue('YOUJIE_UPLOAD_KEY_ALIAS')
+def uploadKeyPassword = uploadSigningValue('YOUJIE_UPLOAD_KEY_PASSWORD')
+
+if (uploadStoreFile?.isFile() && [uploadStorePassword, uploadKeyAlias, uploadKeyPassword].every { it?.trim() }) {
+    android {
+        signingConfigs {
+            release {
+                storeFile uploadStoreFile
+                storePassword uploadStorePassword
+                keyAlias uploadKeyAlias
+                keyPassword uploadKeyPassword
+            }
+        }
+        buildTypes.release.signingConfig = signingConfigs.release
+    }
+} else if (android.buildTypes.release.signingConfig == android.signingConfigs.debug) {
+    logger.warn('Android release is configured to use debug.keystore. Set all four YOUJIE_UPLOAD_* values and provide a valid keystore before publishing a production build.')
+}
+// health-compass:release-signing:end
+'@
+    $signingPatch = $signingPatch.Replace("`r`n", "`n")
+    $signingMarker = '(?ms)^// health-compass:release-signing:start\n.*?^// health-compass:release-signing:end'
+    if ([regex]::IsMatch($appGradle, $signingMarker)) {
+        $appGradle = Replace-Once $appGradle $signingMarker $signingPatch 'managed release signing block'
+    }
+    else { $appGradle = $appGradle.TrimEnd() + "`n`n$signingPatch`n" }
+    if ($appGradle -cne $originalAppGradle) {
+        [System.IO.File]::WriteAllText($appGradlePath, $appGradle, [System.Text.UTF8Encoding]::new($false))
+    }
 
     $manifestPath = Join-Path $androidDirectory 'app\src\main\AndroidManifest.xml'
     $manifest = [System.Xml.XmlDocument]::new()

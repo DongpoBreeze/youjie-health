@@ -3,9 +3,11 @@ import test from 'node:test';
 import { calculateMealNutrition as calculateShared } from '../shared/nutrition.mjs';
 import { mealCalories, mealNutritionStatus } from '../src/domain';
 import { applyBackgroundMealAnalysis, buildBackgroundMealPlaceholderName, isBackgroundPlaceholderName,
-  revertBackgroundMealPlaceholderName, BACKGROUND_MEAL_PENDING_SUFFIX, BACKGROUND_MEAL_PLACEHOLDER_SUFFIX } from '../src/meal-background';
+  revertBackgroundMealPlaceholderName, revertOrphanedBackgroundMealPlaceholders,
+  BACKGROUND_MEAL_PENDING_SUFFIX, BACKGROUND_MEAL_PLACEHOLDER_SUFFIX } from '../src/meal-background';
 import { nutritionDataset } from '../src/nutrition';
 import type { MealAnalysis, MealRecord, ModelNutritionEstimate, NutrientRanges, Profile } from '../src/types';
+import { emptyData } from '../src/types';
 import type { PhotoAnalysisResult } from '../src/ui/app-types';
 import { mealFormHarness } from './helpers/meal-form-harness';
 
@@ -103,6 +105,35 @@ test('placeholder names revert to pending while custom names are untouched', () 
   const custom = meal({ foodName: '香煎鸡腿', foodNameSource: 'user' });
   assert.equal(revertBackgroundMealPlaceholderName(custom), custom);
   assert.equal(isBackgroundPlaceholderName('香煎鸡腿'), false);
+});
+
+test('startup reverts persisted analyzing names and leaves other meal data untouched', () => {
+  const orphan = meal();
+  const custom = meal({ id: 'custom-meal', foodName: '自制寿司（AI 识别中…）', foodNameSource: 'user' });
+  const pending = meal({ id: 'pending-meal', foodName: `午餐${BACKGROUND_MEAL_PENDING_SUFFIX}` });
+  const namedByUser = meal({ id: 'user-name', foodNameSource: 'user' });
+  const data = { ...emptyData(), meals: [orphan, custom, pending, namedByUser] };
+  const result = revertOrphanedBackgroundMealPlaceholders(data, new Set());
+
+  assert.equal(result.revertedCount, 1);
+  assert.deepEqual(result.data.meals[0], { ...orphan, foodName: pending.foodName });
+  assert.equal(result.data.meals[1], custom);
+  assert.equal(result.data.meals[2], pending);
+  assert.equal(result.data.meals[3], namedByUser);
+  assert.equal(data.meals[0].foodName, buildBackgroundMealPlaceholderName('午餐'));
+  assert.deepEqual(revertOrphanedBackgroundMealPlaceholders(result.data, new Set()), { data: result.data, revertedCount: 0 });
+});
+
+test('removing a canceled job from the active set reverts it while other jobs keep their labels', () => {
+  const canceled = meal({ id: 'canceled-meal' });
+  const active = meal({ id: 'active-meal' });
+  const data = { ...emptyData(), meals: [canceled, active] };
+  assert.equal(revertOrphanedBackgroundMealPlaceholders(data, new Set([canceled.id, active.id])).data, data);
+
+  const result = revertOrphanedBackgroundMealPlaceholders(data, new Set([active.id]));
+  assert.equal(result.revertedCount, 1);
+  assert.equal(result.data.meals[0].foodName, `午餐${BACKGROUND_MEAL_PENDING_SUFFIX}`);
+  assert.equal(result.data.meals[1], active);
 });
 
 

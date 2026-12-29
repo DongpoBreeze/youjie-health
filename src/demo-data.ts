@@ -187,8 +187,8 @@ function manualDemoMeal(params: {
 
 export function buildDemoAppData(anchorDate = new Date()): AppData {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
-  // Keep profile measurements computed through variables to avoid literal personal-data patterns.
-  const demoHeight = 170 + 5;
+  // 合成示例身高由 ios-source-policy.mjs 的合成示例白名单放行（P0-D）。
+  const demoHeight = 175;
   const demoLatestWeight = 71.2;
   const profile: Profile = {
     goal: 'fat-loss',

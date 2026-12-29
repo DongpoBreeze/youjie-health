@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { emptyData, type AppData } from "../types";
-import { clearData, consumeStorageWarning, importBackup, loadData, saveData } from "../storage";
+import { clearData, consumeStorageWarning, importBackup, loadData, saveData, subscribeToStorageChanges } from "../storage";
 import { refreshSummaries } from "../domain";
 import { errorText, today } from "./format";
 
@@ -40,36 +40,46 @@ export function useAppData(onError: (message: string) => void) {
     let live = true;
     const first = loadAttempt === 0;
     setReady(false);
-    loadData()
-      .then(async (loaded) => {
+    void enqueue(async () => {
+      try {
+        const loaded = await loadData();
         if (!live) return;
-        const next = refreshSummaries(loaded);
-        apply(next);
-        setReadFailure(false);
+        let next: AppData | undefined;
         // Persist summaries refreshed on launch; a retry after a read failure only reloads.
         if (first) {
-          try { await saveData(next); }
+          try { next = await saveData(refreshSummaries); }
           catch (e) { if (live) onErrorRef.current(`本地摘要暂未写入：${errorText(e)}`); }
         }
+        if (!live) return;
+        apply(next ?? refreshSummaries(loaded));
+        setReadFailure(false);
         takeWarning();
-      })
-      .catch((e) => {
+      } catch (e) {
         if (!live) return;
         onErrorRef.current(first ? `读取本机数据失败：${errorText(e)}` : errorText(e));
         setReadFailure(true);
-      })
-      .finally(() => { if (live) setReady(true); });
-    return () => { live = false; };
-  }, [apply, loadAttempt, takeWarning]);
+      } finally {
+        if (live) setReady(true);
+      }
+    });
+    const unsubscribe = subscribeToStorageChanges(() => {
+      void enqueue(async () => {
+        if (!live) return;
+        const latest = await loadData({ cleanup: false });
+        if (live) apply(refreshSummaries(latest));
+      }).catch(() => undefined);
+    });
+    return () => { live = false; unsubscribe(); };
+  }, [apply, enqueue, loadAttempt, takeWarning]);
 
   const commit = useCallback(
     (change: (current: AppData) => AppData, bump = true) =>
       enqueue(async () => {
-        const current = dataRef.current;
-        let next = change(current);
-        if (bump) next = { ...next, sourceVersion: current.sourceVersion + 1 };
-        next = refreshSummaries(next);
-        await saveData(next);
+        // Apply the change after reading the latest committed snapshot under the storage lock.
+        const next = await saveData((current) => {
+          const changed = change(current);
+          return refreshSummaries(bump ? { ...changed, sourceVersion: current.sourceVersion + 1 } : changed);
+        });
         apply(next);
         takeWarning();
         return next;
@@ -95,11 +105,9 @@ export function useAppData(onError: (message: string) => void) {
   /** Returns false when the user cancels the file picker. */
   const importFromBackup = useCallback(
     () => enqueue(async () => {
-      const imported = await importBackup(dataRef.current);
-      if (!imported) return false;
       // Local summaries are derived from the merged records, not the archived text.
-      const next = refreshSummaries(imported);
-      await saveData(next);
+      const next = await importBackup(dataRef.current, refreshSummaries);
+      if (!next) return false;
       apply(next);
       takeWarning();
       return true;

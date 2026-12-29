@@ -105,7 +105,7 @@ npm run test:scripts
 npm run ios:check
 ```
 
-仓库配置了 `.github/workflows/deploy-pages.yml`：推送到 `master`（或手动触发 `workflow_dispatch`）后自动执行 `npm run build:web:pages` 并部署到 GitHub Pages。
+推送到 `codex/health-recording-updates` 或 `master`，或手动触发 `workflow_dispatch` 时，`.github/workflows/deploy-pages.yml` 会构建并部署到 GitHub Pages。仓库变量 `PAGES_CUSTOM_DOMAIN=true` 启用自定义域名的根路径部署，其余情况使用 `PAGES_BASE_PATH` 指定的子路径，默认为 `/youjie-health`。
 
 ## iOS 测试版
 
@@ -127,4 +127,4 @@ npm run ios:check
 
 ## License
 
-本项目采用 Apache License 2.0。
+本项目采用 Apache License 2.0，全文见 [LICENSE](LICENSE)。

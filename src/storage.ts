@@ -6,16 +6,19 @@ import * as Crypto from 'expo-crypto';
 import { Platform } from 'react-native';
 import { type AppData } from './types';
 import { BackupError, type BackupMediaInput, type HashBytes, createBackupArchive, parseBackupArchive, remapBackupMedia, collectMediaReferences, collectDraftMediaReferences, canonicalJson, mergeBackupData, mergeFormDrafts, remapDraftMedia, validateAppData, MAX_ARCHIVE_BYTES, MAX_ENTRY_BYTES } from './backup';
-import { LocalRepository, DATA_KEY, parseLocalSnapshot, type LocalSnapshot } from './local-store';
-import { webSnapshotStore, putWebMedia, webMediaKeys, removeWebMedia, clearWebMedia, clearWebDownloads, downloadWebFile } from './storage-web';
+import { LocalRepository, DATA_KEY, isTransientDraftKey, limitNewFormDrafts, parseLocalSnapshot, type LocalSnapshot } from './local-store';
+import type { NativeRecoverySnapshot } from './storage-native';
+import { webSnapshotStore, putWebMedia, webMediaKeys, removeWebMedia, clearWebMedia, clearWebDownloads, downloadWebFile, notifyWebSnapshotChange, subscribeToWebSnapshotChanges } from './storage-web';
 import { normalizeMealPhotoDraft } from './meal-photos';
 
 const DRAFT_KEY_PREFIX = '@health-compass/draft-';
 const MEDIA_DIR = FileSystem.documentDirectory ? `${FileSystem.documentDirectory}health-compass-media/` : '';
 const CACHE_DIR = FileSystem.cacheDirectory ? `${FileSystem.cacheDirectory}health-compass/` : '';
-const repository = new LocalRepository(Platform.OS === 'web' ? webSnapshotStore : AsyncStorage);
+const nativeSnapshotStore: typeof import('./storage-native').nativeSnapshotStore | undefined = Platform.OS === 'web'
+  ? undefined : require('./storage-native').nativeSnapshotStore;
+const repository = new LocalRepository(nativeSnapshotStore ?? webSnapshotStore);
 const IMPORT_STATE = Symbol('health-compass-import');
-type ImportState = { drafts: Record<string, unknown>; epoch: number; committed: boolean };
+type ImportState = { drafts: Record<string, unknown>; base: LocalSnapshot; epoch: number; committed: boolean };
 type ImportedData = AppData & { [IMPORT_STATE]?: ImportState };
 const stagedReferences = new Set<string>();
 let deletionEpoch = 0;
@@ -45,7 +48,7 @@ async function clearOwnedCache(): Promise<void> {
   if (FileSystem.cacheDirectory) {
     const names = await FileSystem.readDirectoryAsync(FileSystem.cacheDirectory);
     for (const name of names) {
-      if (/^(health-compass-backup-|health-summary-)[A-Za-z0-9.-]+\.(zip|json|md)$/.test(name)) await FileSystem.deleteAsync(`${FileSystem.cacheDirectory}${name}`, { idempotent: true });
+      if (/^(health-compass-backup-|health-compass-raw-recovery-|health-summary-)[A-Za-z0-9.-]+\.(zip|json|md)$/.test(name)) await FileSystem.deleteAsync(`${FileSystem.cacheDirectory}${name}`, { idempotent: true });
     }
   }
 }
@@ -161,7 +164,7 @@ async function writeDurableMedia(bytes: Uint8Array, kind: 'image' | 'video', ext
 
 async function readSnapshot(): Promise<LocalSnapshot> {
   if (legacyMigrated) return repository.read();
-  if (Platform.OS === 'web' && await webSnapshotStore.getItem(DATA_KEY) === null) {
+  if (Platform.OS === 'web' && await repository.readRaw() === null) {
     const legacy = await AsyncStorage.getItem(DATA_KEY);
     if (legacy !== null) {
       // Retain the legacy copy until the new durable snapshot has committed successfully.
@@ -182,6 +185,7 @@ async function readSnapshot(): Promise<LocalSnapshot> {
         snapshot.drafts[kind] = value;
       }
     }
+    snapshot.drafts = limitNewFormDrafts(snapshot.drafts);
     await repository.commit(snapshot);
     await AsyncStorage.multiRemove(legacyDraftKeys);
   }
@@ -189,10 +193,10 @@ async function readSnapshot(): Promise<LocalSnapshot> {
   return snapshot;
 }
 
-export async function loadData(): Promise<AppData> {
+export async function loadData({ cleanup = true } = {}): Promise<AppData> {
   return repository.run(async () => {
     const snapshot = await readSnapshot();
-    await repository.cleanupBestEffort(() => cleanupMediaImpl(snapshot.data, snapshot.drafts));
+    if (cleanup) await repository.cleanupBestEffort(() => cleanupMediaImpl(snapshot.data, snapshot.drafts));
     return snapshot.data;
   });
 }
@@ -201,31 +205,51 @@ export function consumeStorageWarning(): string | undefined {
   return repository.consumeWarning();
 }
 
-export async function saveData(data: AppData): Promise<void> {
+export function subscribeToStorageChanges(onChange: () => void): () => void {
+  return Platform.OS === 'web' && typeof window !== 'undefined' ? subscribeToWebSnapshotChanges(onChange) : () => undefined;
+}
+
+function notifyDataChanged(): void {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') notifyWebSnapshotChange();
+}
+
+/** Live edits use a callback so the change can be applied after reading the locked snapshot. */
+export async function saveData(change: AppData | ((current: AppData) => AppData)): Promise<AppData> {
   const epoch = deletionEpoch;
-  await repository.run(async () => {
+  return repository.run(async () => {
     if (epoch !== deletionEpoch) throw new BackupError('operation-canceled', '保存已因删除数据取消');
     const snapshot = await readSnapshot();
-    const value = validateAppData(data);
-    const importState = (data as ImportedData)[IMPORT_STATE];
-    if (importState && !importState.committed && importState.epoch !== deletionEpoch) throw new BackupError('operation-canceled', '导入结果已因删除数据取消');
-    const drafts = importState && !importState.committed ? importState.drafts : snapshot.drafts;
-    const keepIds = new Set([...value.meals, ...value.trainings, ...value.sleeps].map((record) => record.id));
-    const removed = [...snapshot.data.meals, ...snapshot.data.trainings, ...snapshot.data.sleeps].filter((record) => !keepIds.has(record.id));
-    for (const record of removed) delete drafts[`${record.type}-${record.id}`];
-    const removedIds = new Set(removed.map((record) => record.id));
-    for (const kind of ['meal', 'training', 'sleep'] as const) {
-      const draft = value.drafts?.[kind];
-      if (draft?.id && removedIds.has(draft.id)) delete value.drafts![kind];
-    }
-    if (removed.length) await clearOwnedCache();
-    await repository.commit({ storageVersion: 1, data: value, drafts });
-    if (importState) importState.committed = true;
-    await repository.cleanupBestEffort(async () => {
-      for (const reference of [...collectMediaReferences(value), ...collectDraftMediaReferences(drafts)]) stagedReferences.delete(reference.uri);
-      await cleanupMediaImpl(value, drafts);
-    });
+    return commitData(snapshot, typeof change === 'function' ? change(snapshot.data) : change);
   });
+}
+
+async function commitData(snapshot: LocalSnapshot, data: AppData, importState = (data as ImportedData)[IMPORT_STATE]): Promise<AppData> {
+  const value = validateAppData(data);
+  if (importState && !importState.committed) {
+    if (importState.epoch !== deletionEpoch) throw new BackupError('operation-canceled', '导入结果已因删除数据取消');
+    if (Platform.OS === 'web' && importState.base !== snapshot && canonicalJson(importState.base) !== canonicalJson(snapshot)) {
+      throw new BackupError('snapshot-conflict', '本机数据在导入期间发生变化，请重新导入备份。');
+    }
+  }
+  const drafts = { ...(importState && !importState.committed ? importState.drafts : snapshot.drafts) };
+  const keepIds = new Set([...value.meals, ...value.trainings, ...value.sleeps].map((record) => record.id));
+  const removed = [...snapshot.data.meals, ...snapshot.data.trainings, ...snapshot.data.sleeps].filter((record) => !keepIds.has(record.id));
+  for (const record of removed) delete drafts[`${record.type}-${record.id}`];
+  const removedIds = new Set(removed.map((record) => record.id));
+  for (const kind of ['meal', 'training', 'sleep'] as const) {
+    const draft = value.drafts?.[kind];
+    if (draft?.id && removedIds.has(draft.id)) delete value.drafts![kind];
+  }
+  if (removed.length) await clearOwnedCache();
+  const retainedDrafts = limitNewFormDrafts(drafts);
+  await repository.commit({ storageVersion: 1, data: value, drafts: retainedDrafts });
+  if (importState) importState.committed = true;
+  notifyDataChanged();
+  await repository.cleanupBestEffort(async () => {
+    for (const reference of [...collectMediaReferences(value), ...collectDraftMediaReferences(retainedDrafts)]) stagedReferences.delete(reference.uri);
+    await cleanupMediaImpl(value, retainedDrafts);
+  });
+  return value;
 }
 
 export async function clearData(): Promise<void> {
@@ -239,8 +263,10 @@ export async function clearData(): Promise<void> {
       await clearOwnedCache();
     }
     const keys = await AsyncStorage.getAllKeys();
-    await AsyncStorage.multiRemove(keys.filter((key) => key === DATA_KEY || key === `${DATA_KEY}.tmp` || key.startsWith(DRAFT_KEY_PREFIX)));
+    await AsyncStorage.multiRemove(keys.filter((key) => key.startsWith(DRAFT_KEY_PREFIX)
+      || (Platform.OS === 'web' && (key === DATA_KEY || key === `${DATA_KEY}.tmp`))));
     await repository.clear();
+    notifyDataChanged();
   });
 }
 
@@ -297,13 +323,16 @@ async function cleanupMediaImpl(data: AppData, drafts: Record<string, unknown>):
 }
 
 export async function cleanupMedia(data: AppData): Promise<void> {
-  await repository.run(async () => cleanupMediaImpl(validateAppData(data), (await readSnapshot()).drafts));
+  await repository.run(async () => {
+    const snapshot = await readSnapshot();
+    await cleanupMediaImpl(Platform.OS === 'web' ? snapshot.data : validateAppData(data), snapshot.drafts);
+  });
 }
 
 export async function exportBackup(data: AppData): Promise<string> {
   const archive = await repository.run(async () => {
     const snapshot = await readSnapshot();
-    const valid = validateAppData(data);
+    const valid = Platform.OS === 'web' ? snapshot.data : validateAppData(data);
     const mediaInputs: BackupMediaInput[] = [];
     for (const ref of [...collectMediaReferences(valid), ...collectDraftMediaReferences(snapshot.drafts)]) {
       try {
@@ -331,8 +360,8 @@ async function pickedBytes(asset: DocumentPicker.DocumentPickerAsset): Promise<U
   return bytesForUri(asset.uri);
 }
 
-/** Validate, merge, and stage everything. Only the caller's subsequent saveData commits the new snapshot. */
-export async function importBackup(current?: AppData): Promise<AppData | null> {
+/** A finalizer can commit derived data within the same transaction as the import. */
+export async function importBackup(current?: AppData, finalize?: (imported: AppData) => AppData): Promise<AppData | null> {
   const epoch = deletionEpoch;
   const result = await DocumentPicker.getDocumentAsync({ type: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'], copyToCacheDirectory: true, base64: false });
   if (result.canceled || !result.assets?.[0]) return null;
@@ -346,7 +375,7 @@ export async function importBackup(current?: AppData): Promise<AppData | null> {
   return repository.run(async () => {
     if (epoch !== deletionEpoch) throw new BackupError('operation-canceled', '导入已因删除数据取消');
     const snapshot = await readSnapshot();
-    const currentData = validateAppData(current ?? snapshot.data);
+    const currentData = Platform.OS === 'web' || !current ? snapshot.data : validateAppData(current);
     const aliases = new Map<string, string>();
     for (const media of parsed.media) aliases.set(media.path, `${media.kind}:${media.sha256}`);
     for (const ref of [...collectMediaReferences(currentData), ...collectDraftMediaReferences(snapshot.drafts)]) {
@@ -371,8 +400,10 @@ export async function importBackup(current?: AppData): Promise<AppData | null> {
       const restored = remapBackupMedia(parsed.data, replacements);
       const imported = mergeBackupData(currentData, restored, equivalent);
       const drafts = mergeFormDrafts(snapshot.drafts, remapDraftMedia(parsed.drafts, replacements), equivalent);
-      // Symbols survive the caller's object spread/summary refresh and are excluded from JSON data.
-      (imported as ImportedData)[IMPORT_STATE] = { drafts, epoch, committed: false };
+      const importState = { drafts, base: snapshot, epoch, committed: false };
+      if (finalize) return await commitData(snapshot, finalize(imported), importState);
+      // Symbols survive a subsequent summary refresh and are excluded from JSON data.
+      (imported as ImportedData)[IMPORT_STATE] = importState;
       for (const uri of replacements.values()) stagedReferences.add(uri);
       return imported;
     } catch (error) {
@@ -406,10 +437,12 @@ export async function saveDraft(kind: string, value: unknown): Promise<void> {
   await repository.run(async () => {
     if (epoch !== deletionEpoch) throw new BackupError('operation-canceled', '草稿保存已因删除数据取消');
     const snapshot = await readSnapshot();
-    snapshot.drafts[kind] = value;
+    if (isTransientDraftKey(kind)) delete snapshot.drafts[kind];
+    const updated = { ...snapshot.drafts, [kind]: value };
+    snapshot.drafts = limitNewFormDrafts(updated);
     await repository.commit(snapshot);
     await repository.cleanupBestEffort(async () => {
-      for (const ref of collectDraftMediaReferences(snapshot.drafts)) stagedReferences.delete(ref.uri);
+      for (const ref of collectDraftMediaReferences(updated)) stagedReferences.delete(ref.uri);
       await cleanupMediaImpl(snapshot.data, snapshot.drafts);
     });
   });
@@ -427,10 +460,42 @@ export async function clearDraft(kind: string): Promise<void> {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(kind)) throw new Error('草稿类型不合法');
   await repository.run(async () => {
     const snapshot = await readSnapshot();
+    if (!Object.hasOwn(snapshot.drafts, kind)) return;
     delete snapshot.drafts[kind];
     await repository.commit(snapshot);
     await repository.cleanupBestEffort(() => cleanupMediaImpl(snapshot.data, snapshot.drafts));
   });
 }
 
+export type RawRecoverySnapshot = {
+  raw: string | null;
+  byteLength: number;
+  key: string;
+  source?: NativeRecoverySnapshot['source'];
+  note?: string;
+};
+
+/** Shared P0 contract: implemented in P0-A, consumed on App readFailure UI in P0-B. */
+export async function readRawSnapshotForRecovery(): Promise<RawRecoverySnapshot> {
+  const recovery = nativeSnapshotStore
+    ? await nativeSnapshotStore.readForRecovery()
+    : { raw: await webSnapshotStore.getItem(DATA_KEY) ?? await AsyncStorage.getItem(DATA_KEY) };
+  const raw = recovery?.raw ?? null;
+  return { ...recovery, raw, byteLength: raw ? new TextEncoder().encode(raw).byteLength : 0, key: DATA_KEY };
+}
+
+export async function exportRawRecoverySnapshot(raw: string): Promise<void> {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const filename = `health-compass-raw-recovery-${stamp}.json`;
+  if (Platform.OS === 'web') {
+    downloadWebFile(new TextEncoder().encode(raw), filename, 'application/json;charset=utf-8');
+    return;
+  }
+  await ensureCacheDirectory();
+  const uri = `${CACHE_DIR}${filename}`;
+  await FileSystem.writeAsStringAsync(uri, raw);
+  if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri, { mimeType: 'application/json', dialogTitle: '导出原始恢复数据' });
+}
+
 export { BackupError };
+export { SNAPSHOT_SIZE_WARNING_BYTES } from './local-store';

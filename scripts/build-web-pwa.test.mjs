@@ -74,6 +74,12 @@ test('finalizeWebPwaDist emits manifest, SW, icons, .nojekyll, 404.html and bloc
   assert.match(sw, /youjie-pwa-/);
   assert.match(sw, /Ionicons\.deadbeef\.ttf/);
   assert.match(sw, /url\.origin !== self\.location\.origin/);
+  const installHandler = sw.match(/self\.addEventListener\('install'[\s\S]*?\n\}\);/)?.[0];
+  assert.ok(installHandler);
+  assert.match(installHandler, /cache\.addAll\(PRECACHE_URLS\)/);
+  assert.doesNotMatch(installHandler, /skipWaiting\(/);
+  assert.match(sw, /event\.data\.type === 'SKIP_WAITING'\) \{\s*self\.skipWaiting\(\)/);
+  assert.match(sw, /key\.startsWith\(CACHE_PREFIX\) && key !== CACHE_NAME/);
 
   await fs.access(path.join(dist, '.nojekyll'));
   await fs.access(path.join(dist, '404.html'));

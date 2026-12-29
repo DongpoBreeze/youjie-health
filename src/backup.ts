@@ -14,6 +14,7 @@ export const MAX_ENTRY_BYTES = 128 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 512 * 1024 * 1024;
 export const MAX_JSON_BYTES = 16 * 1024 * 1024;
 export const MAX_ENTRY_COUNT = 10_000;
+export const MAX_FORM_DRAFT_COUNT = 100;
 
 const MEDIA_DIR = 'media';
 const DATA_FILE = 'data.json';
@@ -381,7 +382,7 @@ function validatePhotoCollections(value: unknown, code: 'invalid-data' | 'invali
 export function validateFormDrafts(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail('invalid-draft', '草稿数据不合法');
   const keys = Object.keys(value);
-  if (keys.length > 100 || keys.some((key) => !/^[a-zA-Z0-9_-]{1,128}$/.test(key) || ['__proto__', 'constructor', 'prototype'].includes(key))) fail('invalid-draft', '草稿名称不合法');
+  if (keys.length > MAX_FORM_DRAFT_COUNT || keys.some((key) => !/^[a-zA-Z0-9_-]{1,128}$/.test(key) || ['__proto__', 'constructor', 'prototype'].includes(key))) fail('invalid-draft', '草稿名称不合法');
   let encoded: string;
   try { encoded = JSON.stringify(value); } catch { fail('invalid-draft', '草稿不是可序列化数据'); }
   if (utf8(encoded!).byteLength > MAX_TOTAL_BYTES) fail('entry-too-large', '草稿数据超过大小限制');

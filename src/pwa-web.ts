@@ -18,6 +18,7 @@ type BeforeInstallPromptEvent = Event & {
 let initialized = false;
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
 let waitingWorker: ServiceWorker | null = null;
+let userRequestedReload = false;
 const listeners = new Set<(state: WebPwaState) => void>();
 
 let state: WebPwaState = {
@@ -107,35 +108,32 @@ export function initWebPwa(): void {
 
   navigator.serviceWorker.register('./sw.js', { scope: './' })
     .then((registration) => {
-      if (registration.waiting) {
-        waitingWorker = registration.waiting;
-        setState({ swState: 'update-available' });
-      } else {
-        setState({ swState: 'ready' });
-      }
-      registration.addEventListener('updatefound', () => {
-        const installing = registration.installing;
-        if (!installing) return;
-        installing.addEventListener('statechange', () => {
-          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-            waitingWorker = installing;
-            setState({ swState: 'update-available' });
-          } else if (installing.state === 'activated') {
-            setState({ swState: 'ready' });
-          }
+      const syncWorkerState = () => {
+        waitingWorker = registration.active ? registration.waiting : null;
+        setState({
+          swState: waitingWorker ? 'update-available' : registration.active ? 'ready' : 'registering',
         });
+      };
+      const watchInstallingWorker = () => {
+        registration.installing?.addEventListener('statechange', syncWorkerState);
+        syncWorkerState();
+      };
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (userRequestedReload && !reloaded) {
+          reloaded = true;
+          window.location.reload();
+        } else {
+          syncWorkerState();
+        }
       });
+      registration.waiting?.addEventListener('statechange', syncWorkerState);
+      registration.addEventListener('updatefound', watchInstallingWorker);
+      watchInstallingWorker();
     })
     .catch(() => {
       setState({ swState: 'error' });
     });
-
-  let reloaded = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloaded) return;
-    reloaded = true;
-    window.location.reload();
-  });
 }
 
 export async function promptWebPwaInstall(): Promise<'accepted' | 'dismissed' | 'unavailable'> {
@@ -150,6 +148,7 @@ export async function promptWebPwaInstall(): Promise<'accepted' | 'dismissed' | 
 
 export function applyWebPwaUpdate(): void {
   if (!waitingWorker) return;
+  userRequestedReload = true;
   waitingWorker.postMessage({ type: 'SKIP_WAITING' });
 }
 

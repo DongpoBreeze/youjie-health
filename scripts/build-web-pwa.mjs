@@ -81,8 +81,7 @@ const PRECACHE_URLS = ${urlsJson};
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
-      .then(() => self.skipWaiting()),
+      .then((cache) => cache.addAll(PRECACHE_URLS)),
   );
 });
 
@@ -231,7 +230,7 @@ function parseCliArgs(argv) {
   const result = { basePath: '', outputDir: 'dist', skipExport: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--base-path' && argv[i + 1]) {
+    if (arg === '--base-path' && argv[i + 1] !== undefined) {
       result.basePath = argv[++i];
     } else if (arg.startsWith('--base-path=')) {
       result.basePath = arg.slice('--base-path='.length);
