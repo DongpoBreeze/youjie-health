@@ -4,8 +4,9 @@ import {
   BMI_SCALE, bmiSegmentMarkerRatio, bmiStatus, bmiWeightBreakpoints, calculateProfileHealth, formatBmiDisplay,
 } from '../profile-health';
 import type { Profile } from '../types';
-import { space, type ThemeTokens } from './theme';
+import { radius, space, type ThemeTokens } from './theme';
 import { useTheme, useThemedStyles } from './theme-provider';
+import { Card, SectionHeader } from './components';
 import { formatWeightNumber, weightUnitBounds, weightUnitLabel, type WeightDisplayUnit } from '../weight-unit';
 import { usePreferences } from './preferences-provider';
 
@@ -25,7 +26,7 @@ function BmiScale({ current, target, heightCm, weightUnit }: { current: number |
   ] : ['<18.5', `18.5–${lineBreak}<24`, `24–${lineBreak}<28`, '≥28'];
   const segments = [
     { label: '偏瘦', color: color.sleep, text: color.sleepText },
-    { label: '正常', color: color.training, text: color.trainingText },
+    { label: '正常', color: color.success, text: color.success },
     { label: '超重', color: color.meal, text: color.mealText },
     { label: '肥胖', color: color.danger, text: color.danger },
   ];
@@ -96,115 +97,114 @@ export function ProfileHealthPanel({ profile }: { profile: Profile }) {
     : ref.bodyReason;
   const bmiLabel = ref.bmi === null ? null : formatBmiDisplay(ref.bmi);
   const statusTone = ref.bmiStatus === '偏瘦' ? color.sleepText
-    : ref.bmiStatus === '正常' ? color.trainingText
+    : ref.bmiStatus === '正常' ? color.success
       : ref.bmiStatus === '超重' ? color.mealText : ref.bmiStatus === '肥胖' ? color.danger : color.inkSoft;
-  const bmiFontSize = bmiLabel && bmiLabel.length > 5 ? 34 : bmiLabel && bmiLabel.length > 4 ? 40 : 52;
-  return <View testID="profile-health-reference" style={[st.panel, wide && st.widePanel]}
-    onLayout={(event) => setWide(event.nativeEvent.layout.width >= 560)}>
-    <View style={st.panelHeader}>
-      <Text style={st.cap}>BODY REFERENCE · 身体参考</Text>
-      <Text style={st.localLabel}>本机计算</Text>
-    </View>
-    <Text testID="profile-age-reference" style={st.ageContext}>{ref.age.label}</Text>
-    <View style={[st.overview, wide && ref.age.adultApplicable && st.overviewWide]}>
-      <View style={[st.summary, wide && ref.age.adultApplicable && st.summaryWide]}>
-        <View style={st.readingBlock}>
-          <Text style={st.readingLabel}>当前 BMI</Text>
-          <View testID="profile-bmi-reading" style={st.reading} accessibilityLiveRegion="polite">
-            {bmiLabel === null ? <Text style={st.readingEmpty}>待补充</Text> : <>
-              <Text testID="profile-bmi-number" style={[st.readingNumber, { fontSize: bmiFontSize }]}>{bmiLabel}</Text>
-              <Text style={[st.readingStatus, { color: statusTone }]}>{` · ${ref.age.adultApplicable ? ref.bmiStatus : '需分龄解读'}`}</Text>
+  return <Card testID="profile-health-reference" style={st.card} padded={false}>
+    <View style={[st.panel, wide && st.widePanel]}
+      onLayout={(event) => setWide(event.nativeEvent.layout.width >= 560)}>
+      <View style={st.context}>
+        <SectionHeader title="身体参考" trailing={<Text style={st.small}>本机计算</Text>} />
+        <Text testID="profile-age-reference" style={st.small}>{ref.age.label}</Text>
+      </View>
+      <View style={[st.overview, wide && ref.age.adultApplicable && st.overviewWide]}>
+        <View style={[st.summary, wide && ref.age.adultApplicable && st.summaryWide]}>
+          <View style={st.readingBlock}>
+            <Text style={st.readingLabel}>当前 BMI</Text>
+            <View testID="profile-bmi-reading" style={st.reading} accessibilityLiveRegion="polite">
+              {bmiLabel === null ? <Text style={st.readingEmpty}>待补充</Text> : <>
+                <Text testID="profile-bmi-number" style={bmiLabel.length > 5 ? st.readingCompact : st.readingNumber}>{bmiLabel}</Text>
+                <Text style={[st.readingStatus, { color: statusTone }]}>{` · ${ref.age.adultApplicable ? ref.bmiStatus : '需分龄解读'}`}</Text>
+              </>}
+            </View>
+          </View>
+          {ref.age.adultApplicable && <View style={[st.normalReference, wide && st.normalReferenceWide]}>
+            <Text style={st.normalLabel}>此身高的正常体重</Text>
+            {ref.normalWeightKg ? <Text testID="profile-normal-weight" style={st.normalValue}>
+              {formatWeightNumber(ref.normalWeightKg.min, weightUnit, 1)}–{formatWeightNumber(ref.normalWeightKg.max, weightUnit, 1)} {weightUnitLabel(weightUnit)}
+            </Text> : <Text style={st.normalEmpty}>填写身高后显示</Text>}
+            <Text style={st.normalCaption}>{ref.normalWeightKg ? `${profile.heightCm} cm · 成人参考` : '仅作普通成人参考'}</Text>
+          </View>}
+        </View>
+        {ref.age.adultApplicable && <BmiScale current={ref.bmi} target={ref.weight.targetBmi} heightCm={profile.heightCm} weightUnit={weightUnit} />}
+      </View>
+      {displayBodyReason && <Text style={st.emptyNote}>{displayBodyReason}</Text>}
+      {ref.age.adultApplicable && <View style={st.recommendations}>
+        <View style={st.recommendation}>
+          <Text style={st.recommendationLabel}>阶段体重建议</Text>
+          <View testID="profile-weight-target" style={st.recommendationValue} accessibilityLiveRegion="polite">
+            {ref.weight.targetKg === null ? <Text style={st.unavailable}>待补充或需单独评估</Text> : <>
+              <Text testID="profile-weight-target-value" style={st.targetValue}>
+                {formatWeightNumber(ref.weight.targetKg, weightUnit, 1)}<Text style={st.unit}> {weightUnitLabel(weightUnit)}</Text>
+              </Text>
+              <Text testID="profile-weight-target-bmi" style={st.targetDetail}>
+                BMI {formatBmiDisplay(ref.weight.targetBmi!)} · {ref.weight.targetStatus}
+              </Text>
             </>}
           </View>
         </View>
-        {ref.age.adultApplicable && <View style={[st.normalReference, wide && st.normalReferenceWide]}>
-          <Text style={st.normalLabel}>此身高的正常体重</Text>
-          {ref.normalWeightKg ? <Text testID="profile-normal-weight" style={st.normalValue}>
-            {formatWeightNumber(ref.normalWeightKg.min, weightUnit, 1)}–{formatWeightNumber(ref.normalWeightKg.max, weightUnit, 1)} {weightUnitLabel(weightUnit)}
-          </Text> : <Text style={st.normalEmpty}>填写身高后显示</Text>}
-          <Text style={st.normalCaption}>{ref.normalWeightKg ? `${profile.heightCm} cm · 成人参考` : '仅作普通成人参考'}</Text>
-        </View>}
-      </View>
-      {ref.age.adultApplicable && <BmiScale current={ref.bmi} target={ref.weight.targetBmi} heightCm={profile.heightCm} weightUnit={weightUnit} />}
-    </View>
-    {displayBodyReason && <Text style={st.emptyNote}>{displayBodyReason}</Text>}
-    {ref.age.adultApplicable && <View style={st.recommendations}>
-      <View style={st.recommendation}>
-        <Text style={st.recommendationLabel}>阶段体重建议</Text>
-        <View testID="profile-weight-target" style={st.recommendationValue} accessibilityLiveRegion="polite">
-          {ref.weight.targetKg === null ? <Text style={st.unavailable}>待补充或需单独评估</Text> : <>
-            <Text testID="profile-weight-target-value" style={st.targetValue}>
-              {formatWeightNumber(ref.weight.targetKg, weightUnit, 1)}<Text style={st.unit}> {weightUnitLabel(weightUnit)}</Text>
-            </Text>
-            <Text testID="profile-weight-target-bmi" style={st.targetDetail}>
-              BMI {formatBmiDisplay(ref.weight.targetBmi!)} · {ref.weight.targetStatus}
-            </Text>
-          </>}
+        <View style={st.recommendation}>
+          <Text style={st.recommendationLabel}>每日热量起始建议</Text>
+          <Text testID="profile-calorie-recommendation" style={[st.targetValue, ref.calories.target === null && st.unavailable]}
+            accessibilityLiveRegion="polite">
+            {ref.calories.target === null ? '暂不自动推荐' : <>{ref.calories.target}<Text style={st.unit}> kcal/日</Text></>}
+          </Text>
+          {ref.calories.target !== null && <Text style={st.targetDetail}>可按实际变化调整</Text>}
         </View>
+      </View>}
+      {!displayBodyReason && ref.weight.targetKg === null && <Text style={st.small}>{ref.weight.detail}</Text>}
+      {!displayBodyReason && ref.calories.target === null && <Text style={st.small}>{ref.calories.detail}</Text>}
+      <View style={st.footer}>
+        <Text style={st.basis}>{ref.age.adultApplicable ? '普通成人参考' : '需分龄解读'} · BMI 不等于体脂</Text>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded }} aria-expanded={expanded}
+          accessibilityLabel={expanded ? '收起计算依据' : '查看计算依据'}
+          onPress={() => setExpanded((open) => !open)} style={st.disclosure}>
+          <Text style={st.disclosureText}>{expanded ? '收起依据 −' : '计算依据 +'}</Text>
+        </Pressable>
       </View>
-      <View style={st.recommendation}>
-        <Text style={st.recommendationLabel}>每日热量起始建议</Text>
-        <Text testID="profile-calorie-recommendation" style={[st.targetValue, ref.calories.target === null && st.unavailable]}
-          accessibilityLiveRegion="polite">
-          {ref.calories.target === null ? '暂不自动推荐' : <>{ref.calories.target}<Text style={st.unit}> kcal/日</Text></>}
-        </Text>
-        {ref.calories.target !== null && <Text style={st.targetDetail}>可按实际变化调整</Text>}
-      </View>
-    </View>}
-    {!displayBodyReason && ref.weight.targetKg === null && <Text style={st.small}>{ref.weight.detail}</Text>}
-    {!displayBodyReason && ref.calories.target === null && <Text style={st.small}>{ref.calories.detail}</Text>}
-    <View style={st.footer}>
-      <Text style={st.basis}>{ref.age.adultApplicable ? '普通成人参考' : '需分龄解读'} · BMI 不等于体脂</Text>
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} aria-expanded={expanded}
-        accessibilityLabel={expanded ? '收起计算依据' : '查看计算依据'}
-        onPress={() => setExpanded(!expanded)} style={st.disclosure}>
-        <Text style={st.disclosureText}>{expanded ? '收起依据 −' : '计算依据 +'}</Text>
-      </Pressable>
+      {expanded && <View testID="profile-health-basis" style={st.referenceBlock}>
+        <Text style={st.small}>BMI = 体重（kg）÷ 身高（m）的平方。年龄只用于判断本功能适用范围，性别不改变 BMI 公式；适用分组是产品约定，非临床阈值。</Text>
+        {ref.age.adultApplicable ? <>
+          <Text style={st.small}>按中国成人 BMI 阈值分类，使用未四舍五入值；通常显示 1 位小数，接近分类边界时增加至最多 3 位，仍会跨界则显示“&lt;阈值”。正常分类为 18.5 ≤ BMI &lt; 24；正常体重参考上沿按 BMI 23.9 换算，不表示 23.9–24 之间异常。</Text>
+          <Text style={st.small}>四段横线为分类示意，体重分界按当前身高与 BMI 18.5、24、28 换算，显示值为约数。</Text>
+          <Text style={st.small}>{ref.weight.detail}</Text>
+          <Text style={st.small}>{ref.calories.detail}</Text>
+          {ref.calories.formula && <Text style={st.small}>{ref.calories.formula}</Text>}
+          <Text style={st.basis}>体重百分比是产品阶段参考。热量取已有 25–35 kcal/kg/日参考的中点，并非基础代谢或精确每日需要量；公式未按年龄、性别或活动量作个人化测算。BMI 不能区分肌肉与脂肪，孕哺期及有特殊健康状况者需单独评估。</Text>
+        </> : <Text style={st.small}>当前仅显示 BMI 数值，不提供普通成人分类、正常体重区间、阶段体重、自动热量或备餐量建议。手动热量目标和逐菜填写实际食用量仍可使用。</Text>}
+      </View>}
     </View>
-    {expanded && <View testID="profile-health-basis" style={st.referenceBlock}>
-      <Text style={st.small}>BMI = 体重（kg）÷ 身高（m）的平方。年龄只用于判断本功能适用范围，性别不改变 BMI 公式；适用分组是产品约定，非临床阈值。</Text>
-      {ref.age.adultApplicable ? <>
-        <Text style={st.small}>按中国成人 BMI 阈值分类，使用未四舍五入值；通常显示 1 位小数，接近分类边界时增加至最多 3 位，仍会跨界则显示“&lt;阈值”。正常分类为 18.5 ≤ BMI &lt; 24；正常体重参考上沿按 BMI 23.9 换算，不表示 23.9–24 之间异常。</Text>
-        <Text style={st.small}>四段横线为分类示意，体重分界按当前身高与 BMI 18.5、24、28 换算，显示值为约数。</Text>
-        <Text style={st.small}>{ref.weight.detail}</Text>
-        <Text style={st.small}>{ref.calories.detail}</Text>
-        {ref.calories.formula && <Text style={st.small}>{ref.calories.formula}</Text>}
-        <Text style={st.basis}>体重百分比是产品阶段参考。热量取已有 25–35 kcal/kg/日参考的中点，并非基础代谢或精确每日需要量；公式未按年龄、性别或活动量作个人化测算。BMI 不能区分肌肉与脂肪，孕哺期及有特殊健康状况者需单独评估。</Text>
-      </> : <Text style={st.small}>当前仅显示 BMI 数值，不提供普通成人分类、正常体重区间、阶段体重、自动热量或备餐量建议。手动热量目标和逐菜填写实际食用量仍可使用。</Text>}
-    </View>}
-  </View>;
+  </Card>;
 }
 
 function createStyles({ color, type }: ThemeTokens) {
   return StyleSheet.create({
-    panel: { minWidth: 0, borderRadius: 16, borderWidth: 1, borderColor: color.line, backgroundColor: color.surface, padding: 16, gap: space.lg, marginBottom: space.md },
-    widePanel: { padding: 20, gap: 20 },
-    panelHeader: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: space.xs },
-    cap: { ...type.cap, fontSize: 9, letterSpacing: 1 },
-    localLabel: { color: color.inkFaint, fontSize: 10, lineHeight: 14 },
-    ageContext: { color: color.inkSoft, fontSize: 10.5, lineHeight: 17, marginTop: -space.sm },
-    overview: { gap: 20 },
-    overviewWide: { flexDirection: 'row', alignItems: 'flex-start', gap: 28 },
+    card: { minWidth: 0, marginBottom: space.md },
+    panel: { minWidth: 0, padding: space.lg, gap: space.lg },
+    widePanel: { padding: space.xl, gap: space.xl },
+    context: { gap: space.xs },
+    overview: { gap: space.lg },
+    overviewWide: { flexDirection: 'row', alignItems: 'flex-start', gap: space.xl },
     summary: { flexDirection: 'row', alignItems: 'center', gap: space.lg },
     summaryWide: { flexDirection: 'column', alignItems: 'stretch', width: 170, gap: space.lg },
     readingBlock: { flex: 1, minWidth: 0 },
-    readingLabel: { color: color.inkSoft, fontSize: 11.5, lineHeight: 17 },
+    readingLabel: { ...type.small },
     reading: { alignItems: 'flex-start' },
-    readingNumber: { ...type.mono, color: color.ink, lineHeight: 60, fontWeight: '800', letterSpacing: -2 },
-    readingStatus: { fontSize: 13, lineHeight: 19, fontWeight: '700', marginLeft: -5 },
-    readingEmpty: { fontSize: 26, lineHeight: 54, color: color.inkFaint, fontWeight: '700' },
+    readingNumber: { ...type.hero, lineHeight: 54 },
+    readingCompact: { ...type.reading, lineHeight: 40 },
+    readingStatus: { ...type.label, marginLeft: -5 },
+    readingEmpty: { ...type.title, color: color.inkSoft },
     normalReference: { flex: 1, minWidth: 0, borderLeftWidth: 1, borderLeftColor: color.line, paddingLeft: space.md, gap: 3 },
     normalReferenceWide: { flex: 0, borderLeftWidth: 0, paddingLeft: 0 },
-    normalLabel: { color: color.inkSoft, fontSize: 11, lineHeight: 17 },
-    normalValue: { ...type.mono, color: color.ink, fontSize: 14, lineHeight: 22, fontWeight: '700' },
-    normalEmpty: { color: color.inkSoft, fontSize: 12, lineHeight: 20 },
-    normalCaption: { color: color.inkFaint, fontSize: 10, lineHeight: 15 },
+    normalLabel: { ...type.small },
+    normalValue: { ...type.label, ...type.numeric },
+    normalEmpty: { ...type.small },
+    normalCaption: { ...type.small, ...type.numeric },
     scale: { flex: 1, minWidth: 0 },
-    scaleContext: { color: color.inkFaint, fontSize: 10, lineHeight: 16, marginBottom: space.md },
+    scaleContext: { ...type.small, ...type.numeric, marginBottom: space.md },
     categories: { flexDirection: 'row', gap: 5 },
     category: { flex: 1, minWidth: 0, alignItems: 'center' },
-    categoryLabel: { color: color.inkSoft, fontSize: 12, lineHeight: 18, fontWeight: '700' },
-    categoryRange: { ...type.mono, color: color.inkSoft, fontSize: 10.5, lineHeight: 15, minHeight: 30, textAlign: 'center', marginTop: 4 },
+    categoryLabel: { ...type.label, color: color.inkSoft },
+    categoryRange: { ...type.small, ...type.numeric, minHeight: 36, textAlign: 'center', marginTop: space.xs },
     scaleTrack: { height: 78, position: 'relative' },
     band: { position: 'absolute', top: 36, height: 5, left: 0, right: 0, flexDirection: 'row', alignItems: 'center', gap: 5 },
     segment: { flex: 1, height: 3, borderRadius: 2, opacity: 0.65 },
@@ -215,7 +215,7 @@ function createStyles({ color, type }: ThemeTokens) {
     markerPill: { height: 23, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
     currentPill: { backgroundColor: color.ink },
     targetPill: { backgroundColor: color.surface, borderWidth: 1, borderColor: color.inkSoft },
-    markerText: { fontSize: 11, lineHeight: 16, fontWeight: '800' },
+    markerText: { ...type.small, fontWeight: '700' },
     currentText: { color: color.onInk },
     targetText: { color: color.inkSoft },
     pointer: { position: 'absolute', width: 8, height: 8, transform: [{ rotate: '45deg' }] },
@@ -223,25 +223,25 @@ function createStyles({ color, type }: ThemeTokens) {
     targetPointer: { top: -9, borderWidth: 1.5, borderColor: color.inkSoft, backgroundColor: color.surface },
     markerLegend: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.md, rowGap: space.xs },
     markerLegendItem: { flexDirection: 'row', gap: 5, alignItems: 'center', minWidth: 0, flexShrink: 1 },
-    markerDetail: { color: color.inkSoft, fontSize: 10.5, lineHeight: 17, flexShrink: 1 },
+    markerDetail: { ...type.small, ...type.numeric, flexShrink: 1 },
     legendDot: { width: 6, height: 6, borderWidth: 1, borderColor: color.inkSoft },
     legendCurrent: { borderRadius: 3, backgroundColor: color.ink },
     legendTarget: { transform: [{ rotate: '45deg' }], backgroundColor: color.surface },
-    scaleNote: { color: color.inkFaint, fontSize: 9.5, lineHeight: 15, marginTop: 5 },
-    emptyNote: { color: color.inkSoft, fontSize: 11.5, lineHeight: 18, paddingHorizontal: space.md, paddingVertical: space.sm, backgroundColor: color.softSurface, borderRadius: 10 },
+    scaleNote: { ...type.small, marginTop: space.xs },
+    emptyNote: { ...type.bodySoft, paddingHorizontal: space.md, paddingVertical: space.sm, backgroundColor: color.softSurface, borderRadius: radius.inner },
     recommendations: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-    recommendation: { flex: 1, minWidth: 110, backgroundColor: color.softSurface, borderRadius: 12, padding: space.md, gap: 6 },
-    recommendationLabel: { color: color.inkSoft, fontSize: 10.5, lineHeight: 17 },
+    recommendation: { flex: 1, minWidth: 110, backgroundColor: color.softSurface, borderRadius: radius.inner, padding: space.md, gap: space.xs },
+    recommendationLabel: { ...type.small },
     recommendationValue: { gap: 3 },
-    targetValue: { ...type.mono, color: color.ink, fontSize: 22, lineHeight: 27, fontWeight: '800' },
-    unit: { color: color.inkSoft, fontSize: 10.5, fontWeight: '500', letterSpacing: 0 },
-    targetDetail: { ...type.mono, color: color.inkFaint, fontSize: 10, lineHeight: 16 },
-    unavailable: { color: color.inkFaint, fontSize: 12, lineHeight: 20, fontWeight: '500' },
-    small: { ...type.small, fontSize: 11.5, lineHeight: 18, flexShrink: 1 },
+    targetValue: { ...type.title, ...type.numeric },
+    unit: { ...type.small, fontWeight: '400' },
+    targetDetail: { ...type.small, ...type.numeric },
+    unavailable: { ...type.small, fontWeight: '400' },
+    small: { ...type.small, flexShrink: 1 },
     footer: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: space.sm },
-    basis: { color: color.inkFaint, fontSize: 10, lineHeight: 17, flexShrink: 1 },
-    disclosure: { minHeight: 32, justifyContent: 'center', alignSelf: 'flex-start' },
-    disclosureText: { color: color.inkSoft, fontSize: 10.5, lineHeight: 18, fontWeight: '700' },
+    basis: { ...type.small, flexShrink: 1 },
+    disclosure: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+    disclosureText: { ...type.label, color: color.primary },
     referenceBlock: { paddingTop: space.md, borderTopWidth: 1, borderTopColor: color.line, gap: space.sm },
   });
 }

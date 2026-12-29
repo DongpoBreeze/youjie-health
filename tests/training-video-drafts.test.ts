@@ -28,6 +28,8 @@ function execute<T>(code: string, dependencies: Record<string, unknown>): T {
 const storageCode = compiled('src/storage.ts');
 const hookCode = compiled('src/ui/useFormDraft.ts');
 const formCode = compiled('src/ui/training-form.tsx');
+const stateCode = compiled('src/ui/training-form-state.ts');
+const exerciseCardCode = compiled('src/ui/training-exercise-card.tsx');
 const formatCode = compiled('src/ui/format.ts');
 const now = '2026-10-21T03:00:00.000Z';
 const originalUri = 'file:///original-training.mp4';
@@ -109,22 +111,30 @@ async function mount(
   };
   const native = { Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', TextInput: 'TextInput', View: 'View', StyleSheet: {} };
   const hooks = execute<typeof import('../src/ui/useFormDraft')>(hookCode, { react, '../storage': store.storage });
-  const form = execute<typeof import('../src/ui/training-form')>(formCode, {
+  const format = execute(formatCode, { 'react-native': native, '../domain': domain });
+  const trainingState = execute(stateCode, { '../domain': domain, './format': format, './useFormDraft': hooks });
+  const uiDependencies = {
     react, 'react-native': native,
+    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    './components': {
+      ...Object.fromEntries(['Banner', 'Card', 'Choice', 'DraftStatus', 'Field', 'Legend', 'Note', 'Sheet', 'SmallButton', 'VideoAttachment'].map((name) => [name, name])),
+      useBaseStyles: () => ({}),
+    },
+    './motion': { animateLayout: () => {} },
+    './theme': {}, './theme-provider': { useTheme: () => ({ color: {}, type: {}, scheme: 'light' }), useThemedStyles: () => ({}) },
+    './training-form-state': trainingState,
+  };
+  const exerciseCard = execute<typeof import('../src/ui/training-exercise-card')>(exerciseCardCode, uiDependencies);
+  const form = execute<typeof import('../src/ui/training-form')>(formCode, {
+    ...uiDependencies,
     'expo-image-picker': {
       MediaTypeOptions: { Videos: 'videos' }, requestMediaLibraryPermissionsAsync: async () => ({ granted: true }),
       launchImageLibraryAsync: async () => ({ canceled: false, assets: [{ uri: replacementUri }] }),
     },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
     '../storage': { ...store.storage, persistMedia: async (uri: string) => uri },
     '../domain': domain, './useFormDraft': hooks,
-    './components': {
-      ...Object.fromEntries(['Banner', 'Choice', 'DraftStatus', 'Field', 'Legend', 'Note', 'Sheet', 'SmallButton', 'VideoAttachment'].map((name) => [name, name])),
-      useBaseStyles: () => ({}),
-    },
-    './format': execute(formatCode, { 'react-native': native, '../domain': domain }),
-    './motion': { animateLayout: () => {} }, './date-time-field': { DateTimeField: 'DateTimeField' },
-    './theme': {}, './theme-provider': { useTheme: () => ({ color: {}, type: {}, scheme: 'light' }), useThemedStyles: () => ({}) },
+    './format': format, './date-time-field': { DateTimeField: 'DateTimeField' },
+    './training-exercise-card': exerciseCard,
   });
   const draftSessionId = ++draftSessionSequence;
   const draftKey = options.draftKey ?? (initial ? `training-${initial.id}` : `training-new-test-${draftSessionId}`);
@@ -158,7 +168,12 @@ async function mount(
       if (Array.isArray(value)) value.forEach(visit);
       else if (value && typeof value === 'object' && 'props' in value) {
         const element = value as Element;
-        result.push(element); visit(element.props.children);
+        result.push(element);
+        if (element.type === exerciseCard.TrainingExerciseCard) {
+          visit(exerciseCard.TrainingExerciseCard(element.props as Parameters<typeof exerciseCard.TrainingExerciseCard>[0]));
+        } else {
+          visit(element.props.children);
+        }
       }
     };
     visit(tree); return result;

@@ -1,9 +1,10 @@
 # 日常有节（youjie-health）全项目审查与 Google Health UI 重构最终方案
 
-- 评审方：Antigravity + 本机 Claude Code（`claude-opus-5-6`，`xhigh` 思考强度，三轮联合讨论定稿）
-- 执行方：Codex（待用户确认决策项后，按互斥文件白名单分波派发）
+- 评审方：Antigravity + 本机 Claude Code（`claude-opus-5-6`，`xhigh` 思考强度）
+- 执行方：Codex（按互斥文件白名单分波实现与自测，每波后经 Claude Code 独立复核）
 - 日期：2026-12-30
-- 验证范围说明：本轮仅做代码审阅、对比度脚本测算、局部复现与离线测试核验（`typecheck`、`npm test` 435/435、`test:server` 80/80、`test:scripts` 153/153）；未修改业务源码，未重跑全套 E2E、真机构建或真实 AI 请求。
+- 执行状态：**Wave P0（含原生 A/B 双文件持久化补丁 P0-E）与 Wave P1（Google Health M3 界面重构与 840px 桌面布局）已在本地分支 `codex/health-recording-updates` 落地并通过离线测试、Web 构建与 Playwright 回归；真机验证、签名发布与远端推送待人工确认。**
+- 已确认的默认决策：开源许可证采用 **Apache License 2.0**；Pages 工作流支持默认 `/youjie-health` 子路径及通过仓库变量 `PAGES_CUSTOM_DOMAIN` / `PAGES_BASE_PATH` 切至独立域名；热量状态全站采用统一三态（`within` / `crossing` / `over` + `incomplete`）；Android 构建保留 `YOUJIE_UPLOAD_*` 外部正式签名接入钩子（未配置时带明确警告回退旧签名）；`meal-form.tsx` 按展示层子组件内联拆出（未另建新文件，总行数仍约 1000 行）。
 
 ---
 

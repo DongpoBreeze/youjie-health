@@ -1,6 +1,8 @@
-# 方案 A：现行 UI 设计约定
+# 方案 A：历史 UI 设计约定（已由 v0.3 Google Health M3 方案替代）
 
-更新日期：2026-10-23。方案 A 是本项目唯一的现行视觉方向，首次集成和 Web 验证完成于 2026-10-18；后续暗色、餐食表单和 BMI 结果展示继续沿用这一设计底座。文档分工与证据入口见 [文档索引](README.md)。
+> 状态说明（2026-12-30）：本文件记录 2026-10 阶段的方案 A（Daily Protocol）视觉约定，仅保留作历史参考。现行界面已按 [Google Health M3 重构方案](refactor-plan-google-health-v0.3.md) 迁移至深松绿 4 级表面体系、无衬线等宽数字排版、`RangeCalorieBar` 三态区间条与 840px 桌面侧栏布局，色值与组件定义以 `src/ui/theme.ts` 与 `src/ui/components.tsx` 为准。
+
+原更新日期：2026-10-23。文档分工与证据入口见 [文档索引](README.md)。
 
 ## 目标与范围
 

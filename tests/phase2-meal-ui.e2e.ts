@@ -8,6 +8,7 @@ import { nutritionDataset } from '../src/nutrition';
 import { mealAnalysisSchema } from '../src/nutrition-schema';
 import { emptyData, type MealRecord } from '../src/types';
 import { mealFormHarness } from './helpers/meal-form-harness';
+import { ensureDishReferenceExpanded } from './helpers/meal-review-expand';
 import {
   capturePortionErrors, expectPortionNoOverflow, importPortionBackup, openPortionMeal,
   pointRanges, portionDish, portionQuantity, portionReview, savePortionMeal, uploadPortionPhoto,
@@ -94,14 +95,21 @@ for (const mode of ['light', 'dark'] as const) {
     await uploadPortionPhoto(page);
     const rice = page.getByTestId('review-dish-1');
     const other = page.getByTestId('review-dish-2');
+    const toggle = page.getByTestId('review-dish-1-toggle-reference');
+    const reference = rice.getByLabel('菜品 1 每100g热量下限', { exact: true });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toHaveAccessibleName('展开菜品 1 每 100 g 营养参考');
+    await expect(reference).toHaveCount(0);
+    await ensureDishReferenceExpanded(page, 1);
     for (const name of ['热量', '蛋白质', '碳水', '脂肪']) {
       for (const bound of ['下限', '上限']) await expect(rice.getByLabel(`菜品 1 每100g${name}${bound}`, { exact: true })).toBeVisible();
     }
     const method = rice.getByLabel('菜品 1 做法', { exact: true });
     const quantity = portionQuantity(page);
-    const reference = rice.getByLabel('菜品 1 每100g热量下限', { exact: true });
     expect(await method.evaluate((node, target) => Boolean(node.compareDocumentPosition(target as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await quantity.elementHandle())).toBe(true);
     expect(await quantity.evaluate((node, target) => Boolean(node.compareDocumentPosition(target as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await reference.elementHandle())).toBe(true);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     for (const grams of [50, 100, 150, 200, 300]) {
       await rice.getByRole('button', { name: `${grams} g`, exact: true }).click();
       await expect(quantity).toHaveValue(String(grams));
@@ -114,8 +122,13 @@ for (const mode of ['light', 'dark'] as const) {
     await expect(other.getByRole('button', { name: '家用份数', exact: true })).toHaveCount(0);
     await rice.getByRole('button', { name: '150 g', exact: true }).click();
     await other.getByRole('button', { name: '50 g', exact: true }).click();
-    await expect(page.getByTestId('review-nutrition-preview')).toContainText('热量 约 350 kcal');
-    await expect(page.getByTestId('review-nutrition-preview')).toContainText('碳水 约 32.5 g');
+    const total = page.getByTestId('review-nutrition-preview');
+    await expect(total).toContainText('热量 约 350 kcal');
+    await expect(total).toContainText('碳水 约 32.5 g');
+    const footerTop = (await total.boundingBox())!.y;
+    await other.scrollIntoViewIfNeeded();
+    expect((await total.boundingBox())!.y).toBe(footerTop);
+    await expect(total).toBeInViewport();
     await expectPortionNoOverflow(page);
     await quantity.scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath(`portion-first-${mode}.png`) });
@@ -138,7 +151,10 @@ test('暂不能计算时说明缺项，返回主表单展示琥珀待确认预�
   await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route, { components: [portionDish('熟米饭')], uncertainty: [] }) });
   await openPortionMeal(page);
   await uploadPortionPhoto(page);
+  const toggle = page.getByTestId('review-dish-1-toggle-reference');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await portionQuantity(page).fill('1.');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByTestId('review-nutrition-preview')).toContainText('暂无法计算预览');
   await portionQuantity(page).fill('');
   await expect(page.getByTestId('review-dish-1-preview')).toContainText('填写食用量后预览');

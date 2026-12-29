@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from "react";
-import { Animated, Image, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { AppData } from "../types";
 import { mealCalories, trainingExercises } from "../domain";
-import { SummaryVersions, useBaseStyles } from "./components";
+import { Card, SectionHeader, SegmentedControl, SummaryVersions, useBaseStyles } from "./components";
 import { rangeLabel, recordDate, sleepHours, timeLabel } from "./format";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
-import { PressScale, Reveal, useSpring } from "./motion";
+import { PressScale, Reveal } from "./motion";
 import type { BackgroundMealJob, Kind } from "./app-types";
 import { formatWeight } from "../weight-unit";
 import { usePreferences } from "./preferences-provider";
@@ -58,12 +58,7 @@ export function Records({
   const st = useThemedStyles(createStyles);
   const { weightUnit } = usePreferences();
   const [filter, setFilter] = useState<Filter>("all");
-  const [segWidth, setSegWidth] = useState(0);
   const weights = data.weights ?? [];
-  const recordTone = {
-    ...moduleTone,
-    weight: { name: "体重", hue: color.ink, text: color.ink, tint: color.sunken, icon: "scale-outline" as const },
-  };
   useEffect(() => {
     if (filter === "weight" && weights.length === 0) setFilter("all");
   }, [filter, weights.length]);
@@ -106,10 +101,6 @@ export function Records({
   });
   const filters: Array<[Filter, string]> = [["all", "全部"], ["meal", "饮食"], ["training", "训练"], ["sleep", "睡眠"]];
   if (weights.length) filters.push(["weight", "体重"]);
-  const compact = filters.length === 5;
-  const filterIndex = Math.max(0, filters.findIndex(([key]) => key === filter));
-  const slide = useSpring(filterIndex);
-  const segItem = segWidth > 0 ? (segWidth - 8) / filters.length : 0;
   return (
     <ScrollView contentContainerStyle={[contentStyle, st.screen]} showsVerticalScrollIndicator={false}>
       <Reveal index={0}>
@@ -124,43 +115,13 @@ export function Records({
           <Ionicons name="chevron-back" size={18} color={color.ink} />
           <Text style={st.backText}>{backLabel}</Text>
         </Pressable>
-        <View style={st.capRow}>
-          <Text style={st.cap}>ARCHIVE · 全部记录</Text>
-          <Text style={st.pill}>{counts.all} 条</Text>
-        </View>
-        <Text style={st.title}>记录</Text>
-        <Text style={st.intro}>每条记录都可以打开、修改或删除。估算和 AI 结果与原始输入分开保存。</Text>
+        <Text accessibilityRole="header" style={st.title}>全部记录</Text>
       </Reveal>
       <Reveal index={1}>
-      <View style={st.filters} accessibilityRole="tablist" onLayout={(event) => setSegWidth(event.nativeEvent.layout.width)}>
-        {segItem > 0 && (
-          <Animated.View
-            pointerEvents="none"
-            style={[st.segIndicator, {
-              width: segItem,
-              transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [0, segItem] }) }],
-            }]}
-          />
-        )}
-        {filters.map(([key, label]) => {
-          const on = filter === key;
-          return (
-            <Pressable
-              key={key}
-              accessibilityRole="button"
-              accessibilityState={{ selected: on }}
-              accessibilityLabel={`筛选${label}`}
-              accessibilityHint={`共 ${counts[key]} 条记录`}
-              onPress={() => setFilter(key)}
-              style={({ pressed }) => [st.filter, compact && st.filterCompact, pressed && !on && base.pressed]}
-            >
-              {key !== "all" && !compact && <View style={[st.filterDot, { backgroundColor: recordTone[key].hue }]} />}
-              <Text style={[st.filterText, on && st.filterTextOn]}>{label}</Text>
-              <Text numberOfLines={1} style={[st.filterCount, compact && st.filterCountCompact, on && st.filterTextOn]}>{counts[key]}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+        <SegmentedControl value={filter} onChange={setFilter} options={filters.map(([value, label]) => ({
+          value, label, detail: String(counts[value]), accessibilityLabel: `筛选${label}`,
+          accessibilityHint: `共 ${counts[value]} 条记录`,
+        }))} />
       </Reveal>
       {groups.length ? groups.map(([date, items], groupIndex) => (
         <Reveal key={filter + "-" + date} index={groupIndex + 2}>
@@ -170,9 +131,9 @@ export function Records({
             <View style={st.groupRule} />
             <Text style={st.groupCount}>{items.length} 条</Text>
           </View>
-        <View style={st.card}>
+        <Card padded={false} style={st.entriesCard}>
           {items.map((r, index) => {
-            const tone = recordTone[r.kind];
+            const tone = moduleTone[r.kind];
             return (
               <View key={`${r.kind}-${r.id}`} style={[st.row, index > 0 && st.rowLine]}>
                 <PressScale
@@ -193,7 +154,7 @@ export function Records({
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <View style={st.rowTitleLine}>
                       <View style={[st.swatch, { backgroundColor: tone.hue }]} />
-                      <Text style={st.rowTitle} numberOfLines={1}>{r.title}</Text>
+                      <Text style={[st.rowTitle, r.kind === "weight" && { color: tone.text }]} numberOfLines={1}>{r.title}</Text>
                     </View>
                     <Text style={st.rowDetail} numberOfLines={1}>{r.detail}</Text>
                   </View>
@@ -221,76 +182,58 @@ export function Records({
               </View>
             );
           })}
-        </View>
+        </Card>
         </Reveal>
       )) : (
         <Reveal key={"empty-" + filter} index={2}>
-        <View style={[st.card, st.empty]}>
+        <Card style={st.empty}>
           <View style={st.emptyIcon}>
-            <Ionicons name={filter === "all" ? "albums-outline" : recordTone[filter].icon} size={22} color={filter === "all" ? color.inkSoft : recordTone[filter].hue} />
+            <Ionicons name={filter === "all" ? "albums-outline" : moduleTone[filter].icon} size={22} color={filter === "all" ? color.inkSoft : moduleTone[filter].text} />
           </View>
           <Text style={type.heading}>暂无记录</Text>
           <Text style={[type.bodySoft, { textAlign: "center" }]}>
-            {filter === "all" ? "在“今天”页记下第一餐、一次训练或一晚睡眠。" : `还没有${recordTone[filter].name}记录。`}
+            {filter === "all" ? "在“今天”页记下第一餐、一次训练或一晚睡眠。" : `还没有${moduleTone[filter].name}记录。`}
           </Text>
-        </View>
+        </Card>
         </Reveal>
       )}
       <Reveal index={Math.min(groups.length + 2, 8)}>
-      <View style={[st.card, st.summaryCard]}>
-        <Text style={st.cap}>AI SYNTHESIS · 历史摘要</Text>
-        <Text style={st.sectionTitle}>每日摘要</Text>
+      <Card style={st.summaryCard}>
+        <SectionHeader title="每日摘要" />
         <SummaryVersions summaries={data.summaries} onDelete={onDeleteSummary} />
-      </View>
+      </Card>
       </Reveal>
 
     </ScrollView>
   );
 }
 
-const createStyles = ({ color, type, shadow }: ThemeTokens) => StyleSheet.create({
+const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   screen: { gap: 14 },
   back: {
     alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 2, minHeight: 36,
     paddingLeft: 6, paddingRight: 12, marginLeft: -6, marginBottom: space.sm, borderRadius: radius.pill, backgroundColor: color.sunken,
   },
-  backText: { fontSize: 13, fontWeight: "700", color: color.ink },
-  capRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  cap: { ...type.cap },
-  pill: { fontSize: 10, lineHeight: 14, fontWeight: "700", color: color.inkSoft, backgroundColor: color.sunken, paddingVertical: 2, paddingHorizontal: 8, borderRadius: 999, overflow: "hidden" },
-  title: { ...type.display, fontSize: 28, lineHeight: 34, marginTop: 6 },
-  intro: { fontSize: 12.5, lineHeight: 19, color: color.inkSoft, marginTop: space.xs },
-  filters: { flexDirection: "row", padding: 4, borderRadius: radius.pill, backgroundColor: color.sunken },
-  segIndicator: { position: "absolute", left: 4, top: 4, bottom: 4, borderRadius: radius.pill, backgroundColor: color.ink },
-  filter: {
-    flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, minHeight: 44,
-    borderRadius: radius.pill,
-  },
-  filterCompact: { gap: 3, paddingHorizontal: 2 },
-  filterDot: { width: 7, height: 7, borderRadius: 2 },
-  filterText: { fontSize: 12.5, fontWeight: "700", color: color.inkSoft },
-  filterTextOn: { color: color.paper },
-  filterCount: { fontSize: 11, color: color.inkFaint, ...type.mono },
-  filterCountCompact: { fontSize: 10, flexShrink: 1, minWidth: 0 },
-  card: { backgroundColor: color.surface, borderRadius: 20, paddingVertical: 6, paddingHorizontal: 14, borderWidth: 1, borderColor: color.line, ...shadow.card },
+  backText: { ...type.label },
+  title: { ...type.display, marginTop: space.xs },
+  entriesCard: { paddingVertical: space.sm, paddingHorizontal: space.lg },
   groupHead: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8, paddingHorizontal: 4 },
   groupDot: { width: 8, height: 8, borderRadius: 4, borderWidth: 2, borderColor: color.ink },
   groupRule: { flex: 1, height: 1, backgroundColor: color.line },
-  groupTitle: { fontSize: 13, lineHeight: 18, fontWeight: "800", color: color.ink },
-  groupCount: { fontSize: 10.5, color: color.inkFaint, ...type.mono },
+  groupTitle: { ...type.label },
+  groupCount: { ...type.small, ...type.numeric },
   row: { flexDirection: "row", alignItems: "center", marginHorizontal: -6 },
   rowLine: { borderTopWidth: 1, borderTopColor: color.line },
   rowMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 64, paddingHorizontal: 6 },
   rowTitleLine: { flexDirection: "row", alignItems: "center", gap: 6 },
   swatch: { width: 7, height: 7, borderRadius: 2 },
-  rowTitle: { flex: 1, minWidth: 0, fontSize: 13.5, lineHeight: 19, fontWeight: "700", color: color.ink },
-  rowDetail: { fontSize: 11, lineHeight: 16, color: color.inkSoft, marginTop: 2, ...type.mono },
+  rowTitle: { ...type.label, ...type.numeric, flex: 1, minWidth: 0 },
+  rowDetail: { ...type.small, ...type.numeric, marginTop: 2 },
   thumb: { width: 44, height: 44, borderRadius: 14, backgroundColor: color.sunken },
   icon: { width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   action: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: color.sunken, marginLeft: 6 },
   empty: { alignItems: "center", gap: 6, paddingVertical: space.xxl, paddingHorizontal: space.xl },
   emptyIcon: { width: 52, height: 52, borderRadius: 26, backgroundColor: color.sunken, alignItems: "center", justifyContent: "center", marginBottom: 4 },
-  sectionTitle: { ...type.heading, marginTop: 6, marginBottom: 4 },
-  summaryCard: { padding: 16 },
+  summaryCard: { gap: space.sm },
 
 });

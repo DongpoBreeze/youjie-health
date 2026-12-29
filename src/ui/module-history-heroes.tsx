@@ -1,28 +1,18 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { evaluateCalorieTarget } from '../calorie-status';
 import { sleepRegularityStats } from '../domain';
-import type { MealRecord, SleepRecord, TrainingRecord } from '../types';
-import type { Kind } from './app-types';
+import type { SleepRecord, TrainingRecord } from '../types';
+import { Card, InfoDisclosure, RangeCalorieBar, SectionHeader } from './components';
 import { nutritionRangeLabel } from './format';
 import { adviceStatusLabels } from './module-history-cards';
 import {
   basisLabel, exerciseHistoryInsight, exerciseSetSummary, historyNumber, historyTimeLabel,
-  mealHistoryStats, nutrientMidpoint, trainingHistoryStats, workSets,
+  trainingHistoryStats, workSets, type mealHistoryStats,
 } from './module-history-data';
 import type { ThemeTokens } from './theme';
 import { useTheme, useThemedStyles } from './theme-provider';
-
-function HeroHead({ kind, label, detail }: { kind: Kind; label: string; detail: string }) {
-  const { moduleTone } = useTheme();
-  const st = useThemedStyles(createStyles);
-  const tone = moduleTone[kind];
-  return <View style={st.heroHead}>
-    <View style={[st.heroIcon, { backgroundColor: tone.tint }]}><Ionicons name={tone.icon} size={15} color={tone.text} /></View>
-    <Text style={st.heroLabel}>{label}</Text>
-    <Text style={st.heroDetail}>{detail}</Text>
-  </View>;
-}
 
 function Metric({ label, value, unit, detail, color, testID }: {
   label: string; value: string; unit?: string; detail?: string; color?: string; testID?: string;
@@ -35,17 +25,19 @@ function Metric({ label, value, unit, detail, color, testID }: {
   </View>;
 }
 
-export function MealHistoryHero({ meals, calorieTarget }: { meals: MealRecord[]; calorieTarget?: number }) {
+export function MealHistoryHero({ stats, calorieTarget }: { stats: ReturnType<typeof mealHistoryStats>; calorieTarget?: number }) {
   const { color } = useTheme();
   const st = useThemedStyles(createStyles);
-  const stats = mealHistoryStats(meals);
   const calories = stats.averages.calories;
-  const mean = calories.range ? nutrientMidpoint(calories.range) : null;
-  const target = calorieTarget !== undefined && Number.isFinite(calorieTarget) && calorieTarget > 0 ? calorieTarget : null;
-  const targetRatio = mean !== null && target !== null ? mean / target : null;
+  const evaluation = evaluateCalorieTarget(calories.range, calorieTarget ?? null, stats.caloriesIncomplete);
+  const { midpoint: mean, target, remaining } = evaluation;
+  const deltaLabel = !evaluation.incomplete && remaining !== null && mean !== target
+    ? remaining === 0 ? '日均接近目标' : `日均低于目标 ${remaining} kcal`
+    : evaluation.deltaLabel;
+  const targetColor = evaluation.state === 'over' ? color.overTarget : color.mealText;
   const macros = [['protein', '蛋白质'], ['carbs', '碳水'], ['fat', '脂肪']] as const;
-  return <View testID="history-meal-hero" style={st.hero}>
-    <HeroHead kind="meal" label="营养概览" detail={`${stats.days} 天 · ${stats.meals} 餐`} />
+  return <Card testID="history-meal-hero" style={st.hero}>
+    <SectionHeader tone="meal" title="营养概览" subtitle={`${stats.days} 天 · ${stats.meals} 餐`} />
     <View style={st.mainReading}>
       <View style={st.readingBody}>
         <Text style={st.readingLabel}>日均已记录热量</Text>
@@ -67,12 +59,13 @@ export function MealHistoryHero({ meals, calorieTarget }: { meals: MealRecord[];
     <View style={st.targetSection}>
       <View style={st.targetLabels}>
         <Text style={st.metricLabel}>{target === null ? '每日热量目标未设置' : `每日目标 ${historyNumber(target, 0)} kcal`}</Text>
-        {targetRatio !== null && <Text testID="history-meal-target-comparison" style={[st.targetPercent, { color: color.mealText }]}>约 {Math.round(targetRatio * 100)}%</Text>}
+        {evaluation.state !== 'unknown' && target !== null && <Text testID="history-meal-target-comparison" style={[st.targetPercent, { color: targetColor }]}>
+          约 {evaluation.percentLabel}
+        </Text>}
       </View>
-      <View style={st.targetTrack} accessibilityRole="progressbar" accessibilityLabel="日均已记录热量与每日目标比较"
-        accessibilityValue={{ min: 0, max: 100, ...(targetRatio !== null ? { now: Math.min(100, targetRatio * 100), text: `约为目标的 ${Math.round(targetRatio * 100)}%` } : { text: '暂无可比较数据' }) }}>
-        {targetRatio !== null && <View style={[st.targetFill, { width: `${Math.max(0, Math.min(100, targetRatio * 100))}%`, backgroundColor: color.meal }]} />}
-      </View>
+      <RangeCalorieBar evaluation={{ ...evaluation, deltaLabel }} testID="history-meal-target-bar" />
+      {deltaLabel && <Text style={[st.metricLabel, { color: targetColor }]}>{deltaLabel}</Text>}
+      {evaluation.state === 'unknown' && <Text style={st.metricLabel}>暂无可对比的热量数据</Text>}
     </View>
     <View style={st.metrics}>
       {macros.map(([key, label]) => {
@@ -81,8 +74,10 @@ export function MealHistoryHero({ meals, calorieTarget }: { meals: MealRecord[];
           value={average.range ? nutritionRangeLabel(average.range, key) : '—'} unit="g" detail={`${average.days} 天有值`} />;
       })}
     </View>
-    <Text style={st.footnote}>日均按各项有有效数值的日期计算；当天只记录部分餐食时，显示已记录小计。</Text>
-  </View>;
+    <InfoDisclosure label="口径说明" testID="history-meal-method">
+      <Text style={st.footnote}>各项日均只计算有该项数值的日期，缺项时统计已知小计。热量占比按日均区间的中点计算。区间跨过目标为可能超出，下界超过目标才计为超标。</Text>
+    </InfoDisclosure>
+  </Card>;
 }
 
 export function TrainingHistoryHero({ trainings }: { trainings: TrainingRecord[] }) {
@@ -90,8 +85,8 @@ export function TrainingHistoryHero({ trainings }: { trainings: TrainingRecord[]
   const st = useThemedStyles(createStyles);
   const stats = trainingHistoryStats(trainings);
   const duration = stats.cardioSessions > 0 && stats.missingCardioDuration === stats.cardioSessions ? '—' : historyNumber(stats.cardioMinutes);
-  return <View testID="history-training-hero" style={st.hero}>
-    <HeroHead kind="training" label="训练累计" detail={`${trainings.length} 次训练`} />
+  return <Card testID="history-training-hero" style={st.hero}>
+    <SectionHeader tone="training" title="训练累计" subtitle={`${trainings.length} 次训练`} />
     <View style={st.metrics}>
       <View style={st.readingBody}>
         <Text style={st.readingLabel}>力量工作组</Text>
@@ -113,16 +108,18 @@ export function TrainingHistoryHero({ trainings }: { trainings: TrainingRecord[]
         <Text style={st.volumeLabel}>自重工作组</Text><Text style={[st.volumeValue, { color: color.trainingText }]}>{stats.bodyweightReps} <Text style={st.volumeLabel}>次</Text></Text>
       </View>}
     </View>}
-    <Text style={st.footnote}>训练量 = 工作组重量 × 次数，lb 已换算为 kg；总重量、每只与未填口径分别累计。热身组保留在记录中。</Text>
-  </View>;
+    <InfoDisclosure label="口径说明">
+      <Text style={st.footnote}>训练量 = 工作组重量 × 次数，lb 换算为 kg，总重量、每只与未填口径分别累计。热身组保留在记录中。</Text>
+    </InfoDisclosure>
+  </Card>;
 }
 
 export function SleepHistoryHero({ sleeps }: { sleeps: SleepRecord[] }) {
   const { color } = useTheme();
   const st = useThemedStyles(createStyles);
   const stats = sleepRegularityStats(sleeps);
-  return <View testID="history-sleep-hero" style={st.hero}>
-    <HeroHead kind="sleep" label="睡眠节律" detail={`${sleeps.length} 条 · ${stats.sampleCount} 条有效`} />
+  return <Card testID="history-sleep-hero" style={st.hero}>
+    <SectionHeader tone="sleep" title="睡眠节律" subtitle={`${sleeps.length} 条 · ${stats.sampleCount} 条有效`} />
     <View style={st.mainReading}>
       <View style={st.readingBody}>
         <Text style={st.readingLabel}>平均估算睡眠</Text>
@@ -142,8 +139,10 @@ export function SleepHistoryHero({ sleeps }: { sleeps: SleepRecord[] }) {
       <Metric testID="history-sleep-average-wake" label="平均起床" value={stats.averageWakeTime ?? '—'} color={color.sleepText} />
       <Metric testID="history-sleep-variability" label="入睡时间波动" value={stats.bedtimeVariabilityMinutes === null ? '—' : `±${historyNumber(stats.bedtimeVariabilityMinutes, 0)}`} unit="分钟" detail="标准差" />
     </View>
-    <Text style={st.footnote}>入睡与起床均按记录时区做跨午夜平均。{stats.sampleCount < 2 ? '积累更多有效记录后，再观察时间波动。' : '波动越小，记录中的入睡时间越接近。'}</Text>
-  </View>;
+    <InfoDisclosure label="口径说明">
+      <Text style={st.footnote}>入睡与起床均按记录时区做跨午夜平均。{stats.sampleCount < 2 ? '积累更多有效记录后，再观察时间波动。' : '波动越小，记录中的入睡时间越接近。'}</Text>
+    </InfoDisclosure>
+  </Card>;
 }
 
 export function TrainingActionInsight({ action, trainings, history }: { action: string; trainings: TrainingRecord[]; history: TrainingRecord[] }) {
@@ -152,14 +151,8 @@ export function TrainingActionInsight({ action, trainings, history }: { action: 
   const insight = exerciseHistoryInsight(action, trainings, history);
   if (!insight) return null;
   const { latestRecord, latest, previous, previousTimezone, advice, prs, delta } = insight;
-  return <View testID="history-training-insight" style={[st.insight, { borderColor: color.training }]}>
-    <View style={st.insightHeading}>
-      <View style={st.readingBody}>
-        <Text style={[st.insightCap, { color: color.trainingText }]}>EXERCISE FILE · 动作档案</Text>
-        <Text style={st.insightTitle}>{latest.name.trim()}</Text>
-      </View>
-      <Ionicons name="trending-up-outline" size={22} color={color.trainingText} />
-    </View>
+  return <Card testID="history-training-insight" style={st.hero}>
+    <SectionHeader tone="training" title={latest.name.trim()} subtitle="动作档案" />
     {prs.length > 0 && <View testID="history-exercise-pr" style={st.prs}>
       {prs.map(({ basis, set, weightKg }) => <View key={basis ?? 'unknown'} style={[st.pr, { backgroundColor: color.trainingTint }]}>
         <Text style={st.prLabel}>历史 PR · {basisLabel(basis)}</Text>
@@ -190,56 +183,46 @@ export function TrainingActionInsight({ action, trainings, history }: { action: 
       </View>
       <Text style={st.progressionText}>{[advice.message, advice.nextHint].filter(Boolean).join(' ')}</Text>
     </View>
-  </View>;
+  </Card>;
 }
 
-const createStyles = ({ color, type, shadow }: ThemeTokens) => StyleSheet.create({
-  hero: { borderRadius: 20, borderWidth: 1, borderColor: color.line, backgroundColor: color.surface, padding: 18, gap: 16, ...shadow.card },
-  heroHead: { flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
-  heroIcon: { width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
-  heroLabel: { color: color.ink, fontSize: 12, fontWeight: '700', flex: 1 },
-  heroDetail: { color: color.inkSoft, fontSize: 10.5, lineHeight: 16, ...type.numeric },
+const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
+  hero: { gap: 16 },
   mainReading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 16 },
   readingBody: { flex: 1, minWidth: 112 },
-  readingLabel: { color: color.inkSoft, fontSize: 11, lineHeight: 17 },
-  reading: { color: color.ink, fontSize: 39, lineHeight: 51, letterSpacing: -1.3, fontWeight: '700', ...type.numeric },
-  readingUnit: { fontSize: 12, fontWeight: '500', letterSpacing: 0, color: color.inkSoft },
-  readingDetail: { color: color.inkSoft, fontSize: 10, lineHeight: 17, ...type.numeric },
+  readingLabel: { ...type.small },
+  reading: { ...type.hero },
+  readingUnit: { ...type.small },
+  readingDetail: { ...type.small, ...type.numeric },
   countBox: { borderRadius: 12, paddingVertical: 11, paddingHorizontal: 13, minWidth: 107, gap: 2 },
   countNumber: { fontSize: 24, lineHeight: 31, fontWeight: '700', ...type.numeric },
-  countUnit: { fontSize: 11, fontWeight: '500', color: color.inkSoft },
-  countLabel: { color: color.inkSoft, fontSize: 10, lineHeight: 16 },
-  countDetail: { color: color.inkSoft, fontSize: 9.5, lineHeight: 15, ...type.numeric },
+  countUnit: { ...type.small, fontWeight: '500' },
+  countLabel: { ...type.small },
+  countDetail: { ...type.small, ...type.numeric },
   targetSection: { gap: 7 },
   targetLabels: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  targetPercent: { fontSize: 11, fontWeight: '700', ...type.numeric },
-  targetTrack: { height: 6, borderRadius: 3, backgroundColor: color.sunken, overflow: 'hidden' },
-  targetFill: { height: '100%', borderRadius: 3 },
+  targetPercent: { ...type.label, ...type.numeric },
   metrics: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, rowGap: 14 },
   metric: { flex: 1, minWidth: 72, gap: 4 },
-  metricLabel: { color: color.inkSoft, fontSize: 10.5, lineHeight: 16 },
+  metricLabel: { ...type.small },
   metricValue: { fontSize: 18, lineHeight: 26, fontWeight: '700', color: color.ink, ...type.numeric },
-  metricUnit: { fontSize: 10, fontWeight: '500', color: color.inkSoft },
-  metricDetail: { color: color.inkSoft, fontSize: 10, lineHeight: 17, ...type.numeric },
-  footnote: { color: color.inkFaint, fontSize: 10, lineHeight: 17, borderTopWidth: 1, borderTopColor: color.line, paddingTop: 11 },
+  metricUnit: { ...type.small, fontWeight: '500' },
+  metricDetail: { ...type.small, ...type.numeric },
+  footnote: { ...type.bodySoft },
   volumes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   volumeBadge: { borderRadius: 9, paddingHorizontal: 11, paddingVertical: 8, gap: 3 },
-  volumeLabel: { fontSize: 10, lineHeight: 15, color: color.inkSoft },
+  volumeLabel: { ...type.small },
   volumeValue: { fontSize: 15, lineHeight: 21, fontWeight: '700', ...type.numeric },
-  insight: { padding: 16, borderRadius: 16, borderWidth: 1, gap: 14, backgroundColor: color.surface },
-  insightHeading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  insightCap: { fontSize: 9, lineHeight: 15, fontWeight: '700', letterSpacing: 0.8 },
-  insightTitle: { color: color.ink, fontSize: 19, lineHeight: 27, fontWeight: '700', marginTop: 2 },
   prs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   pr: { flex: 1, minWidth: 120, padding: 11, borderRadius: 10, gap: 3 },
-  prLabel: { fontSize: 10, lineHeight: 15, color: color.inkSoft },
+  prLabel: { ...type.small },
   prValue: { fontSize: 23, lineHeight: 30, fontWeight: '700', ...type.numeric },
-  prDetail: { fontSize: 10, lineHeight: 16, color: color.inkSoft, ...type.numeric },
+  prDetail: { ...type.small, ...type.numeric },
   insightSection: { gap: 4 },
   latestSets: { fontSize: 13, lineHeight: 21, color: color.ink, fontWeight: '600', ...type.numeric },
   delta: { fontSize: 13, lineHeight: 20, color: color.inkSoft, fontWeight: '600', ...type.numeric },
   progression: { padding: 12, gap: 6, borderRadius: 10 },
   progressionHeading: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  progressionTitle: { fontSize: 11, lineHeight: 18, fontWeight: '700', flex: 1 },
-  progressionText: { color: color.inkSoft, fontSize: 11.5, lineHeight: 19 },
+  progressionTitle: { ...type.small, fontWeight: '700', flex: 1 },
+  progressionText: { ...type.small, lineHeight: 19 },
 });

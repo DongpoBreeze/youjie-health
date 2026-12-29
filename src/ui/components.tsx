@@ -10,16 +10,18 @@ import {
   Text,
   TextInput,
   View,
+  type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { VideoView, useVideoPlayer } from "expo-video";
+import type { CalorieTargetEvaluation } from "../calorie-status";
 import type { DailySummary } from "../types";
 import { lightTheme, radius, space, type ModuleKind, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
 import { localDateTime } from "./format";
-import { PressScale, Reveal, useSpring } from "./motion";
+import { motion, PressScale, Reveal, useSpring, useTween } from "./motion";
 
 export type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -65,8 +67,6 @@ export function Banner({
   );
 }
 
-const SHEET_CAP: Record<ModuleKind, string> = { meal: "NUTRITION · 饮食", training: "TRAINING · 训练", sleep: "SLEEP · 睡眠" };
-
 /** Full-height form sheet. `tone` identifies the record module. */
 export function Sheet({
   title,
@@ -90,8 +90,9 @@ export function Sheet({
   const { color, moduleTone } = useTheme();
   const s = useBaseStyles();
   const off = disabled || saving || closing;
-  const hue = tone ? moduleTone[tone].hue : color.pine;
-  const onHue = tone ? moduleTone[tone].onHue : color.onInk;
+  const sheetTone = tone && moduleTone[tone];
+  const hue = sheetTone ? sheetTone.hue : color.primary;
+  const onHue = sheetTone ? sheetTone.onHue : color.onPrimary;
   return (
     <KeyboardAvoidingView
       style={s.sheet}
@@ -111,7 +112,7 @@ export function Sheet({
         <View style={s.sheetHeading}>
           <View style={s.sheetCapRow}>
             <View style={[s.sheetChip, { backgroundColor: hue }]} />
-            <Text style={s.sheetCap} numberOfLines={1}>{tone ? SHEET_CAP[tone] : "SETTINGS"}</Text>
+            <Text style={s.sheetCap} numberOfLines={1}>{sheetTone ? sheetTone.name : "设置"}</Text>
           </View>
           <Text style={s.sheetTitle} numberOfLines={1}>{title}</Text>
         </View>
@@ -134,6 +135,193 @@ export function Sheet({
         <Reveal distance={18}>{children}</Reveal>
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+export function Card({ children, style, testID, padded = true }: {
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+  testID?: string;
+  padded?: boolean;
+}) {
+  const s = useBaseStyles();
+  return <View testID={testID} style={[s.card, padded && s.cardPadded, style]}>{children}</View>;
+}
+
+export function SectionHeader({ title, subtitle, trailing, tone }: {
+  title: string;
+  subtitle?: string;
+  trailing?: React.ReactNode;
+  tone?: ModuleKind;
+}) {
+  const { moduleTone } = useTheme();
+  const s = useBaseStyles();
+  return (
+    <View style={s.sectionHeader}>
+      <View style={s.sectionText}>
+        <Text accessibilityRole="header" style={[s.sectionTitle, tone && { color: moduleTone[tone].text }]}>{title}</Text>
+        {subtitle ? <Text style={s.sectionSubtitle}>{subtitle}</Text> : null}
+      </View>
+      {trailing}
+    </View>
+  );
+}
+
+const segmentInset = 3;
+
+function useSegmentSlide(count: number, selected: number) {
+  const [trackWidth, setTrackWidth] = useState(0);
+  const slide = useSpring(Math.max(0, selected));
+  const width = count ? Math.max(0, trackWidth - 2 * segmentInset) / count : 0;
+  return {
+    width,
+    translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [0, width] }),
+    onLayout: (event: LayoutChangeEvent) => setTrackWidth(event.nativeEvent.layout.width),
+  };
+}
+
+export type SegmentedControlOption<T extends string | number> = {
+  value: T;
+  label: string;
+  detail?: string;
+  testID?: string;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
+};
+
+export function SegmentedControl<T extends string | number>({ value, options, onChange, testID, role = "button" }: {
+  value: T;
+  options: readonly SegmentedControlOption<T>[];
+  onChange: (value: T) => void;
+  testID?: string;
+  role?: "button" | "tab" | "radio";
+}) {
+  const s = useBaseStyles();
+  const selected = options.findIndex((option) => option.value === value);
+  const segment = useSegmentSlide(options.length, selected);
+  const groupRole = role === "tab" ? "tablist" : role === "radio" ? "radiogroup" : undefined;
+  return (
+    <View testID={testID} accessibilityRole={groupRole} style={[s.track, s.segmentedTrack]} onLayout={segment.onLayout}>
+      {selected >= 0 && segment.width > 0 && (
+        <Animated.View pointerEvents="none" style={[s.trackThumb, s.segmentedThumb, {
+          width: segment.width, transform: [{ translateX: segment.translateX }],
+        }]} />
+      )}
+      {options.map((option, index) => {
+        const active = index === selected;
+        return (
+          <Pressable
+            key={option.value}
+            testID={option.testID ?? (testID && `${testID}-${option.value}`)}
+            accessibilityRole={role}
+            accessibilityLabel={option.accessibilityLabel ?? option.label}
+            accessibilityHint={option.accessibilityHint}
+            accessibilityState={role === "radio" ? { checked: active } : { selected: active }}
+            aria-checked={role === "radio" ? active : undefined}
+            aria-selected={role === "tab" ? active : undefined}
+            {...(role === "button" && { "aria-pressed": active })}
+            onPress={() => onChange(option.value)}
+            style={({ pressed }) => [
+              s.trackItem, s.segmentedItem,
+              active && segment.width === 0 && s.segmentedItemOn,
+              pressed && !active && s.segmentedItemPressed,
+            ]}
+          >
+            <Text style={[s.segmentedText, active && s.segmentedTextOn]}>
+              {option.label}{option.detail !== undefined && <Text style={[s.segmentedDetail, active && s.segmentedTextOn]}> {option.detail}</Text>}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function InfoDisclosure({ label, children, testID }: {
+  label: string;
+  children: React.ReactNode;
+  testID?: string;
+}) {
+  const { color } = useTheme();
+  const s = useBaseStyles();
+  const [expanded, setExpanded] = useState(false);
+  const [contentHeight, setContentHeight] = useState(0);
+  const height = useTween(expanded ? contentHeight : 0, { duration: motion.fast });
+  return (
+    <View>
+      <Pressable
+        testID={testID}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ expanded }}
+        aria-expanded={expanded}
+        onPress={() => setExpanded((open) => !open)}
+        style={({ pressed }) => [s.disclosureButton, (pressed || expanded) && s.disclosureButtonOn]}
+      >
+        <Ionicons name="information-circle-outline" size={18} color={color.primary} />
+        <Text style={s.disclosureLabel}>{label}</Text>
+        <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={14} color={color.primary} />
+      </Pressable>
+      <Animated.View
+        style={[s.disclosureClip, { height }]}
+        {...(Platform.OS === "web" && { inert: !expanded })}
+        aria-hidden={!expanded}
+        accessibilityElementsHidden={!expanded}
+        importantForAccessibility={expanded ? "auto" : "no-hide-descendants"}
+        pointerEvents={expanded ? "auto" : "none"}
+      >
+        <View style={s.disclosureBody} onLayout={(event) => setContentHeight(event.nativeEvent.layout.height)}>
+          {children}
+        </View>
+      </Animated.View>
+    </View>
+  );
+}
+
+export function RangeCalorieBar({ evaluation, testID = "today-target-progress" }: {
+  evaluation: CalorieTargetEvaluation;
+  testID?: string;
+}) {
+  const { color } = useTheme();
+  const s = useBaseStyles();
+  const { state, incomplete, range, target, percent, percentLabel, deltaLabel, barMinRatio, barMaxRatio, barTargetPosition } = evaluation;
+  const todayTarget = testID === "today-target-progress";
+  const fill = state === "over" ? color.overTarget : color.mealGraphic;
+  const maxPercent = 100 / barTargetPosition;
+  const now = percent === null ? undefined : Math.min(percent, maxPercent);
+  const valueText = state === "no-target" ? "未设置热量目标" : state === "unknown" || !range
+    ? "暂无可对比的热量数据"
+    : `${range.min === range.max ? Math.round(range.min) : `${Math.floor(range.min)}～${Math.ceil(range.max)}`} kcal，目标 ${target} kcal，占目标 ${percentLabel}，${deltaLabel}`;
+  return (
+    <View
+      testID={testID}
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel={incomplete ? "已知热量小计中点占目标" : "热量估算中点占目标"}
+      accessibilityValue={now === undefined ? { text: valueText } : { min: 0, max: maxPercent, now, text: valueText }}
+      aria-valuemin={now === undefined ? undefined : 0}
+      aria-valuemax={now === undefined ? undefined : maxPercent}
+      aria-valuenow={now}
+      aria-valuetext={valueText}
+      style={s.rangeBar}
+    >
+      <View style={s.rangeTrack}>
+        {barMaxRatio !== null && (
+          <View style={[s.rangeFill, { backgroundColor: fill, width: `${barMaxRatio * 100}%`, opacity: 0.38 }]} />
+        )}
+        <View
+          testID={todayTarget ? "today-target-progress-fill" : `${testID}-fill`}
+          style={[s.rangeFill, { backgroundColor: fill, width: `${(barMinRatio ?? 0) * 100}%` }]}
+        />
+      </View>
+      {target !== null && (
+        <View
+          testID={todayTarget ? "today-target-marker" : `${testID}-marker`}
+          pointerEvents="none"
+          style={[s.rangeMarker, { left: `${barTargetPosition * 100}%`, backgroundColor: state === "over" ? color.surface : color.ink }]}
+        />
+      )}
+    </View>
   );
 }
 
@@ -208,21 +396,18 @@ export function Choice<T extends string>({
   const activeText = tone ? moduleTone[tone].text : color.pine;
   const foreground = tone ? moduleTone[tone].onHue : color.onInk;
   const joined = choices.length <= 4;
-  const [trackWidth, setTrackWidth] = useState(0);
-  const selected = Math.max(0, choices.findIndex(([key]) => key === value));
-  const slide = useSpring(selected);
-  const segment = trackWidth > 0 ? (trackWidth - 6) / choices.length : 0;
-  const hasValue = choices.some(([key]) => key === value);
+  const selected = choices.findIndex(([key]) => key === value);
+  const segment = useSegmentSlide(choices.length, selected);
   return (
     <View style={s.choice}>
       <Text style={s.fieldLabel}>{label}</Text>
-      <View style={joined ? s.track : s.chips} onLayout={joined ? (event) => setTrackWidth(event.nativeEvent.layout.width) : undefined}>
-        {joined && hasValue && segment > 0 && (
+      <View style={joined ? s.track : s.chips} onLayout={joined ? segment.onLayout : undefined}>
+        {joined && selected >= 0 && segment.width > 0 && (
           <Animated.View
             pointerEvents="none"
             style={[s.trackThumb, {
-              width: segment,
-              transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [0, segment] }) }],
+              width: segment.width,
+              transform: [{ translateX: segment.translateX }],
             }]}
           />
         )}
@@ -237,7 +422,7 @@ export function Choice<T extends string>({
               style={[
                 joined ? s.trackItem : s.chip,
                 on && !joined && { backgroundColor: active, borderColor: active },
-                on && joined && segment === 0 && s.trackItemOn,
+                on && joined && segment.width === 0 && s.trackItemOn,
               ]}
             >
               <Text
@@ -527,6 +712,34 @@ function createBaseStyles({ color, type, shadow }: ThemeTokens) {
   return StyleSheet.create({
   pressed: { opacity: 0.72 },
   dim: { opacity: 0.45 },
+  card: { backgroundColor: color.surface, borderRadius: radius.card, ...shadow.card },
+  cardPadded: { padding: space.lg },
+  sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md },
+  sectionText: { flex: 1, minWidth: 0 },
+  sectionTitle: { ...type.title },
+  sectionSubtitle: { ...type.small, marginTop: space.xs },
+  segmentedTrack: { borderRadius: radius.pill },
+  segmentedItem: { borderRadius: radius.pill, minHeight: 44 },
+  segmentedItemOn: { backgroundColor: color.primaryContainer },
+  segmentedItemPressed: { backgroundColor: color.pressed },
+  segmentedThumb: { borderRadius: radius.pill, backgroundColor: color.primaryContainer },
+  segmentedText: { ...type.label, color: color.inkSoft, textAlign: "center" },
+  segmentedDetail: { ...type.small, ...type.numeric },
+  segmentedTextOn: { color: color.onPrimaryContainer },
+  disclosureButton: {
+    alignSelf: "flex-start", minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.pill,
+    flexDirection: "row", gap: space.sm, alignItems: "center",
+  },
+  disclosureButtonOn: { backgroundColor: color.pressed },
+  disclosureLabel: { ...type.label, color: color.primary, flexShrink: 1 },
+  disclosureClip: { overflow: "hidden" },
+  disclosureBody: { position: "absolute", top: 0, left: 0, right: 0, paddingTop: space.sm },
+  rangeBar: { paddingVertical: 2, justifyContent: "center" },
+  rangeTrack: { height: 12, borderRadius: radius.pill, backgroundColor: color.sunken, overflow: "hidden" },
+  rangeFill: { position: "absolute", top: 0, bottom: 0, left: 0 },
+  rangeMarker: {
+    position: "absolute", top: 0, bottom: 0, width: 2, marginLeft: -1, borderRadius: 1,
+  },
   banner: {
     marginHorizontal: space.lg, marginTop: space.sm, paddingVertical: 10, paddingHorizontal: space.md,
     flexDirection: "row", alignItems: "center", gap: space.sm,
@@ -545,7 +758,7 @@ function createBaseStyles({ color, type, shadow }: ThemeTokens) {
   sheetHeading: { flex: 1, minWidth: 0 },
   sheetCapRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   sheetChip: { width: 7, height: 7, borderRadius: 2 },
-  sheetCap: { ...type.cap, flexShrink: 1 },
+  sheetCap: { ...type.small, flexShrink: 1 },
   sheetTitle: { fontSize: 20, lineHeight: 26, fontWeight: "800", color: color.ink, letterSpacing: -0.3, marginTop: 1 },
   saveButton: {
     minHeight: 40, paddingHorizontal: 22, marginRight: space.sm, borderRadius: radius.pill,
@@ -565,15 +778,15 @@ function createBaseStyles({ color, type, shadow }: ThemeTokens) {
   fieldLabelWithAccessory: { flex: 1, minWidth: 0, marginBottom: 0 },
   input: {
     minHeight: 48, paddingHorizontal: 14, paddingVertical: 12,
-    backgroundColor: color.surface, borderWidth: 1, borderColor: color.line, borderRadius: radius.input,
+    backgroundColor: color.surface, borderWidth: 1, borderColor: color.inputBorder, borderRadius: radius.input,
     fontSize: 16, color: color.ink, minWidth: 0,
   },
-  inputFocused: { borderColor: color.ink, borderWidth: 1.5 },
+  inputFocused: { borderColor: color.primary, borderWidth: 1.5 },
   inputDisabled: { backgroundColor: color.sunken, color: color.inkFaint },
   multiline: { minHeight: 88, textAlignVertical: "top" },
   choice: { marginBottom: space.lg },
   track: {
-    flexDirection: "row", backgroundColor: color.sunken, borderRadius: radius.input, padding: 3,
+    flexDirection: "row", backgroundColor: color.sunken, borderRadius: radius.input, padding: segmentInset,
   },
   trackItem: {
     flex: 1, minWidth: 0, minHeight: 40, borderRadius: radius.input - 3, alignItems: "center", justifyContent: "center", paddingHorizontal: 6,
@@ -583,7 +796,7 @@ function createBaseStyles({ color, type, shadow }: ThemeTokens) {
     ...shadow.card,
   },
   trackThumb: {
-    position: "absolute", left: 3, top: 3, bottom: 3, borderRadius: radius.input - 3,
+    position: "absolute", left: segmentInset, top: segmentInset, bottom: segmentInset, borderRadius: radius.input - segmentInset,
     backgroundColor: color.raised, ...shadow.card,
   },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },

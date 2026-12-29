@@ -1,12 +1,12 @@
 import React, { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text } from "react-native";
 import type { SleepRecord } from "../types";
 import { sleepStats } from "../domain";
 import { buildSleepTimeline, sleepLocalTimeLabel } from "../sleep-time";
 import { type FormSession, useFormDraft, useFormSession } from "./useFormDraft";
-import { Banner, Choice, DraftStatus, Field, Sheet } from "./components";
+import { Banner, Card, Choice, DraftStatus, Field, Sheet } from "./components";
 import { errorText, localDateTime, notify, parseDateTime } from "./format";
-import { radius, space, type ThemeTokens } from "./theme";
+import { space, type ThemeTokens } from "./theme";
 import { useThemedStyles } from "./theme-provider";
 import type { DraftKey, SleepDraft } from "./app-types";
 import { DateTimeField } from "./date-time-field";
@@ -116,14 +116,14 @@ export function SleepForm({
         {Boolean(error) && (
           <Banner text={error} danger onClose={() => setError("")} />
         )}
-        <View style={st.night}>
+        <Card style={st.night}>
           <Text style={st.nightLabel}>记录的睡眠时间区间</Text>
           <Text testID="sleep-duration" style={st.nightValue}>{duration}</Text>
           <SleepTimeline model={timeline} disabled={disabled} onChange={update} />
           <Text style={st.nightNote}>{timeline.hasFell && timeline.hasWoke && timeline.durationMinutes === null
             ? "当前时间区间无效，请在下方修改入睡或起床日期与时间。"
             : "拖动两端滑块选择入睡和起床时间，每次 5 分钟；也可点击下方“选择”。按记录时间估算睡眠，填写清醒时长后会扣除。"}</Text>
-        </View>
+        </Card>
         <DateTimeField
           label="入睡（YYYY-MM-DD HH:mm）"
           pickerLabel="选择入睡时间"
@@ -174,11 +174,9 @@ export function SleepForm({
   );
 }
 
-const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
-  night: {
-    backgroundColor: color.sleepTint, borderRadius: radius.block, padding: space.lg, marginBottom: space.xl, borderWidth: 1, borderColor: color.sleepBorder, borderTopWidth: 3, borderTopColor: color.sleep,
-  },
-  nightLabel: { ...type.cap, color: color.sleepText },
-  nightValue: { color: color.ink, fontSize: 32, lineHeight: 38, fontWeight: "800", marginTop: 4, ...type.mono },
-  nightNote: { color: color.inkSoft, fontSize: 12, lineHeight: 18, marginTop: space.md },
+const createStyles = ({ moduleTone, type }: ThemeTokens) => StyleSheet.create({
+  night: { marginBottom: space.xl },
+  nightLabel: { ...type.label, color: moduleTone.sleep.text },
+  nightValue: { ...type.reading, marginTop: space.xs },
+  nightNote: { ...type.small, marginTop: space.md },
 });

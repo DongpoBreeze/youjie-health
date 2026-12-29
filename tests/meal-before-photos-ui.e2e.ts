@@ -90,9 +90,12 @@ test('餐前照片可追加多选并一起识别，删除首图后保存重开�
   await page.getByText('记饮食', { exact: true }).click();
   await page.getByLabel('食物名称', { exact: true }).fill('多角度午餐');
   await pick(page, '选择照片', [input[0]]);
+  await page.getByTestId('meal-analyze-now').click();
   await confirmReview(page);
   await expect(page.getByRole('button', { name: '添加餐后照片', exact: true })).toHaveCount(0);
   await pick(page, '添加餐前照片', input.slice(1));
+  await expect(page.getByRole('button', { name: /^移除餐前照片/ })).toHaveCount(3);
+  await page.getByTestId('meal-analyze-now').click();
   await expect(page.getByTestId('ai-meal-review')).toBeVisible();
   await expect(page.getByTestId('review-dish-1')).toBeVisible();
   await expect(page.getByTestId('review-dish-2')).toHaveCount(0);
@@ -136,7 +139,7 @@ test('餐前照片可追加多选并一起识别，删除首图后保存重开�
   expect(errors).toEqual([]);
 });
 
-test('最多四张且超额不覆盖已有照片，草稿刷新恢复，删光后可手动保存', async ({ page }) => {
+test('最多四张且超额选择不写入，删光后可手动保存，重开新餐为空', async ({ page }) => {
   const errors = captureErrors(page);
   await page.goto('/');
   const input = await photos(page, 5);
@@ -148,15 +151,15 @@ test('最多四张且超额不覆盖已有照片，草稿刷新恢复，删光�
   await expect(page.getByRole('button', { name: /^移除餐前照片/ })).toHaveCount(4);
   await expect(page.getByRole('button', { name: '添加餐前照片', exact: true })).toBeDisabled();
   await expect(page.getByText('已达到每餐 4 张照片上限', { exact: true })).toBeVisible();
-  await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
-  await page.reload();
-  await page.getByText('记饮食', { exact: true }).click();
-  await expect(page.getByRole('button', { name: /^移除餐前照片/ })).toHaveCount(4);
   while (await page.getByRole('button', { name: /^移除餐前照片/ }).count())
     await page.getByRole('button', { name: /^移除餐前照片/ }).first().click();
   await expect(page.getByText('选择照片', { exact: true })).toBeVisible();
   await page.getByLabel('食物名称', { exact: true }).fill('无图手动餐食');
   await saveMeal(page);
+  await page.reload();
+  await page.getByText('记饮食', { exact: true }).click();
+  await expect(page.getByTestId('meal-before-photos')).toHaveCount(0);
+  await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
   const { archive } = await exportBackup(page);
   expect(archive.data.meals[0].imageUri).toBeUndefined();
   expect(archive.data.meals[0].beforeImageUris ?? []).toEqual([]);
@@ -177,8 +180,11 @@ test('追加和删除会取消旧分析，迟到响应不打开确认页或覆�
   await page.getByText('记饮食', { exact: true }).click();
   await page.getByLabel('食物名称', { exact: true }).fill('保留手填餐名');
   await pick(page, '选择照片', [input[0]]);
+  await page.getByTestId('meal-analyze-now').click();
   await expect.poll(() => provider.responses().length).toBe(1);
   await pick(page, '添加餐前照片', [input[1]]);
+  await expect(page.getByRole('button', { name: /^移除餐前照片/ })).toHaveCount(2);
+  await page.getByTestId('meal-analyze-now').click();
   await expect.poll(() => provider.responses().length).toBe(2);
   await finishes[0]().catch(() => undefined); // An aborted request may reject fulfillment.
   await expect(page.getByRole('button', { name: /^移除餐前照片/ })).toHaveCount(2);

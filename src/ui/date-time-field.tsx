@@ -10,9 +10,9 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { Field } from "./components";
+import { Card, Field } from "./components";
 import { parseDateTime } from "./format";
-import { radius, space, type ThemeTokens } from "./theme";
+import { radius, space, type ModuleKind, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
 
 type DateTimeParts = {
@@ -82,11 +82,13 @@ function TimeColumn({
   label,
   value,
   count,
+  tone,
   onChange,
 }: {
   label: "小时" | "分钟";
   value: number;
   count: number;
+  tone: ThemeTokens["moduleTone"][ModuleKind];
   onChange: (value: number) => void;
 }) {
   const styles = useThemedStyles(createStyles);
@@ -119,11 +121,11 @@ function TimeColumn({
             onPress={() => onChange(option)}
             style={({ pressed }) => [
               styles.timeOption,
-              option === value && styles.selected,
+              option === value && { backgroundColor: tone.hue },
               pressed && styles.pressed,
             ]}
           >
-            <Text style={[styles.optionText, option === value && styles.selectedText]}>
+            <Text style={[styles.optionText, option === value && { color: tone.onHue, fontWeight: "800" }]}>
               {pad(option)}
             </Text>
           </Pressable>
@@ -141,6 +143,7 @@ export function DateTimeField({
   onChangeText,
   placeholder,
   suggestedValue,
+  tone = "sleep",
   disabled = false,
 }: {
   label: string;
@@ -149,9 +152,11 @@ export function DateTimeField({
   onChangeText: (value: string) => void;
   placeholder?: string;
   suggestedValue?: string;
+  tone?: ModuleKind;
   disabled?: boolean;
 }) {
-  const { color } = useTheme();
+  const { color, moduleTone } = useTheme();
+  const toneColors = moduleTone[tone];
   const styles = useThemedStyles(createStyles);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(() => initialParts(value, suggestedValue));
@@ -199,12 +204,13 @@ export function DateTimeField({
             hitSlop={4}
             style={({ pressed }) => [
               styles.openButton,
+              { backgroundColor: toneColors.tint },
               pressed && styles.pressed,
               disabled && styles.disabled,
             ]}
           >
-            <Ionicons name="calendar-outline" size={16} color={color.sleepText} />
-            <Text style={styles.openText}>选择</Text>
+            <Ionicons name="calendar-outline" size={16} color={toneColors.text} />
+            <Text style={[styles.openText, { color: toneColors.text }]}>选择</Text>
           </Pressable>
         )}
       />
@@ -218,115 +224,119 @@ export function DateTimeField({
           onRequestClose={closePicker}
         >
           <SafeAreaView style={styles.overlay}>
-            <View
-              testID="date-time-picker"
-              accessibilityViewIsModal
-              style={styles.dialog}
-            >
-              <View style={styles.header}>
-                <Text style={styles.title}>{pickerLabel}</Text>
-              </View>
-
-              <ScrollView
-                style={styles.body}
-                contentContainerStyle={styles.bodyContent}
-                keyboardShouldPersistTaps="handled"
-                nestedScrollEnabled
-              >
-                <View style={styles.preview}>
-                  <Text style={styles.sectionLabel}>已选时间</Text>
-                  <Text accessibilityLiveRegion="polite" style={styles.previewValue}>
-                    {dateTimeText(draft)}
-                  </Text>
+            <View accessibilityViewIsModal style={styles.dialogFrame}>
+              <Card padded={false} testID="date-time-picker" style={styles.dialog}>
+                <View style={styles.header}>
+                  <Text style={styles.title}>{pickerLabel}</Text>
                 </View>
 
-                <View style={styles.monthHeader}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="上个月"
-                    disabled={month.year === 0 && month.month === 0}
-                    onPress={() => setMonth((current) => adjacentMonth(current, -1))}
-                    style={({ pressed }) => [styles.monthButton, pressed && styles.pressed]}
-                  >
-                    <Ionicons name="chevron-back" size={20} color={color.ink} />
-                  </Pressable>
-                  <Text style={styles.monthTitle}>
-                    {String(month.year).padStart(4, "0")}年 {month.month + 1}月
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="下个月"
-                    disabled={month.year === 9999 && month.month === 11}
-                    onPress={() => setMonth((current) => adjacentMonth(current, 1))}
-                    style={({ pressed }) => [styles.monthButton, pressed && styles.pressed]}
-                  >
-                    <Ionicons name="chevron-forward" size={20} color={color.ink} />
-                  </Pressable>
-                </View>
-
-                <View style={styles.weekRow}>
-                  {WEEKDAYS.map((day) => <Text key={day} style={styles.weekday}>{day}</Text>)}
-                </View>
-                {Array.from({ length: 6 }, (_, week) => (
-                  <View key={week} style={styles.weekRow}>
-                    {days.slice(week * 7, week * 7 + 7).map((day, weekday) => {
-                      if (day === null) return <View key={weekday} style={styles.daySlot} />;
-                      const key = dateKey({ ...month, day });
-                      const selected = key === dateKey(draft);
-                      return (
-                        <View key={weekday} style={styles.daySlot}>
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={`选择日期 ${key}`}
-                            accessibilityState={{ selected }}
-                            onPress={() => setDraft((current) => ({ ...current, ...month, day }))}
-                            style={({ pressed }) => [
-                              styles.dayButton,
-                              key === today && styles.today,
-                              selected && styles.selected,
-                              pressed && styles.pressed,
-                            ]}
-                          >
-                            <Text style={[styles.dayText, selected && styles.selectedText]}>{day}</Text>
-                          </Pressable>
-                        </View>
-                      );
-                    })}
+                <ScrollView
+                  style={styles.body}
+                  contentContainerStyle={styles.bodyContent}
+                  keyboardShouldPersistTaps="handled"
+                  nestedScrollEnabled
+                >
+                  <View style={[styles.preview, { backgroundColor: toneColors.tint }]}>
+                    <Text style={styles.sectionLabel}>已选时间</Text>
+                    <Text accessibilityLiveRegion="polite" style={[styles.previewValue, { color: toneColors.text }]}>
+                      {dateTimeText(draft)}
+                    </Text>
                   </View>
-                ))}
 
-                <View style={styles.timeRow}>
-                  <TimeColumn
-                    label="小时"
-                    value={draft.hour}
-                    count={24}
-                    onChange={(hour) => setDraft((current) => ({ ...current, hour }))}
-                  />
-                  <TimeColumn
-                    label="分钟"
-                    value={draft.minute}
-                    count={60}
-                    onChange={(minute) => setDraft((current) => ({ ...current, minute }))}
-                  />
+                  <View style={styles.monthHeader}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="上个月"
+                      disabled={month.year === 0 && month.month === 0}
+                      onPress={() => setMonth((current) => adjacentMonth(current, -1))}
+                      style={({ pressed }) => [styles.monthButton, pressed && styles.pressed]}
+                    >
+                      <Ionicons name="chevron-back" size={20} color={color.ink} />
+                    </Pressable>
+                    <Text style={styles.monthTitle}>
+                      {String(month.year).padStart(4, "0")}年 {month.month + 1}月
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="下个月"
+                      disabled={month.year === 9999 && month.month === 11}
+                      onPress={() => setMonth((current) => adjacentMonth(current, 1))}
+                      style={({ pressed }) => [styles.monthButton, pressed && styles.pressed]}
+                    >
+                      <Ionicons name="chevron-forward" size={20} color={color.ink} />
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.weekRow}>
+                    {WEEKDAYS.map((day) => <Text key={day} style={styles.weekday}>{day}</Text>)}
+                  </View>
+                  {Array.from({ length: 6 }, (_, week) => (
+                    <View key={week} style={styles.weekRow}>
+                      {days.slice(week * 7, week * 7 + 7).map((day, weekday) => {
+                        if (day === null) return <View key={weekday} style={styles.daySlot} />;
+                        const key = dateKey({ ...month, day });
+                        const selected = key === dateKey(draft);
+                        return (
+                          <View key={weekday} style={styles.daySlot}>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`选择日期 ${key}`}
+                              accessibilityState={{ selected }}
+                              onPress={() => setDraft((current) => ({ ...current, ...month, day }))}
+                              style={({ pressed }) => [
+                                styles.dayButton,
+                                key === today && { backgroundColor: toneColors.tint },
+                                selected && { backgroundColor: toneColors.hue },
+                                pressed && styles.pressed,
+                              ]}
+                            >
+                              <Text style={[styles.dayText, selected && { color: toneColors.onHue, fontWeight: "800" }]}>{day}</Text>
+                            </Pressable>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ))}
+
+                  <View style={styles.timeRow}>
+                    <TimeColumn
+                      label="小时"
+                      value={draft.hour}
+                      count={24}
+                      tone={toneColors}
+                      onChange={(hour) => setDraft((current) => ({ ...current, hour }))}
+                    />
+                    <TimeColumn
+                      label="分钟"
+                      value={draft.minute}
+                      count={60}
+                      tone={toneColors}
+                      onChange={(minute) => setDraft((current) => ({ ...current, minute }))}
+                    />
+                  </View>
+                </ScrollView>
+
+                <View style={styles.footer}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={closePicker}
+                    style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.cancelText}>取消</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={confirmPicker}
+                    style={({ pressed }) => [
+                      styles.confirmButton,
+                      { backgroundColor: toneColors.hue },
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={[styles.confirmText, { color: toneColors.onHue }]}>确定时间</Text>
+                  </Pressable>
                 </View>
-              </ScrollView>
-
-              <View style={styles.footer}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={closePicker}
-                  style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}
-                >
-                  <Text style={styles.cancelText}>取消</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={confirmPicker}
-                  style={({ pressed }) => [styles.confirmButton, pressed && styles.pressed]}
-                >
-                  <Text style={styles.confirmText}>确定时间</Text>
-                </Pressable>
-              </View>
+              </Card>
             </View>
           </SafeAreaView>
         </Modal>
@@ -335,7 +345,7 @@ export function DateTimeField({
   );
 }
 
-function createStyles({ color, type, shadow }: ThemeTokens) {
+function createStyles({ color, type }: ThemeTokens) {
   return StyleSheet.create({
     openButton: {
       minHeight: 36,
@@ -344,12 +354,9 @@ function createStyles({ color, type, shadow }: ThemeTokens) {
       alignItems: "center",
       justifyContent: "center",
       gap: 5,
-      borderWidth: 1,
-      borderColor: color.sleepBorder,
       borderRadius: radius.pill,
-      backgroundColor: color.sleepTint,
     },
-    openText: { color: color.sleepText, fontSize: 13, fontWeight: "700" },
+    openText: { ...type.label },
     pressed: { opacity: 0.7 },
     disabled: { opacity: 0.45 },
     overlay: {
@@ -359,30 +366,24 @@ function createStyles({ color, type, shadow }: ThemeTokens) {
       justifyContent: "center",
       backgroundColor: "rgba(0, 0, 0, 0.48)",
     },
-    dialog: {
+    dialogFrame: {
       width: "100%",
       maxWidth: 480,
       maxHeight: "100%",
       flexShrink: 1,
-      borderRadius: radius.block,
-      borderWidth: 1,
-      borderColor: color.line,
-      backgroundColor: color.surface,
-      overflow: "hidden",
-      ...shadow.card,
     },
-    header: { padding: space.lg, borderBottomWidth: 1, borderColor: color.line },
-    title: { ...type.heading },
+    dialog: { flexShrink: 1, overflow: "hidden" },
+    header: { paddingHorizontal: space.lg, paddingTop: space.lg },
+    title: { ...type.title },
     body: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
     bodyContent: { padding: space.lg },
     sectionLabel: { ...type.small, marginBottom: space.xs },
     preview: {
       padding: space.md,
-      borderRadius: radius.input,
-      backgroundColor: color.sleepTint,
+      borderRadius: radius.inner,
       marginBottom: space.sm,
     },
-    previewValue: { color: color.sleepText, fontSize: 21, lineHeight: 28, fontWeight: "800", ...type.mono },
+    previewValue: { ...type.title, ...type.numeric },
     monthHeader: { flexDirection: "row", alignItems: "center", marginBottom: space.xs },
     monthButton: { width: 44, height: 44, justifyContent: "center", alignItems: "center" },
     monthTitle: { ...type.heading, flex: 1, minWidth: 0, textAlign: "center", ...type.numeric },
@@ -394,31 +395,22 @@ function createStyles({ color, type, shadow }: ThemeTokens) {
       minWidth: 0,
       alignItems: "center",
       justifyContent: "center",
-      borderRadius: radius.input - 3,
-      borderWidth: 1,
-      borderColor: "transparent",
+      borderRadius: radius.input,
     },
-    dayText: { color: color.ink, fontSize: 15, fontWeight: "500", ...type.numeric },
-    today: { borderColor: color.sleep },
-    selected: { backgroundColor: color.sleep, borderColor: color.sleep },
-    selectedText: { color: color.onSleep, fontWeight: "800" },
+    dayText: { ...type.body, ...type.numeric },
     timeRow: { flexDirection: "row", gap: space.md, marginTop: space.md },
     timeColumn: { flex: 1, minWidth: 0 },
     timeOptions: {
       height: OPTION_HEIGHT * 4,
-      borderWidth: 1,
-      borderColor: color.line,
-      borderRadius: radius.input,
-      backgroundColor: color.paper,
+      borderRadius: radius.inner,
+      backgroundColor: color.sunken,
     },
-    timeOption: { height: OPTION_HEIGHT, alignItems: "center", justifyContent: "center" },
-    optionText: { color: color.ink, fontSize: 18, lineHeight: 24, ...type.mono },
+    timeOption: { height: OPTION_HEIGHT, borderRadius: radius.input, alignItems: "center", justifyContent: "center" },
+    optionText: { ...type.heading, ...type.numeric },
     footer: {
       flexDirection: "row",
       gap: space.sm,
       padding: space.lg,
-      borderTopWidth: 1,
-      borderColor: color.line,
     },
     cancelButton: {
       flex: 1,
@@ -427,9 +419,7 @@ function createStyles({ color, type, shadow }: ThemeTokens) {
       alignItems: "center",
       justifyContent: "center",
       borderRadius: radius.pill,
-      borderWidth: 1,
-      borderColor: color.lineStrong,
-      backgroundColor: "transparent",
+      backgroundColor: color.sunken,
     },
     cancelText: { ...type.label },
     confirmButton: {
@@ -439,8 +429,7 @@ function createStyles({ color, type, shadow }: ThemeTokens) {
       alignItems: "center",
       justifyContent: "center",
       borderRadius: radius.pill,
-      backgroundColor: color.sleep,
     },
-    confirmText: { color: color.onSleep, fontSize: 14, fontWeight: "800" },
+    confirmText: { ...type.label },
   });
 }

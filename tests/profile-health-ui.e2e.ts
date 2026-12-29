@@ -328,7 +328,7 @@ test('live BMI, distinct markers and automatic/manual calorie targets persist an
   const automatic = await exportBackup(page);
   expect(automatic.archive.data.profile).toEqual({ goal: 'fat-loss', heightCm: 180, weightKg: 75, calorieTarget: 2050, calorieTargetSource: 'recommended' });
   await page.getByRole('tab', { name: '今天', exact: true }).click();
-  await expect(page.getByText('— / 2050 kcal', { exact: true })).toBeVisible();
+  await expect(page.getByText('目标 2050 kcal', { exact: true })).toBeVisible();
   await page.reload();
   const reopened = await openProfile(page);
   await expect(reopened.getByLabel('每日热量目标（kcal，可选）', { exact: true })).toHaveValue('2050');
@@ -419,6 +419,8 @@ test('light and dark body references fit 360/390 or desktop widths and clamp ext
       await dialog.getByLabel('体重（kg，可选）', { exact: true }).fill('70');
       await dialog.getByRole('button', { name: '保持健康', exact: true }).click();
       await expect(dialog.getByTestId('profile-bmi-reading')).toHaveText('21.6 · 正常');
+      await expect(dialog.getByTestId('profile-bmi-number')).toHaveCSS('font-variant-numeric', 'tabular-nums');
+      await expect(dialog.getByTestId('profile-bmi-weight-range-1')).toHaveCSS('font-variant-numeric', 'tabular-nums');
       await expect(dialog.getByTestId('profile-bmi-current-marker')).toContainText('你');
       await expect(dialog.getByTestId('profile-bmi-target-marker')).toContainText('目标');
       await expectNoOverflow(page, dialog);

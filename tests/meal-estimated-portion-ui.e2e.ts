@@ -1,24 +1,35 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { nutritionInput } from './helpers/meal-nutrition';
+import { ensureDishReferenceExpanded } from './helpers/meal-review-expand';
 import { adaptFrontendMealRecognition } from '../shared/nutrition.mjs';
 import { calculateMealNutrition, nutritionDataset } from '../src/nutrition';
-import type { MealAnalysis, MealRecord } from '../src/types';
+import type { MealAnalysis, MealRecord, NutrientRanges } from '../src/types';
 import {
   configureMockAi, fulfillProviderJson, fulfillProviderResponse, installMockAiProvider, MOCK_AI_MODEL,
 } from './helpers/mock-ai-provider';
 import {
   capturePortionErrors, confirmPortionReview, expectPortionFormula, expectPortionNoOverflow,
-  expectPortionRanges, expectPortionSameRow, expectPortionTotals, exportPortionBackup,
+  expectPortionRanges as expectExpandedPortionRanges, expectPortionSameRow, expectPortionTotals, exportPortionBackup,
   importPortionBackup, latestPortionAnalysis, openPortionMeal, pointRanges, portionAnswer,
   portionDish, portionNutrients, portionPng, portionQuantity, portionReview, reopenPortionMeal,
   reopenPortionReview, restorePortionMeals, savePortionMeal, setPortionProfile,
-  setPortionRanges, uploadPortionPhoto,
+  setPortionRanges as setExpandedPortionRanges, uploadPortionPhoto,
 } from './helpers/meal-estimated-portion';
 
 test.beforeEach(async ({ page }) => {
   test.setTimeout(120_000);
   page.on('dialog', (dialog) => { void dialog.accept(); });
 });
+
+async function expectPortionRanges(page: Page, index: number, ranges: NutrientRanges | null) {
+  await ensureDishReferenceExpanded(page, index);
+  await expectExpandedPortionRanges(page, index, ranges);
+}
+
+async function setPortionRanges(page: Page, index: number, ranges: NutrientRanges) {
+  await ensureDishReferenceExpanded(page, index);
+  await setExpandedPortionRanges(page, index, ranges);
+}
 
 async function openSavedPortionReview(page: import('@playwright/test').Page, dish: ReturnType<typeof portionDish>, profile = {}) {
   const now = new Date().toISOString();
@@ -42,6 +53,7 @@ test('默认成人自动估填，保存体重改变估值且有效目标优先�
   const provider = await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route, portionAnswer) });
   await page.emulateMedia({ colorScheme: 'light' });
   await openPortionMeal(page);
+  await page.getByRole('button', { name: '午餐', exact: true }).click();
   await uploadPortionPhoto(page);
   const adultGrams = Number(await portionQuantity(page).inputValue());
   expect(adultGrams).toBeGreaterThan(0);
@@ -80,6 +92,7 @@ test('默认成人自动估填，保存体重改变估值且有效目标优先�
   await setPortionProfile(page, { weightKg: 90 });
   await page.reload();
   await page.getByText('记饮食', { exact: true }).click();
+  await page.getByRole('button', { name: '午餐', exact: true }).click();
   await uploadPortionPhoto(page);
   const weightedGrams = Number(await portionQuantity(page).inputValue());
   expect(weightedGrams).toBeGreaterThan(adultGrams);
@@ -92,6 +105,7 @@ test('默认成人自动估填，保存体重改变估值且有效目标优先�
 
   await setPortionProfile(page, { weightKg: 90, calorieTarget: 1200 });
   await page.getByText('记饮食', { exact: true }).click();
+  await page.getByRole('button', { name: '午餐', exact: true }).click();
   await uploadPortionPhoto(page);
   const targetGrams = Number(await portionQuantity(page).inputValue());
   expect(targetGrams).toBeGreaterThan(0);
@@ -254,7 +268,7 @@ test('已知未成年时解释成人参考不适用，不建议为补量发起AI
   await expect(portionQuantity(page)).toHaveValue('');
   const guidance = page.getByTestId('meal-portion-estimate');
   await expect(guidance).toContainText('未成年人');
-  await expect(guidance).toContainText('请手动填写食用量');
+  await expect(guidance).toContainText('逐菜填写食用量');
   await expect(guidance).not.toContainText('AI 复核');
 });
 
@@ -263,7 +277,7 @@ test('热量密度低于换算边界时说明原因，不建议无效的AI复核
   await expect(portionQuantity(page)).toHaveValue('');
   const guidance = page.getByTestId('meal-portion-estimate');
   await expect(guidance).toContainText('热量密度');
-  await expect(guidance).toContainText('请手动填写食用量');
+  await expect(guidance).toContainText('手动填写各菜食用量');
   await expect(guidance).not.toContainText('AI 复核');
 });
 
@@ -581,8 +595,8 @@ for (const degradation of ['unknown-reference', 'same-name-identity-conflict', '
     await portionReview(page).getByLabel('菜品 1 名称', { exact: true }).fill('番茄炖饭');
     await expectPortionRanges(page, 1, null);
     await portionReview(page).getByRole('button', { name: '确认填入', exact: true }).click();
-    await expectPortionRanges(page, 1, updatedRice);
     await expect(portionReview(page).getByRole('button', { name: '确认填入', exact: true })).toBeEnabled();
+    await expectPortionRanges(page, 1, updatedRice);
     await expect(portionReview(page)).toBeVisible();
     await expect(portionReview(page).getByLabel('菜品 1 名称', { exact: true })).toHaveValue('番茄炖饭');
     await expect(portionReview(page).getByLabel('菜品 2 名称', { exact: true })).toHaveValue('清蒸鸡肉');
@@ -591,7 +605,7 @@ for (const degradation of ['unknown-reference', 'same-name-identity-conflict', '
     if (degradation === 'unknown-reference') await expectPortionRanges(page, 2, null);
     else {
       await expectPortionRanges(page, 2, chicken);
-      await expect(page.getByTestId('meal-portion-estimate')).toContainText(degradation === 'same-name-identity-conflict'
+      await expect(portionReview(page).getByRole('alert')).toContainText(degradation === 'same-name-identity-conflict'
         ? /身份.*(?:未确认|冲突|待确认)/ : /遗漏|不完整|未识别/);
     }
     const expectedRequests = degradation === 'same-name-identity-conflict' ? 3 : 2;

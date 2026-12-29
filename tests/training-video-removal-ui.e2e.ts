@@ -6,6 +6,31 @@ import { emptyData, type TrainingRecord } from '../src/types';
 const originalUri = 'file:///training-original.webm';
 const draftKey = 'training-training-video-regression';
 
+// Two synthetic, silent 16×16 VP8 clips. Fixed bytes keep the persistence
+// tests independent of whether MediaRecorder captures frames in headless Edge.
+const originalVideo = Buffer.from(
+  'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAHUEU2bdLpNu4tTq4QVSalmU6yBoU27i1Or' +
+  'hBZUrmtTrIHGTbuMU6uEElTDZ1OsggETTbuMU6uEHFO7a1OsggG+7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' +
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrX' +
+  'sYMPQkBNgIRMYXZmV0GETGF2ZkSJiEB/QAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCG' +
+  'hVZfVlA4g4EBI+ODhA7msoDgkLCBELqBEJqBAlWwhFW5gQESVMNn0HNzzWPAi2PFiAAAAAAAAAABZ8iYRaOHRU5DT0RFUkSH' +
+  'i0xhdmMgbGlidnB4Z8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMC41MDAwMDAwMDAAH0O2ddHngQCjtYEAAIAwAgCdASoQABAA' +
+  'AEcIhYWIhYSIAgICdPRvT4D+/F5lsoE9b//mAH/+YAf/5gB/y44Ao5WBAPoAsQEABRCsABgAGFgv9AAIAAAcU7trkbuPs4EA' +
+  't4r3gQHxggFo8IED',
+  'base64',
+);
+const replacementVideo = Buffer.from(
+  'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAHbEU2bdLpNu4tTq4QVSalmU6yBoU27i1Or' +
+  'hBZUrmtTrIHGTbuMU6uEElTDZ1OsggETTbuMU6uEHFO7a1OsggHF7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' +
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrX' +
+  'sYMPQkBNgIRMYXZmV0GETGF2ZkSJiEB/QAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCG' +
+  'hVZfVlA4g4EBI+ODhA7msoDgkLCBELqBEJqBAlWwhFW5gQESVMNn0HNzzWPAi2PFiAAAAAAAAAABZ8iYRaOHRU5DT0RFUkSH' +
+  'i0xhdmMgbGlidnB4Z8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMC41MDAwMDAwMDAAH0O2ddjngQCjvIEAAICwAgCdASoQABAA' +
+  'AEcIhYWIhYSIAgICdaoD+AIM/SgA/vsZy/+hQ/oUP6FD/6FD/9ZX8yv5lf7uwKOVgQD6ALEBAAUQrAAYABhYL/QACAAAHFO7' +
+  'a5G7j7OBALeK94EB8YIBaPCBAw==',
+  'base64',
+);
+
 function originalTraining(mode: 'strength' | 'cardio'): TrainingRecord {
   const now = new Date().toISOString();
   return {
@@ -30,28 +55,6 @@ async function guardPage(page: Page, errors: string[]) {
   });
 }
 
-async function video(page: Page, color: string): Promise<Buffer> {
-  return Buffer.from(await page.evaluate(async (fill) => {
-    const canvas = document.createElement('canvas'); canvas.width = 160; canvas.height = 90;
-    const context = canvas.getContext('2d')!;
-    const stream = canvas.captureStream(10);
-    const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
-    const chunks: Blob[] = [];
-    recorder.ondataavailable = (event) => chunks.push(event.data);
-    const finished = new Promise<void>((resolve) => { recorder.onstop = () => resolve(); });
-    recorder.start();
-    let frame = 0;
-    const draw = setInterval(() => {
-      context.fillStyle = fill; context.fillRect(0, 0, 160, 90);
-      context.fillStyle = '#fff'; context.fillRect((frame++ * 8) % 130, 20, 25, 50);
-    }, 100);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    recorder.stop(); await finished; clearInterval(draw);
-    stream.getTracks().forEach((track) => track.stop());
-    return Array.from(new Uint8Array(await new Blob(chunks).arrayBuffer()));
-  }, color));
-}
-
 async function importBackup(page: Page, bytes: Uint8Array) {
   await page.getByRole('tab', { name: '设置', exact: true }).click();
   const restored = page.waitForEvent('dialog', { predicate: (dialog) => dialog.message().includes('恢复完成') });
@@ -71,7 +74,7 @@ async function exportBackup(page: Page) {
 }
 
 async function seed(page: Page, mode: 'strength' | 'cardio', drafts: Record<string, unknown> = {}) {
-  const source = await video(page, '#16745e');
+  const source = originalVideo;
   const original = originalTraining(mode);
   const bytes = await createBackupArchive({ ...emptyData(), trainings: [original] }, [
     { uri: originalUri, kind: 'video', bytes: source, extension: 'webm', mimeType: 'video/webm' },
@@ -156,7 +159,7 @@ for (const mode of ['strength', 'cardio'] as const) {
 test('替换视频的草稿恢复新来源，保存前原始记录与原始视频仍可备份', async ({ page, browser }) => {
   const errors: string[] = []; await guardPage(page, errors); await page.goto('/');
   const { source, original } = await seed(page, 'strength');
-  const replacement = await video(page, '#375bb5');
+  const replacement = replacementVideo;
   await openTraining(page, original);
   await page.getByRole('button', { name: '移除训练视频', exact: true }).click();
   const choosing = page.waitForEvent('filechooser');

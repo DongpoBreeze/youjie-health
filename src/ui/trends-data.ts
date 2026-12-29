@@ -1,4 +1,5 @@
 import { mealNutritionStatus, recordLocalDate, sleepRegularityStats, sleepStats, trainingExercises } from "../domain";
+import { evaluateCalorieTarget, type CalorieTargetState } from "../calorie-status";
 import type { MealRecord, NutrientRange, SleepRecord, TrainingRecord, WeightRecord } from "../types";
 import { isValidWeightKg } from "../weight-records";
 
@@ -9,7 +10,7 @@ export type TrendDay = {
   count: number;
   partial?: boolean;
   knownAny?: boolean;
-  overTarget?: boolean;
+  calorieTargetState?: CalorieTargetState;
 };
 type DatedRecord = MealRecord | TrainingRecord | SleepRecord | WeightRecord;
 
@@ -46,20 +47,23 @@ export function buildMealTrend(meals: readonly MealRecord[], dates: readonly str
     const ranges = nutrition.map((status) => status[metric]).filter(validRange);
     const lower = ranges.reduce((sum, value) => sum + value.min, 0);
     const upper = ranges.reduce((sum, value) => sum + value.max, 0);
+    const partial = ranges.length > 0 && (ranges.length < records.length || nutrition.some((status) => status.isIncomplete));
+    const subtotal = ranges.length ? { min: lower, max: upper } : null;
+    const calorieEvaluation = metric === "calories" ? evaluateCalorieTarget(subtotal, target, partial) : null;
+    const value = calorieEvaluation ? calorieEvaluation.midpoint : subtotal && lower + (upper - lower) / 2;
     return {
       date, count: records.length,
-      state: ranges.length ? "value" : records.length ? "unknown" : "unlogged",
-      value: ranges.length ? (lower + upper) / 2 : null,
+      state: value !== null ? "value" : records.length ? "unknown" : "unlogged",
+      value,
       knownAny: nutrition.some((status) => status.hasAnyNutrient),
-      partial: ranges.length > 0 && (ranges.length < records.length || nutrition.some((status) => status.isIncomplete)),
-      // A range that merely straddles the target is not a definite overage.
-      overTarget: metric === "calories" && target !== null && ranges.length > 0 && lower > target,
+      partial,
+      calorieTargetState: calorieEvaluation?.state,
     };
   });
   return {
     points, mean: trendMean(points), validDays: points.filter((point) => point.value !== null).length,
     unknownDays: points.filter((point) => point.state === "unknown").length,
-    overTargetDays: points.filter((point) => point.overTarget).length,
+    overTargetDays: points.filter((point) => point.calorieTargetState === "over").length,
     partialDays: points.filter((point) => point.partial).length,
   };
 }

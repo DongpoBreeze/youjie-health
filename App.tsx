@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -50,7 +51,8 @@ import { ThemeProvider, useTheme, useThemedStyles } from "./src/ui/theme-provide
 import { PreferencesProvider, usePreferences } from "./src/ui/preferences-provider";
 import { Banner, SmallButton, useBaseStyles } from "./src/ui/components";
 import { Toast, type ToastTone } from "./src/ui/toast";
-import { TABS, TabBar, tabLabel } from "./src/ui/tab-bar";
+import { NavigationRail, TABS, TabBar, tabLabel } from "./src/ui/tab-bar";
+import { useReducedMotion } from "./src/ui/motion";
 import { AnalysisWaitTime } from "./src/ui/analysis-wait-time";
 import { Today } from "./src/ui/today";
 import { Records } from "./src/ui/records";
@@ -91,7 +93,9 @@ function AppShell() {
   const styles = useThemedStyles(createStyles);
   const base = useBaseStyles();
   const { width } = useWindowDimensions();
+  const isDesktop = width >= 840;
   const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const [error, setError] = useState("");
   const [recoveryExporting, setRecoveryExporting] = useState(false);
   const [recoveryExportMessage, setRecoveryExportMessage] = useState("");
@@ -100,6 +104,7 @@ function AppShell() {
     commit, importFromBackup, clearAll, reload,
   } = useAppData(setError);
   const [tab, setTabState] = useState<Tab>("today");
+  const [trendsDays, setTrendsDays] = useState<7 | 30>(7);
   // Archive and module history occupy the same stack slot, keeping the originating tab selected.
   const [subPage, setSubPage] = useState<"records" | Kind | null>(null);
   useEffect(() => {
@@ -122,19 +127,29 @@ function AppShell() {
     return () => sub.remove();
   }, [subPage, closeSubPage]);
   const enter = useRef(new Animated.Value(1)).current;
-  const firstTab = useRef(true);
+  const reducedMotionRef = useRef(reducedMotion);
   const tabIndex = TABS.indexOf(tab);
   const lastTabIndex = useRef(tabIndex);
   const lastSubPage = useRef(subPage);
   const [tabDirection, setTabDirection] = useState(1);
-  useEffect(() => {
-    if (firstTab.current) { firstTab.current = false; return; }
+  useLayoutEffect(() => {
+    reducedMotionRef.current = reducedMotion;
+    if (reducedMotion) enter.setValue(1);
+  }, [reducedMotion, enter]);
+  useLayoutEffect(() => {
+    if (lastTabIndex.current === tabIndex && lastSubPage.current === subPage) return;
     // Every page remounts at its scroll top. Tabs slide in from the side the user moved towards;
     // sub-pages push in from the right and pop back to the left.
-    if (lastSubPage.current !== subPage) setTabDirection(subPage ? 1 : -1);
-    else setTabDirection(tabIndex >= lastTabIndex.current ? 1 : -1);
+    const direction = lastSubPage.current !== subPage
+      ? (subPage ? 1 : -1)
+      : (tabIndex >= lastTabIndex.current ? 1 : -1);
     lastTabIndex.current = tabIndex;
     lastSubPage.current = subPage;
+    if (reducedMotionRef.current) {
+      enter.setValue(1);
+      return;
+    }
+    setTabDirection(direction);
     enter.setValue(0);
     const animation = Animated.timing(enter, {
       toValue: 1,
@@ -144,7 +159,7 @@ function AppShell() {
     });
     animation.start();
     return () => animation.stop();
-  }, [tab, tabIndex, subPage, enter]);
+  }, [tabIndex, subPage, enter]);
   const [modal, setModal] = useState<ModalKind>(null);
   const [formSession, setFormSession] = useState<FormSession | null>(null);
   const sessionRef = useRef<FormSession | null>(null);
@@ -176,13 +191,16 @@ function AppShell() {
       onAction: options?.onAction,
     });
   }, []);
-  const contentStyle = useMemo(
-    () => [
+  const isTodayHome = tab === "today" && !subPage;
+  const contentStyle = useMemo(() => {
+    const availableWidth = width - 96 - insets.left;
+    return [
       styles.content,
-      { maxWidth: Math.min(width, tab === "today" && !subPage ? 430 : 760), paddingBottom: 110 + insets.bottom },
-    ],
-    [width, insets.bottom, tab, subPage, styles.content],
-  );
+      isDesktop
+        ? { width: Math.min(availableWidth, isTodayHome ? 1080 : 880), paddingBottom: space.xxl + insets.bottom }
+        : { maxWidth: Math.min(width, isTodayHome ? 430 : 760), paddingBottom: 110 + insets.bottom },
+    ];
+  }, [width, insets.bottom, insets.left, isDesktop, isTodayHome, styles.content]);
   useEffect(
     () => () => {
       aiController.current?.abort();
@@ -710,7 +728,7 @@ function AppShell() {
             style={({ pressed }) => [base.smallButton, pressed && base.pressed, recoveryExporting && base.dim]}
             onPress={() => { void exportRecoveryData(); }}
           >
-            <Text style={[base.smallButtonText, { color: color.pine }]}>
+            <Text style={[base.smallButtonText, { color: color.primary }]}>
               {recoveryExporting ? "正在导出…" : "导出原始损坏数据"}
             </Text>
           </Pressable>
@@ -745,7 +763,10 @@ function AppShell() {
       {Boolean(storageWarning) && (
         <Banner text={storageWarning} onClose={() => setStorageWarning("")} />
       )}
+      <View style={[styles.main, isDesktop && [styles.desktop, { paddingLeft: insets.left }]]}>
+        {isDesktop && <NavigationRail tab={tab} onChange={setTab} />}
       <Animated.View
+        testID="app-page"
         // This fade contains overlapping elevated cards and their own Reveal fades.
         needsOffscreenAlphaCompositing={Platform.OS === "android"}
         style={[styles.page, {
@@ -786,6 +807,7 @@ function AppShell() {
         <Today
           data={data}
           contentStyle={contentStyle}
+          wideLayout={isDesktop}
           onOpen={open}
           onEdit={open}
           onAi={askSummary}
@@ -803,7 +825,8 @@ function AppShell() {
           onClearDemo={clearDemoData}
         />
       )}
-      {tab === "trends" && <Trends data={data} contentStyle={contentStyle} onOpenWeight={openWeight} />}
+      {tab === "trends" && <Trends data={data} contentStyle={contentStyle} onOpenWeight={openWeight}
+        days={trendsDays} onDaysChange={setTrendsDays} />}
       {tab === "me" && (
         <Me
           data={data}
@@ -838,8 +861,11 @@ function AppShell() {
       )}
       </>}
       </Animated.View>
-      <View style={[styles.fade, { height: 110 + insets.bottom }]} pointerEvents="none" />
-      <TabBar tab={tab} bottom={18 + insets.bottom} onChange={setTab} />
+      </View>
+      {!isDesktop && <>
+        <View style={[styles.fade, { height: 110 + insets.bottom }]} pointerEvents="none" />
+        <TabBar tab={tab} bottom={18 + insets.bottom} onChange={setTab} />
+      </>}
       {toast && (
         <Toast
           key={toast.id}
@@ -973,7 +999,9 @@ function createStyles({ color, type }: ThemeTokens) {
   return StyleSheet.create({
   // Clip the tab slide-in offset so the page never scrolls sideways mid-transition.
   root: { flex: 1, backgroundColor: color.paper, overflow: "hidden" },
-  page: { flex: 1 },
+  main: { flex: 1 },
+  desktop: { flexDirection: "row" },
+  page: { flex: 1, minWidth: 0 },
   loading: {
     flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: color.paper, padding: space.xl,
   },

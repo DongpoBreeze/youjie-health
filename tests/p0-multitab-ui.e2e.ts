@@ -48,7 +48,7 @@ test('a stale tab can save its weight without replacing the other tab’s eight 
 
   for (const name of mealNames) await saveMeal(pageA, name);
   for (let index = 0; index < 5; index++) await saveWeight(pageA, index);
-  await expect(pageB.getByTestId('today-weight-value')).toHaveCount(0);
+  await expect(pageB.getByTestId('today-weight-value')).toHaveText('记一次体重');
   await saveWeight(pageB, 5);
 
   await Promise.all([pageA.reload(), pageB.reload()]);

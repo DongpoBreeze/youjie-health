@@ -98,6 +98,7 @@ test('AI 每100g参考、数量小计、菜品修正与备份恢复保留独立�
   const photoPicker = page.waitForEvent('filechooser');
   await page.getByText('选择照片', { exact: true }).click();
   await (await photoPicker).setFiles({ name: 'chicken-plate.png', mimeType: 'image/png', buffer: png });
+  await page.getByTestId('meal-analyze-now').click();
   await expect(page.getByText('照片识别完成，请核对。', { exact: true })).toBeVisible();
   await expect(page.getByTestId('ai-meal-review')).toBeVisible();
   // This regression starts from an explicitly uncounted meal so it can test
@@ -145,8 +146,8 @@ test('AI 每100g参考、数量小计、菜品修正与备份恢复保留独立�
   await expect(todayNutrition.getByText('475', { exact: true })).toBeVisible();
   await expect(todayNutrition.getByTestId('today-nutrient-protein').getByText('52.5', { exact: true })).toBeVisible();
   await expect(page.getByTestId('today-focus-message')).toHaveText('补充睡眠记录，回顾休息是否充足。');
-  await expect(page.getByText(/1 餐数据不完整/).first()).toBeVisible();
-  await expect(page.getByText(/1 餐均已估算/)).toHaveCount(0);
+  await expect(todayNutrition).toContainText('有营养估算 1 餐');
+  await expect(todayNutrition).toContainText('信息不足 1 餐');
   await page.getByRole('tab', { name: '我的', exact: true }).click();
   await page.getByRole('button', { name: '全部记录', exact: true }).click();
   await page.getByText(analysedFoodName, { exact: true }).click();

@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Animated, AppState, ScrollView, StyleSheet, Text, TextInput, View,
+  AppState, ScrollView, StyleSheet, Text, TextInput, View,
   type StyleProp, type ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { localDate } from '../domain';
 import type { AppData } from '../types';
 import type { BackgroundMealJob, Kind } from './app-types';
+import { Card, SectionHeader, SegmentedControl } from './components';
 import { HistoryMealCard, HistorySleepCard, HistoryTrainingCard } from './module-history-cards';
 import {
   groupHistory, HISTORY_KINDS, HISTORY_PAGE_SIZE, historyMatchesSearch, historyMealNutrition, inHistoryRange,
@@ -14,8 +15,8 @@ import {
   type HistoryRange, type HistoryRecord, type TrainingHistoryFilter,
 } from './module-history-data';
 import { MealHistoryHero, SleepHistoryHero, TrainingActionInsight, TrainingHistoryHero } from './module-history-heroes';
-import { PressScale, Reveal, useSpring } from './motion';
-import type { ThemeTokens } from './theme';
+import { PressScale, Reveal } from './motion';
+import { radius, type ThemeTokens } from './theme';
 import { useTheme, useThemedStyles } from './theme-provider';
 
 export type ModuleHistoryProps = {
@@ -51,12 +52,14 @@ export const moduleHistoryTestIds = {
   ai: (id: string) => `history-meal-ai-${id}`,
 } as const;
 
-const RANGE_OPTIONS = [7, 30, 'all'] as const;
 const rangeLabel = (range: HistoryRange) => range === 'all' ? '全部' : `近 ${range} 天`;
+const rangeOptions = ([7, 30, 'all'] as const).map((value) => ({
+  value, label: rangeLabel(value), testID: moduleHistoryTestIds.range(value),
+}));
 const kindCopy = {
-  meal: { cap: 'NUTRITION JOURNAL', title: '饮食记录', intro: '翻回每一餐，慢慢看见自己的饮食习惯。', search: '搜索餐食、菜品或备注', unit: '餐' },
-  training: { cap: 'TRAINING LOG', title: '训练记录', intro: '留下每一次完成，让进步有迹可循。', search: '搜索训练、动作或备注', unit: '次' },
-  sleep: { cap: 'SLEEP JOURNAL', title: '睡眠记录', intro: '记录夜晚的休息，留意身体自己的节律。', search: '搜索睡眠备注', unit: '条' },
+  meal: { title: '饮食记录', search: '搜索餐食、菜品或备注', unit: '餐' },
+  training: { title: '训练记录', search: '搜索训练、动作或备注', unit: '次' },
+  sleep: { title: '睡眠记录', search: '搜索睡眠备注', unit: '条' },
 };
 
 function groupHeading(date: string, today: string) {
@@ -79,13 +82,9 @@ export function ModuleHistory({ data, contentStyle, initialKind, backLabel, onBa
   const [trainingFilter, setTrainingFilter] = useState<TrainingHistoryFilter>('all');
   const [selectedAction, setSelectedAction] = useState<string | null>(null);
   const [limit, setLimit] = useState(HISTORY_PAGE_SIZE);
-  const [segmentWidth, setSegmentWidth] = useState(0);
   const [contentWidth, setContentWidth] = useState(0);
   const [today, setToday] = useState(localDate);
   const scroll = useRef<ScrollView>(null);
-  const index = HISTORY_KINDS.indexOf(kind);
-  const slide = useSpring(index);
-  const segmentItemWidth = Math.max(0, (segmentWidth - 8) / 3);
   const tone = moduleTone[kind];
   const copy = kindCopy[kind];
   const wide = contentWidth >= 680;
@@ -158,63 +157,41 @@ export function ModuleHistory({ data, contentStyle, initialKind, backLabel, onBa
             <Ionicons name="chevron-back" size={17} color={color.ink} /><Text style={st.backText} numberOfLines={1}>{backLabel}</Text>
           </PressScale>
           <PressScale testID={moduleHistoryTestIds.quickRecord} accessibilityRole="button" accessibilityLabel={`快速记录${tone.name}`}
-            onPress={() => onOpen(kind)} style={[st.quickRecord, { backgroundColor: tone.tint }]}>
-            <Ionicons name="add" size={17} color={tone.text} /><Text style={[st.quickText, { color: tone.text }]}>记{tone.name}</Text>
+            onPress={() => onOpen(kind)} style={st.quickRecord}>
+            <Ionicons name="add" size={17} color={color.onPrimary} /><Text style={st.quickText}>记{tone.name}</Text>
           </PressScale>
         </View>
-        <View style={st.titleBlock}>
-          <Text style={st.cap}>DAILY PROTOCOL / {copy.cap}</Text>
-          <Text style={st.title}>{copy.title}<Text style={[st.titlePeriod, { color: tone.hue }]}>.</Text></Text>
-          <Text style={st.intro}>{copy.intro}</Text>
-        </View>
+        <Text accessibilityRole="header" style={st.title}>{copy.title}</Text>
       </Reveal>
 
       <Reveal index={1}>
-        <View testID={moduleHistoryTestIds.modules} accessibilityRole="tablist" style={st.moduleSwitch}
-          onLayout={(event) => setSegmentWidth(event.nativeEvent.layout.width)}>
-          {segmentItemWidth > 0 && <Animated.View pointerEvents="none" style={[st.indicator, {
-            width: segmentItemWidth,
-            transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [0, segmentItemWidth] }) }],
-          }]} />}
-          {HISTORY_KINDS.map((key) => <PressScale key={key} testID={moduleHistoryTestIds.module(key)} accessibilityRole="tab"
-            accessibilityLabel={`${moduleTone[key].name}历史，${counts[key]}条记录`} accessibilityState={{ selected: key === kind }} aria-selected={key === kind}
-            onPress={() => chooseModule(key)} style={st.moduleItem} scaleTo={0.98}>
-            <View style={[st.moduleDot, { backgroundColor: moduleTone[key].hue }]} />
-            <Text style={[st.moduleText, key === kind && st.moduleTextOn]}>{moduleTone[key].name}</Text>
-            <Text style={[st.moduleCount, key === kind && st.moduleTextOn]}>{counts[key]}</Text>
-          </PressScale>)}
-        </View>
+        <SegmentedControl role="tab" testID={moduleHistoryTestIds.modules} value={kind} onChange={chooseModule}
+          options={HISTORY_KINDS.map((key) => ({
+            value: key, label: `${moduleTone[key].name} ${counts[key]}`, testID: moduleHistoryTestIds.module(key),
+            accessibilityLabel: `${moduleTone[key].name}历史，${counts[key]}条记录`,
+          }))} />
       </Reveal>
 
       <Reveal index={2}>
-        <View style={st.rangeRow}>
+        <View style={st.rangeControl}>
           <Text style={st.rangeCaption}>记录区间</Text>
-          <View accessibilityRole="tablist" style={st.ranges}>
-            {RANGE_OPTIONS.map((option) => <PressScale key={option} testID={moduleHistoryTestIds.range(option)}
-              accessibilityRole="tab" accessibilityLabel={rangeLabel(option)} accessibilityState={{ selected: range === option }} aria-selected={range === option}
-              onPress={() => chooseRange(option)} style={[st.rangeOption, range === option && st.rangeOn]} scaleTo={0.97}>
-              <Text style={[st.rangeText, range === option && st.rangeTextOn]}>{rangeLabel(option)}</Text>
-            </PressScale>)}
-          </View>
+          <SegmentedControl role="tab" value={range} options={rangeOptions} onChange={chooseRange} />
         </View>
       </Reveal>
 
       <Reveal key={`${kind}-hero`} index={2}>
-        {kind === 'meal' ? <MealHistoryHero meals={ranged.meal} calorieTarget={data.profile.calorieTarget} />
+        {kind === 'meal' ? <MealHistoryHero stats={nutritionStats} calorieTarget={data.profile.calorieTarget} />
           : kind === 'training' ? <TrainingHistoryHero trainings={ranged.training} />
             : <SleepHistoryHero sleeps={ranged.sleep} />}
       </Reveal>
 
       <Reveal index={3}>
         <View style={st.listTools}>
-          <View style={st.listHeading}>
-            <Text style={st.listTitle}>{rangeLabel(range)}的{tone.name}记录</Text>
-            <Text style={st.listScope}>下方筛选仅影响记录列表</Text>
-          </View>
+          <SectionHeader title={`${rangeLabel(range)}的${tone.name}记录`} subtitle="下方筛选仅影响记录列表" />
           <View style={st.searchRow}>
-            <Ionicons name="search-outline" size={17} color={color.inkFaint} />
+            <Ionicons name="search-outline" size={17} color={color.inkSoft} />
             <TextInput testID={moduleHistoryTestIds.search} accessibilityLabel={copy.search} placeholder={copy.search}
-              placeholderTextColor={color.placeholder} value={query} autoCorrect={false} autoCapitalize="none" returnKeyType="search"
+              placeholderTextColor={color.inkSoft} selectionColor={color.selection} value={query} autoCorrect={false} autoCapitalize="none" returnKeyType="search"
               onChangeText={(value) => { setQuery(value); setLimit(HISTORY_PAGE_SIZE); }} style={st.searchInput} />
             {query.length > 0 && <PressScale testID={moduleHistoryTestIds.clearSearch} accessibilityRole="button" accessibilityLabel="清空搜索"
               onPress={() => { setQuery(''); setLimit(HISTORY_PAGE_SIZE); }} style={st.clearSearch}>
@@ -245,7 +222,7 @@ export function ModuleHistory({ data, contentStyle, initialKind, backLabel, onBa
                 <PressScale testID={moduleHistoryTestIds.clearAction} accessibilityRole="button" accessibilityLabel="全部动作"
                   accessibilityState={{ selected: !selectedAction }} onPress={() => { setSelectedAction(null); setLimit(HISTORY_PAGE_SIZE); }}
                   style={[st.actionChip, !selectedAction && st.actionChipOn]}>
-                  <Text style={[st.actionChipText, !selectedAction && { color: color.onInk }]}>全部动作</Text>
+                  <Text style={[st.actionChipText, !selectedAction && { color: color.onPrimary }]}>全部动作</Text>
                 </PressScale>
                 {actions.map((action) => <PressScale key={action.key} testID={moduleHistoryTestIds.action(action.key)} accessibilityRole="button"
                   accessibilityLabel={`查看动作：${action.name}，${action.sessions}次`} accessibilityState={{ selected: selectedAction === action.key }}
@@ -291,7 +268,7 @@ export function ModuleHistory({ data, contentStyle, initialKind, backLabel, onBa
             </View>
           </View>
         </Reveal>) : <Reveal key={`empty-${kind}`} index={0}>
-          <View testID={moduleHistoryTestIds.empty} style={st.empty}>
+          <Card testID={moduleHistoryTestIds.empty} style={st.empty}>
             <View style={[st.emptyIcon, { backgroundColor: tone.tint }]}><Ionicons name={hasFilters ? 'search-outline' : tone.icon} size={25} color={tone.text} /></View>
             <Text style={st.emptyTitle}>{hasFilters ? '没有匹配的记录' : counts[kind] === 0 ? `还没有${tone.name}记录` : '这个区间还没有记录'}</Text>
             <Text style={st.emptyText}>{hasFilters ? '试试其他关键词，或清除筛选再看。' : counts[kind] > 0 ? '可以切换到更长的区间，回看之前的记录。' : `记下第一${kind === 'meal' ? '餐' : kind === 'training' ? '次训练' : '晚睡眠'}，开始积累自己的日常。`}</Text>
@@ -300,7 +277,7 @@ export function ModuleHistory({ data, contentStyle, initialKind, backLabel, onBa
               style={[st.emptyAction, { backgroundColor: tone.tint }]}>
               <Text style={[st.emptyActionText, { color: tone.text }]}>{hasFilters ? '清除筛选' : counts[kind] > 0 && range !== 'all' ? '查看全部记录' : `记${tone.name}`}</Text>
             </PressScale>
-          </View>
+          </Card>
         </Reveal>}
       </View>
 
@@ -320,71 +297,52 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   body: { gap: 16, width: '100%', minWidth: 0 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 },
   back: { flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 42, maxWidth: '60%', paddingRight: 12, marginLeft: -4 },
-  backText: { color: color.ink, fontSize: 12, lineHeight: 18, fontWeight: '600', flexShrink: 1 },
-  quickRecord: { minHeight: 40, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 20 },
-  quickText: { fontSize: 12, lineHeight: 18, fontWeight: '700' },
-  titleBlock: { marginTop: 16, gap: 7 },
-  cap: { ...type.cap, fontSize: 8.5, letterSpacing: 1.1 },
-  title: { color: color.ink, fontSize: 31, lineHeight: 40, letterSpacing: -0.9, fontWeight: '800' },
-  titlePeriod: { fontSize: 38 },
-  intro: { color: color.inkSoft, fontSize: 12, lineHeight: 20 },
-  moduleSwitch: { backgroundColor: color.sunken, padding: 4, borderRadius: 14, flexDirection: 'row', position: 'relative' },
-  indicator: { position: 'absolute', left: 4, top: 4, bottom: 4, backgroundColor: color.ink, borderRadius: 11 },
-  moduleItem: { flex: 1, minWidth: 0, minHeight: 43, gap: 6, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', borderRadius: 11 },
-  moduleDot: { width: 6, height: 6, borderRadius: 2 },
-  moduleText: { fontSize: 12, lineHeight: 18, fontWeight: '700', color: color.inkSoft },
-  moduleTextOn: { color: color.onInk },
-  moduleCount: { fontSize: 10, lineHeight: 17, color: color.inkFaint, ...type.numeric },
-  rangeRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  rangeCaption: { color: color.inkFaint, fontSize: 10, fontWeight: '600' },
-  ranges: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  rangeOption: { minHeight: 36, paddingHorizontal: 11, justifyContent: 'center', borderRadius: 9, borderWidth: 1, borderColor: 'transparent' },
-  rangeOn: { backgroundColor: color.surface, borderColor: color.lineStrong },
-  rangeText: { fontSize: 11, color: color.inkSoft, lineHeight: 17 },
-  rangeTextOn: { color: color.ink, fontWeight: '700' },
+  backText: { ...type.label, flexShrink: 1 },
+  quickRecord: { minHeight: 44, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: radius.pill, backgroundColor: color.primary },
+  quickText: { ...type.label, color: color.onPrimary },
+  title: { ...type.display, marginTop: 16 },
+  rangeControl: { gap: 6, maxWidth: 350 },
+  rangeCaption: { ...type.small },
   listTools: { gap: 12, marginTop: 6 },
-  listHeading: { gap: 4 },
-  listTitle: { color: color.ink, fontSize: 16, lineHeight: 23, fontWeight: '700' },
-  listScope: { color: color.inkFaint, fontSize: 10, lineHeight: 16 },
-  searchRow: { borderRadius: 12, borderWidth: 1, borderColor: color.lineStrong, backgroundColor: color.surface, paddingLeft: 13, flexDirection: 'row', alignItems: 'center', minHeight: 46, gap: 9 },
-  searchInput: { color: color.ink, fontSize: 13, lineHeight: 20, minHeight: 44, flex: 1, minWidth: 0, paddingVertical: 10, paddingRight: 12 },
+  searchRow: { borderRadius: radius.input, borderWidth: 1, borderColor: color.inputBorder, backgroundColor: color.surface, paddingLeft: 13, flexDirection: 'row', alignItems: 'center', minHeight: 46, gap: 9 },
+  searchInput: { ...type.body, minHeight: 44, flex: 1, minWidth: 0, paddingVertical: 10, paddingRight: 12 },
   clearSearch: { width: 40, height: 44, justifyContent: 'center', alignItems: 'center' },
   incompleteToggle: { minHeight: 40, paddingVertical: 7, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 7, alignSelf: 'flex-start', borderWidth: 1, borderColor: color.line, backgroundColor: color.surface, borderRadius: 10 },
-  toggleText: { color: color.inkSoft, fontSize: 11, fontWeight: '600' },
-  toggleCount: { color: color.inkSoft, fontSize: 10, marginLeft: 3, ...type.numeric },
+  toggleText: { ...type.small, fontWeight: '600' },
+  toggleCount: { ...type.small, marginLeft: 3, ...type.numeric },
   trainingFilters: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   trainingFilter: { minHeight: 37, paddingHorizontal: 14, justifyContent: 'center', borderRadius: 9, borderWidth: 1, borderColor: color.line, backgroundColor: color.surface },
-  trainingFilterText: { color: color.inkSoft, fontSize: 11, fontWeight: '600' },
+  trainingFilterText: { ...type.small, fontWeight: '600' },
   actionPicker: { gap: 7 },
-  actionCaption: { fontSize: 10, lineHeight: 16, color: color.inkFaint },
+  actionCaption: { ...type.small, color: color.inkFaint },
   actionScroll: { flexGrow: 0, width: '100%' },
   actionChips: { gap: 7, paddingBottom: 4, paddingRight: 12 },
   actionChip: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderWidth: 1, borderColor: color.line, borderRadius: 19, backgroundColor: color.surface },
-  actionChipOn: { backgroundColor: color.ink, borderColor: color.ink },
-  actionChipText: { fontSize: 11, lineHeight: 17, fontWeight: '600', color: color.inkSoft },
-  actionChipCount: { fontSize: 9, color: color.inkSoft, ...type.numeric },
+  actionChipOn: { backgroundColor: color.primary, borderColor: color.primary },
+  actionChipText: { ...type.small, fontWeight: '600' },
+  actionChipCount: { ...type.small, ...type.numeric },
   resultsRow: { minHeight: 32, marginTop: -2, marginBottom: -6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  resultsText: { fontSize: 11, color: color.inkSoft, ...type.numeric },
+  resultsText: { ...type.small, ...type.numeric },
   resetButton: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 4 },
-  resetText: { color: color.inkSoft, fontSize: 10 },
+  resetText: { ...type.small },
   list: { gap: 21 },
   group: { gap: 10 },
   groupHeading: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 24 },
   groupDot: { width: 5, height: 5, borderRadius: 2 },
-  groupTitle: { fontSize: 11, lineHeight: 17, fontWeight: '700', color: color.ink, flexShrink: 1 },
+  groupTitle: { ...type.small, fontWeight: '700', color: color.ink, flexShrink: 1 },
   groupRule: { flex: 1, height: 1, backgroundColor: color.line },
-  groupCount: { fontSize: 9, color: color.inkFaint, ...type.numeric },
+  groupCount: { ...type.small, color: color.inkFaint, ...type.numeric },
   cardGrid: { gap: 12 },
   cardGridWide: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', columnGap: 12, rowGap: 12 },
   cardSlot: { minWidth: 0 },
   cardSlotWide: { width: '48.9%', flexGrow: 1, flexBasis: '48%', maxWidth: '100%' },
-  empty: { borderRadius: 18, borderWidth: 1, borderColor: color.line, backgroundColor: color.surface, paddingHorizontal: 22, paddingVertical: 30, alignItems: 'center', gap: 9 },
+  empty: { paddingHorizontal: 22, paddingVertical: 30, alignItems: 'center', gap: 9 },
   emptyIcon: { width: 54, height: 54, borderRadius: 17, justifyContent: 'center', alignItems: 'center', marginBottom: 4 },
   emptyTitle: { fontSize: 16, lineHeight: 23, color: color.ink, fontWeight: '700', textAlign: 'center' },
-  emptyText: { fontSize: 12, lineHeight: 20, textAlign: 'center', color: color.inkSoft, maxWidth: 320 },
+  emptyText: { ...type.small, lineHeight: 20, textAlign: 'center', maxWidth: 320 },
   emptyAction: { minHeight: 40, paddingHorizontal: 18, borderRadius: 20, justifyContent: 'center', marginTop: 7 },
-  emptyActionText: { fontSize: 12, fontWeight: '700' },
+  emptyActionText: { ...type.small, fontWeight: '700' },
   loadMore: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, backgroundColor: color.surface, borderRadius: 12, borderWidth: 1, borderColor: color.lineStrong },
-  loadMoreText: { color: color.ink, fontSize: 12, fontWeight: '700' },
-  endLabel: { color: color.inkFaint, fontSize: 10, lineHeight: 18, textAlign: 'center', paddingVertical: 7 },
+  loadMoreText: { ...type.small, color: color.ink, fontWeight: '700' },
+  endLabel: { ...type.small, color: color.inkFaint, textAlign: 'center', paddingVertical: 7 },
 });

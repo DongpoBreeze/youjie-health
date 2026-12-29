@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const lightSurface = '#F4F5F1';
+const darkSurface = '#101311';
 
 export function normalizeBasePath(raw = '') {
   const trimmed = String(raw ?? '').trim();
@@ -19,8 +21,8 @@ export function rewriteHtmlForPwa(html, basePath = '') {
   const pwaHead = [
     '    <meta name="youjie-pwa" content="enabled" />',
     '    <meta name="description" content="日常有节 — 本地优先、BYOK 无订阅的饮食、训练、睡眠与体重记录工具" />',
-    '    <meta name="theme-color" content="#F8F7F5" media="(prefers-color-scheme: light)" />',
-    '    <meta name="theme-color" content="#141312" media="(prefers-color-scheme: dark)" />',
+    `    <meta name="theme-color" content="${lightSurface}" media="(prefers-color-scheme: light)" />`,
+    `    <meta name="theme-color" content="${darkSurface}" media="(prefers-color-scheme: dark)" />`,
     '    <meta name="apple-mobile-web-app-capable" content="yes" />',
     '    <meta name="mobile-web-app-capable" content="yes" />',
     '    <meta name="apple-mobile-web-app-status-bar-style" content="default" />',
@@ -60,9 +62,9 @@ export function buildManifestJson() {
     start_url: './',
     scope: './',
     display: 'standalone',
-    orientation: 'portrait-primary',
-    theme_color: '#F8F7F5',
-    background_color: '#F8F7F5',
+    orientation: 'any',
+    theme_color: lightSurface,
+    background_color: lightSurface,
     icons: [
       { src: './icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
       { src: './icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },

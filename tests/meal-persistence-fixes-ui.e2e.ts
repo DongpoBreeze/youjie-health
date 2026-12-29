@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { ensureDishReferenceExpanded } from './helpers/meal-review-expand';
 import { adaptFrontendMealRecognition, calculateMealNutrition as calculateShared } from '../shared/nutrition.mjs';
 import { mealCalories } from '../src/domain';
 import { buildMealReviewAnalysis, createMealReviewRows, updateMealReviewRow } from '../src/meal-review';
@@ -111,6 +112,7 @@ test('未保存的新餐关闭、刷新及从备份恢复后再次打开均为�
   await uploadPortionPhoto(page);
   await portionQuantity(page).fill('250');
   await portionQuantity(page, 2).fill('');
+  await ensureDishReferenceExpanded(page, 1);
   await portionReview(page).getByLabel('菜品 1 每100g热量下限', { exact: true }).fill('220');
   await portionReview(page).getByLabel('菜品 1 每100g热量上限', { exact: true }).fill('220');
   await confirmPortionReview(page);
@@ -229,7 +231,13 @@ for (const [label, components] of [
     const initial = await restoreSaved(page);
     await requestSaved(page);
     await expect(portionReview(page)).toBeVisible();
-    for (let index = 0; index < components.length; index += 1) await expect(portionQuantity(page, index + 1)).toHaveValue('');
+    const hasNewEstimate = label === '改名' || label === '改做法';
+    const quantities = await Promise.all(components.map((_, index) => portionQuantity(page, index + 1).inputValue()));
+    if (hasNewEstimate) {
+      expect(Number(quantities[0])).toBeGreaterThan(0);
+      expect(quantities[0]).not.toBe('250');
+      await expect(portionReview(page).getByTestId('review-dish-1')).toContainText('估计食用量');
+    } else expect(quantities.every((quantity) => quantity === '')).toBe(true);
     await portionReview(page).getByRole('button', { name: '返回饮食', exact: true }).click();
     await editPortionNutrition(page);
     await expect(page.getByLabel('热量 kcal', { exact: true })).toHaveValue('500');
@@ -237,7 +245,8 @@ for (const [label, components] of [
     expect((await stored(page)).data.meals[0]).toEqual(initial);
     const pending = (await stored(page)).drafts['meal-persisted-meal'] as any;
     expect(pending.analysisDraft.review.pending).toBe(true);
-    expect(pending.analysisDraft.review.rows.every((row: any) => row.quantity === '')).toBe(true);
+    expect(pending.analysisDraft.review.rows.map((row: any) => row.quantity)).toEqual(quantities);
+    if (hasNewEstimate) expect(pending.analysisDraft.review.rows[0].quantityOrigin).toBe('estimated');
   });
 }
 

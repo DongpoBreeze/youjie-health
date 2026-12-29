@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PanResponder, Platform, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { moveSleepTimeline, SLEEP_TIME_STEP_MINUTES, sleepClockLabel, sleepLocalTimeLabel, sleepTimelineTicks, type SleepTimeEndpoint, type SleepTimeline as TimelineModel } from '../sleep-time';
-import { type ThemeTokens } from './theme';
+import { space, type ThemeTokens } from './theme';
 import { useTheme, useThemedStyles } from './theme-provider';
 
 type Selection = { fell: string; woke: string };
@@ -16,7 +16,7 @@ function TimeHandle({ endpoint, model, width, disabled, onChange, onDragStart, o
   onDragStart: (model: TimelineModel) => void;
   onDragEnd: () => void;
 }) {
-  const { color } = useTheme();
+  const { moduleTone } = useTheme();
   const st = useThemedStyles(createStyles);
   const [dragging, setDragging] = useState(false);
   const latest = useRef({ model, width, disabled, onChange, onDragStart, onDragEnd });
@@ -98,7 +98,7 @@ function TimeHandle({ endpoint, model, width, disabled, onChange, onDragStart, o
         Platform.OS === 'web' && ({ touchAction: 'none', userSelect: 'none', cursor: disabled ? 'default' : dragging ? 'grabbing' : 'grab' } as unknown as ViewStyle)]}
     >
       <View style={[st.thumb, dragging && st.thumbActive]}>
-        <Ionicons name={endpoint === 'fell' ? 'moon' : 'sunny'} size={14} color={color.onSleep} />
+        <Ionicons name={endpoint === 'fell' ? 'moon' : 'sunny'} size={14} color={moduleTone.sleep.onHue} />
       </View>
     </View>
   );
@@ -144,18 +144,18 @@ export function SleepTimeline({ model, disabled = false, onChange }: {
   );
 }
 
-const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
-  selectionLabels: { flexDirection: 'row', justifyContent: 'space-between', gap: 8, marginTop: 14 },
-  selectionLabel: { color: color.sleepText, fontSize: 12, fontWeight: '700', ...type.mono },
+const createStyles = ({ moduleTone, type }: ThemeTokens) => StyleSheet.create({
+  selectionLabels: { flexDirection: 'row', justifyContent: 'space-between', gap: space.sm, marginTop: space.lg },
+  selectionLabel: { ...type.small, ...type.numeric, color: moduleTone.sleep.text, fontWeight: '700' },
   trackArea: { height: 44, marginHorizontal: 22, position: 'relative' },
-  track: { position: 'absolute', left: 0, right: 0, top: 18, height: 8, borderRadius: 4, backgroundColor: color.surface },
-  range: { position: 'absolute', top: 18, height: 8, borderRadius: 4, backgroundColor: color.sleep },
+  track: { position: 'absolute', left: 0, right: 0, top: 18, height: 8, borderRadius: 4, backgroundColor: moduleTone.sleep.tint },
+  range: { position: 'absolute', top: 18, height: 8, borderRadius: 4, backgroundColor: moduleTone.sleep.hue },
   suggested: { opacity: 0.45 },
   handle: { position: 'absolute', top: 0, width: 44, height: 44, transform: [{ translateX: -22 }], justifyContent: 'center', alignItems: 'center' },
-  thumb: { width: 28, height: 28, borderRadius: 14, backgroundColor: color.sleep, borderWidth: 2, borderColor: color.surface, alignItems: 'center', justifyContent: 'center' },
-  thumbActive: { width: 32, height: 32, borderRadius: 16, borderWidth: 3 },
+  thumb: { width: 28, height: 28, borderRadius: 14, backgroundColor: moduleTone.sleep.hue, alignItems: 'center', justifyContent: 'center' },
+  thumbActive: { width: 32, height: 32, borderRadius: 16 },
   disabled: { opacity: 0.45 },
   ticks: { height: 18, marginHorizontal: 22, position: 'relative' },
-  tick: { position: 'absolute', width: 38, marginLeft: -19, textAlign: 'center', color: color.inkFaint, fontSize: 9.5, ...type.mono },
-  dateRange: { color: color.inkFaint, fontSize: 10, lineHeight: 16, marginTop: 4, textAlign: 'center', ...type.numeric },
+  tick: { ...type.axis, position: 'absolute', width: 38, marginLeft: -19, textAlign: 'center' },
+  dateRange: { ...type.axis, marginTop: space.xs, textAlign: 'center' },
 });

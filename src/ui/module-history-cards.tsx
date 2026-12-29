@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { sessionProgressionSummary, trainingExercises, type ExerciseAdviceResult } from '../domain';
 import type { MealRecord, NutrientRange, SleepRecord, TrainingRecord } from '../types';
 import type { BackgroundMealJob, Kind } from './app-types';
+import { Card } from './components';
 import { nutritionRangeLabel } from './format';
 import {
   basisLabel, effectiveExercise, exerciseNameKey, exerciseSetSummary, exerciseVolume, historyMealNutrition,
@@ -25,7 +26,7 @@ function CardFrame({ kind, id, name, onEdit, onDelete, onAi, aiLabel = 'AI 分�
   const { color, moduleTone } = useTheme();
   const st = useThemedStyles(createStyles);
   return (
-    <View testID={`history-${kind}-card-${id}`} style={st.card}>
+    <Card testID={`history-${kind}-card-${id}`} padded={false} style={st.card}>
       <PressScale
         testID={`history-${kind}-edit-${id}`} accessibilityRole="button"
         accessibilityLabel={`编辑${moduleTone[kind].name}记录：${name}`}
@@ -52,7 +53,7 @@ function CardFrame({ kind, id, name, onEdit, onDelete, onAi, aiLabel = 'AI 分�
           <Ionicons name="trash-outline" size={16} color={color.inkSoft} />
         </PressScale>
       </View>
-    </View>
+    </Card>
   );
 }
 
@@ -276,39 +277,39 @@ export function HistorySleepCard({ record, onEdit, onDelete }: {
   </CardFrame>;
 }
 
-const createStyles = ({ color, type, shadow }: ThemeTokens) => StyleSheet.create({
-  card: { borderWidth: 1, borderColor: color.line, borderRadius: 18, backgroundColor: color.surface, overflow: 'hidden', ...shadow.card },
+const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
+  card: { overflow: 'hidden' },
   cardMain: { padding: 15, gap: 10 },
   cardFooter: { borderTopWidth: 1, borderTopColor: color.line, minHeight: 49, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 15, paddingRight: 7 },
   editHint: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 5 },
-  hint: { fontSize: 11, color: color.inkFaint, flexShrink: 1 },
+  hint: { ...type.small, color: color.inkFaint, flexShrink: 1 },
   shortcut: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 10, paddingHorizontal: 11 },
-  shortcutText: { fontSize: 12, fontWeight: '700' },
+  shortcutText: { ...type.small, fontWeight: '700' },
   deleteButton: { width: 42, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
   mealHeading: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   photoFrame: { width: 72, height: 76, borderRadius: 12, backgroundColor: color.mealTint, overflow: 'hidden' },
   photo: { width: '100%', height: '100%', resizeMode: 'cover' },
   photoPlaceholder: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   photoCount: { position: 'absolute', bottom: 0, right: 0, left: 0, backgroundColor: color.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 3 },
-  photoCountText: { fontSize: 9, lineHeight: 12, fontWeight: '700', color: color.onInk, ...type.numeric },
+  photoCountText: { ...type.small, fontWeight: '700', color: color.onInk, ...type.numeric },
   headingText: { flex: 1, minWidth: 0 },
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 4 },
-  mealType: { fontSize: 11, lineHeight: 16, fontWeight: '700', color: color.mealText },
-  meta: { fontSize: 11, lineHeight: 16, color: color.inkSoft, ...type.numeric },
+  mealType: { ...type.small, fontWeight: '700', color: color.mealText },
+  meta: { ...type.small, ...type.numeric },
   cardTitle: { fontSize: 16, lineHeight: 23, fontWeight: '700', color: color.ink, marginTop: 3 },
   editChevron: { marginTop: 4, marginLeft: -4 },
   badgeRow: { flexDirection: 'row', marginTop: 5 },
   badge: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6 },
-  badgeText: { fontSize: 10, lineHeight: 14, fontWeight: '700' },
-  dishes: { fontSize: 11.5, lineHeight: 18, color: color.inkSoft },
+  badgeText: { ...type.small, fontWeight: '700' },
+  dishes: { ...type.small },
   nutrients: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 10, paddingHorizontal: 10, borderRadius: 10, backgroundColor: color.softSurface },
   nutrient: { flex: 1, minWidth: 59, gap: 3 },
-  nutrientLabel: { fontSize: 10, lineHeight: 15, color: color.inkSoft },
-  nutrientValue: { fontSize: 12, lineHeight: 18, fontWeight: '700', color: color.ink, ...type.numeric },
+  nutrientLabel: { ...type.small },
+  nutrientValue: { ...type.small, fontWeight: '700', color: color.ink, ...type.numeric },
   calorieValue: { color: color.mealText },
-  nutrientUnit: { fontSize: 9, fontWeight: '500', color: color.inkSoft },
-  missing: { fontSize: 11, lineHeight: 17, color: color.mealText },
-  note: { fontSize: 12, lineHeight: 19, color: color.inkSoft, paddingLeft: 9, borderLeftWidth: 2, borderLeftColor: color.lineStrong },
+  nutrientUnit: { ...type.small, fontWeight: '500' },
+  missing: { ...type.small, color: color.mealText },
+  note: { ...type.small, lineHeight: 19, paddingLeft: 9, borderLeftWidth: 2, borderLeftColor: color.lineStrong },
   trainingHeading: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   kindIcon: { width: 38, height: 38, borderRadius: 11, justifyContent: 'center', alignItems: 'center' },
   inlineIcon: { flexDirection: 'row', gap: 3, alignItems: 'center' },
@@ -317,33 +318,33 @@ const createStyles = ({ color, type, shadow }: ThemeTokens) => StyleSheet.create
   exerciseSelected: { borderColor: color.training, backgroundColor: color.trainingTint },
   exerciseHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 },
   exerciseName: { flex: 1, minWidth: 90, color: color.ink, fontWeight: '700', fontSize: 13, lineHeight: 19 },
-  sets: { color: color.ink, fontSize: 12, lineHeight: 20, ...type.numeric },
-  warmup: { color: color.inkFaint, fontSize: 10.5, lineHeight: 17, ...type.numeric },
-  exerciseMeta: { color: color.trainingText, fontSize: 10, lineHeight: 16, ...type.numeric },
-  volumeLine: { fontSize: 11, lineHeight: 18, color: color.inkSoft, ...type.numeric },
+  sets: { ...type.small, color: color.ink, lineHeight: 20, ...type.numeric },
+  warmup: { ...type.small, color: color.inkFaint, ...type.numeric },
+  exerciseMeta: { ...type.small, color: color.trainingText, ...type.numeric },
+  volumeLine: { ...type.small, ...type.numeric },
   feedback: { flexDirection: 'row', gap: 6, alignItems: 'flex-start' },
-  feedbackText: { flex: 1, color: color.inkSoft, fontSize: 11, lineHeight: 17 },
-  advice: { color: color.trainingText, fontSize: 11, lineHeight: 18 },
+  feedbackText: { ...type.small, flex: 1 },
+  advice: { ...type.small, color: color.trainingText },
   cardioDuration: { flexDirection: 'row', alignItems: 'baseline', gap: 7, paddingLeft: 48 },
   cardioValue: { color: color.trainingText, fontSize: 30, lineHeight: 38, fontWeight: '700', ...type.numeric },
-  durationUnit: { color: color.inkSoft, fontSize: 12 },
+  durationUnit: { ...type.small },
   sleepHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   sleepValue: { color: color.sleepText, fontSize: 38, lineHeight: 48, fontWeight: '700', letterSpacing: -1.4, ...type.numeric },
-  sleepUnit: { fontSize: 12, fontWeight: '500', letterSpacing: 0, color: color.inkSoft },
+  sleepUnit: { ...type.small, fontWeight: '500', letterSpacing: 0 },
   quality: { gap: 4, alignItems: 'flex-end' },
-  qualityLabel: { fontSize: 10, lineHeight: 14, color: color.inkSoft },
+  qualityLabel: { ...type.small },
   qualityStars: { flexDirection: 'row', gap: 3 },
   sleepTimeline: { gap: 6, marginTop: 2 },
   sleepTrack: { height: 18, borderRadius: 5, backgroundColor: color.sleepTint, overflow: 'hidden', position: 'relative' },
   sleepTick: { position: 'absolute', top: 0, bottom: 0, width: 1, backgroundColor: color.sleepBorder },
   sleepRange: { position: 'absolute', top: 3, bottom: 3, backgroundColor: color.sleep, borderRadius: 6 },
   sleepTickLabels: { flexDirection: 'row', justifyContent: 'space-between' },
-  sleepTickLabel: { fontSize: 9, lineHeight: 14, color: color.inkFaint, ...type.numeric },
-  timelineCaption: { color: color.inkSoft, fontSize: 10, lineHeight: 16 },
+  sleepTickLabel: { ...type.axis },
+  timelineCaption: { ...type.small },
   exactTimes: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 8 },
   exactTime: { flex: 1, minWidth: 137, gap: 2 },
-  timeCaption: { color: color.inkFaint, fontSize: 10, lineHeight: 15 },
-  exactTimeText: { color: color.ink, fontSize: 11.5, lineHeight: 18, ...type.numeric },
-  sleepDetail: { color: color.sleepText, fontSize: 11, lineHeight: 17 },
-  timezone: { color: color.inkFaint, fontSize: 10, lineHeight: 17 },
+  timeCaption: { ...type.small, color: color.inkFaint },
+  exactTimeText: { ...type.small, color: color.ink, ...type.numeric },
+  sleepDetail: { ...type.small, color: color.sleepText },
+  timezone: { ...type.small, color: color.inkFaint },
 });

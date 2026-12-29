@@ -1,10 +1,9 @@
-import React, { useState } from "react";
-import { Animated, Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import React from "react";
+import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { Tab } from "./app-types";
-import type { ThemeTokens } from "./theme";
+import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
-import { useSpring } from "./motion";
 
 export const TABS: Tab[] = ["today", "trends", "me", "settings"];
 const TAB_ITEMS = {
@@ -14,69 +13,79 @@ const TAB_ITEMS = {
   settings: ["settings", "settings-outline", "设置"],
 } as const;
 export const tabLabel = (tab: Tab) => TAB_ITEMS[tab][2];
-const NAV_PAD = 6;
 
-/** Floating bottom tab bar with a sliding indicator behind the active tab. */
-export function TabBar({ tab, bottom, onChange }: { tab: Tab; bottom: number; onChange: (tab: Tab) => void }) {
+type NavigationProps = { tab: Tab; onChange: (tab: Tab) => void };
+
+export function TabBar({ tab, bottom, onChange }: NavigationProps & { bottom: number }) {
   const styles = useThemedStyles(createStyles);
-  const [navWidth, setNavWidth] = useState(0);
-  const navOffset = useSpring(TABS.indexOf(tab));
-  const slot = (navWidth - NAV_PAD * 2) / TABS.length;
   return (
     <View style={[styles.navWrap, { bottom }]} pointerEvents="box-none">
-      <View style={styles.nav} accessibilityRole="tablist" onLayout={(event) => setNavWidth(event.nativeEvent.layout.width)}>
-        {navWidth > 0 && (
-          <Animated.View
-            pointerEvents="none"
-            style={[styles.navIndicator, {
-              width: slot,
-              transform: [{ translateX: navOffset.interpolate({ inputRange: [0, 1], outputRange: [0, slot] }) }],
-            }]}
-          />
-        )}
-        {TABS.map((item) => (
-          <NavItem key={item} tab={item} active={tab === item} onPress={() => onChange(item)} />
-        ))}
-      </View>
+      <NavigationItems tab={tab} onChange={onChange} />
     </View>
   );
 }
 
-function NavItem({ tab, active, onPress }: { tab: Tab; active: boolean; onPress: () => void }) {
+export function NavigationRail({ tab, onChange }: NavigationProps) {
+  return <NavigationItems tab={tab} onChange={onChange} rail />;
+}
+
+function NavigationItems({ tab, onChange, rail = false }: NavigationProps & { rail?: boolean }) {
+  const styles = useThemedStyles(createStyles);
+  return (
+    <View style={rail ? styles.rail : styles.nav} accessibilityRole="tablist" aria-orientation={rail ? "vertical" : "horizontal"}>
+      {TABS.map((item) => (
+        <NavItem key={item} tab={item} active={tab === item} rail={rail} onPress={() => onChange(item)} />
+      ))}
+    </View>
+  );
+}
+
+function NavItem({ tab, active, rail, onPress }: { tab: Tab; active: boolean; rail: boolean; onPress: () => void }) {
   const { color } = useTheme();
   const styles = useThemedStyles(createStyles);
   const [activeIcon, icon, label] = TAB_ITEMS[tab];
   return (
     <Pressable
       onPress={onPress}
-      style={({ pressed }) => [styles.navItem, pressed && !active && { opacity: 0.6 }]}
+      style={({ pressed }) => [styles.navItem, !rail && styles.barItem, pressed && styles.itemPressed]}
       accessibilityRole="tab"
       accessibilityLabel={label}
       accessibilityState={{ selected: active }}
+      aria-selected={active}
     >
-      <Ionicons name={active ? activeIcon : icon} size={18} color={active ? color.paper : color.inkFaint} />
+      <View style={[styles.iconPill, active && styles.iconPillActive]}>
+        <Ionicons name={active ? activeIcon : icon} size={22} color={active ? color.onPrimaryContainer : color.inkSoft} />
+      </View>
       <Text style={[styles.navLabel, active && styles.navActive]}>{label}</Text>
     </Pressable>
   );
 }
 
-function createStyles({ color }: ThemeTokens) {
+function createStyles({ color, shadow, type }: ThemeTokens) {
   return StyleSheet.create({
     navWrap: {
       position: "absolute", left: 14, right: 14, alignItems: "center",
     },
     nav: {
       width: "100%", maxWidth: 440, height: 64, flexDirection: "row", alignItems: "center",
-      padding: NAV_PAD, borderRadius: 24, backgroundColor: color.navBg, borderWidth: 1, borderColor: color.line,
+      paddingHorizontal: space.xs, borderRadius: radius.card, backgroundColor: color.navBg, ...shadow.card,
       ...(Platform.OS === "web" ? { backdropFilter: "blur(12px)" } : {}),
     } as ViewStyle,
+    rail: {
+      width: 96, alignSelf: "stretch", flexShrink: 0, paddingVertical: space.xl,
+      paddingHorizontal: space.sm, gap: space.sm, backgroundColor: color.surface,
+    },
     navItem: {
-      flex: 1, height: "100%", alignItems: "center", justifyContent: "center", gap: 2,
+      minHeight: 64, minWidth: 0, alignItems: "center", justifyContent: "center", gap: 2,
+      borderRadius: radius.card,
     },
-    navIndicator: {
-      position: "absolute", left: NAV_PAD, top: NAV_PAD, bottom: NAV_PAD, borderRadius: 18, backgroundColor: color.ink,
+    barItem: { flex: 1 },
+    itemPressed: { backgroundColor: color.highlight },
+    iconPill: {
+      width: 56, maxWidth: "100%", height: 32, alignItems: "center", justifyContent: "center", borderRadius: radius.pill,
     },
-    navLabel: { color: color.inkFaint, fontSize: 10, lineHeight: 13, fontWeight: "700" },
-    navActive: { color: color.paper },
+    iconPillActive: { backgroundColor: color.primaryContainer },
+    navLabel: { ...type.small },
+    navActive: { color: color.primary, fontWeight: "700" },
   });
 }

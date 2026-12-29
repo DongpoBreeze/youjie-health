@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { nutritionInput } from './helpers/meal-nutrition';
+import { ensureDishReferenceExpanded } from './helpers/meal-review-expand';
 import { readFile } from 'node:fs/promises';
 import { APPEARANCE_KEY } from '../src/appearance';
 import { parseBackupArchive } from '../src/backup';
@@ -74,6 +75,12 @@ test('暗色设置覆盖四个Tab和全部表单，手填营养保存且刷新�
     await expectScheme(page, 'dark');
     await expectNoOverflow(page);
     const navigation = page.getByRole('tablist').filter({ has: page.getByRole('tab', { name: '我的', exact: true }) });
+    const items = navigation.getByRole('tab');
+    await expect(items).toHaveCount(4);
+    for (const [index, label] of ['今天', '趋势', '我的', '设置'].entries()) {
+      await expect(items.nth(index)).toHaveAccessibleName(label);
+    }
+    await expect(navigation.getByRole('tab', { selected: true })).toHaveAccessibleName(tab);
     expect(luminance(await navigation.evaluate((element) => getComputedStyle(element).backgroundColor))).toBeLessThan(0.15);
     await page.screenshot({ path: info.outputPath(`dark-${tab}.png`), fullPage: true });
   }
@@ -142,7 +149,8 @@ test('跟随系统即时切换并保留表单内容，固定浅色和暗色不�
   await expect((await nutritionInput(page, '热量 kcal'))).toHaveValue('450～550');
   await expectReadableInput((await nutritionInput(page, '热量 kcal')));
   await page.screenshot({ path: info.outputPath('system-change-keeps-open-form.png'), fullPage: true });
-  await closeSheet(page);
+  await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('tab', { name: '设置', exact: true }).click();
   await page.getByRole('radio', { name: '浅色模式', exact: true }).click();
   await expectScheme(page, 'light');
@@ -160,8 +168,9 @@ test('跟随系统即时切换并保留表单内容，固定浅色和暗色不�
   await expectScheme(page, 'dark');
   await page.getByRole('tab', { name: '设置', exact: true }).click();
   await expect(page.getByRole('radio', { name: '跟随系统', exact: true })).toBeChecked();
-  await page.getByRole('tab', { name: '今天', exact: true }).click();
-  await page.getByText('记饮食', { exact: true }).click();
+  await page.getByRole('tab', { name: '我的', exact: true }).click();
+  await page.getByRole('button', { name: '全部记录', exact: true }).click();
+  await page.getByText('切换主题后保留', { exact: true }).click();
   await expect(page.getByLabel('食物名称', { exact: true })).toHaveValue('切换主题后保留');
   await expect((await nutritionInput(page, '热量 kcal'))).toHaveValue('450～550');
   await expectNoOverflow(page);
@@ -183,6 +192,7 @@ test('照片请求中切换系统主题不会取消分析，暗色识别页编�
   const chooser = page.waitForEvent('filechooser');
   await page.getByText('选择照片', { exact: true }).click();
   await (await chooser).setFiles({ name: 'appearance-meal.png', mimeType: 'image/png', buffer: png });
+  await page.getByTestId('meal-analyze-now').click();
   await expect.poll(() => Boolean(release)).toBe(true);
   await page.emulateMedia({ colorScheme: 'dark' });
   await expectScheme(page, 'dark');
@@ -190,6 +200,7 @@ test('照片请求中切换系统主题不会取消分析，暗色识别页编�
   await release!();
   await expect(page.getByTestId('ai-meal-review')).toBeVisible();
   await expectReadableInput(page.getByLabel('菜品 1 名称', { exact: true }));
+  await ensureDishReferenceExpanded(page, 1);
   await expectReadableInput(page.getByLabel('菜品 1 每100g热量下限', { exact: true }));
   await page.getByLabel('菜品 1 食用量', { exact: true }).fill('100');
   await expectNoOverflow(page);

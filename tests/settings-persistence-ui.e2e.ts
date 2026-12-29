@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { parseBackupArchive } from '../src/backup';
-import { installMockAiProvider, MOCK_AI_KEY, MOCK_AI_URL, openAiSettings, saveAiSettingsUi } from './helpers/mock-ai-provider';
+import { expandAiAdvancedSettings, installMockAiProvider, MOCK_AI_KEY, MOCK_AI_URL, openAiSettings, saveAiSettingsUi } from './helpers/mock-ai-provider';
 
 const model = 'persistence-model';
 const effort = 'Vendor.Max-2_1';
@@ -45,6 +45,7 @@ async function saveConnection(page: Page, protocol: 'responses' | 'chat_completi
   const dialog = alreadyOpen ? page.getByRole('dialog') : await openAiSettings(page);
   await dialog.getByLabel('API 地址', { exact: true }).fill(MOCK_AI_URL);
   await dialog.getByLabel('API Key', { exact: true }).fill(MOCK_AI_KEY);
+  await expandAiAdvancedSettings(dialog);
   await dialog.getByRole('button', { name: protocol === 'responses' ? 'Responses' : 'Chat Completions', exact: true }).click();
   await dialog.getByText('获取模型列表', { exact: true }).click();
   await dialog.getByRole('radio', { name: `模型 ${model}`, exact: true }).click();

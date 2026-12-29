@@ -7,8 +7,10 @@ import { calculateMealNutrition, catalogFoods, correctionComponent, nutritionDat
 import { resolveAiHouseholdMeasure } from "../../shared/nutrition.mjs";
 import { createCorrectionSaveGate, fractionToPercent } from "../nutrition-correction";
 import { buildMealReviewAnalysis, createMealReviewRows, updateMealReviewRow } from "../meal-review";
+import { nutritionEstimateText, nutritionRows } from "../meal-review-refresh";
+import type { MealNutritionRanges } from "../meal-nutrition-fields";
 import { uid } from "../domain";
-import { Banner, CheckRow, Choice, Field, Legend, SmallButton, useBaseStyles } from "./components";
+import { Banner, Card, CheckRow, Choice, Field, SectionHeader, SmallButton, useBaseStyles } from "./components";
 import { errorText, localDateTime, nutritionRangeLabel } from "./format";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
@@ -24,6 +26,20 @@ function Macro({ label, value, unit, nutrient }: { label: string; value: Nutrien
       <Text style={st.macroUnit}>{known ? unit : "未估算"}</Text>
     </View>
   );
+}
+
+export function MealNutritionEstimateTiles({ ranges }: { ranges: MealNutritionRanges | null }) {
+  const st = useThemedStyles(createStyles);
+  return <View style={st.estimateTiles}>
+    {nutritionRows.map(([key, label, unit]) => {
+      const display = nutritionEstimateText(ranges?.[key] ?? null, key);
+      return <View key={key} testID={`meal-nutrition-${key}`} style={st.estimateTile}>
+        <Text style={st.estimateLabel}>{label}</Text>
+        <Text style={st.estimateValue}>{display.estimate}<Text style={st.macroUnit}> {unit}</Text></Text>
+        <Text style={st.estimateRange}>{display.range ? `估算范围 ${display.range} ${unit}` : display.estimate === "未知" ? "未填写" : "范围未展开"}</Text>
+      </View>;
+    })}
+  </View>;
 }
 
 function referenceRange(value: number | NutrientRange | null | undefined): NutrientRange | null {
@@ -152,7 +168,7 @@ export function MealAnalysisList({ meal, onSaveCorrection }: {
   const previous = analyses.filter((item) => item.id !== latest?.id);
   return (
     <View style={st.wrap}>
-      <Legend text="饮食分析" />
+      <View style={st.sectionHeader}><SectionHeader title="饮食分析" /></View>
       {!latest && (
         <Text style={base.helper}>
           {analyses.length
@@ -168,7 +184,7 @@ export function MealAnalysisList({ meal, onSaveCorrection }: {
         const manualTotal = a.nutritionSource?.method === "manual-total-v1";
         const components = a.components ?? [];
         return (
-          <View key={item.id} testID={current ? "current-meal-analysis" : `meal-analysis-history-${item.id}`} style={[st.card, !current && st.cardOld]}>
+          <Card key={item.id} testID={current ? "current-meal-analysis" : `meal-analysis-history-${item.id}`} style={[st.card, !current && st.cardOld]}>
             <Text style={st.cardTag}>{current ? manualTotal ? "营养值（手动修改）" : "饮食营养" : `历史营养 · 输入版本 ${item.sourceVersion}`}</Text>
             <Text style={st.kcalLine}>
               <Text style={st.kcalLabel}>{manualTotal ? "热量 " : "已填写菜品小计 · 热量 "}</Text>
@@ -182,7 +198,7 @@ export function MealAnalysisList({ meal, onSaveCorrection }: {
             {components.map((component, index) => <MealNutritionReference key={`reference-${item.id}-${index}`} component={component} compact />)}
             {!manualTotal && a.coverage?.missingQuantityLabels?.length ? <Text style={st.partial}>未计入菜品：{a.coverage.missingQuantityLabels.map((label) => label || "待确认菜品").join("、")}</Text> : null}
             {!manualTotal && a.coverage?.unknownNutritionLabels?.length ? <Text style={st.partial}>营养值未知：{a.coverage.unknownNutritionLabels.map((label) => label || "待确认菜品").join("、")}</Text> : null}
-          </View>
+          </Card>
         );
       })}
       <View style={st.actions}>
@@ -204,13 +220,13 @@ export function MealAnalysisList({ meal, onSaveCorrection }: {
       </View>
       {correctionBase && <NutritionCorrection meal={meal} base={correctionBase} onSave={onSaveCorrection} onClose={() => setCorrectionBase(null)} />}
       {showRevisions && meal.revisions?.map((item, index) => (
-        <View key={index} style={[st.card, st.cardOld]}>
+        <Card key={index} style={[st.card, st.cardOld]}>
           <Text style={type.label}>输入版本 {item.revision ?? 1} · {item.foodName}</Text>
           <Text style={st.cardMeta}>
             {localDateTime(item.updatedAt ?? item.createdAt)} · {item.portion || "份量未填写"} · {item.remaining || "剩余量未填写"}
           </Text>
           {Boolean(item.note) && <Text style={st.advice}>{item.note}</Text>}
-        </View>
+        </Card>
       ))}
     </View>
   );
@@ -400,15 +416,14 @@ function NutritionCorrection({ meal, base: baseVersion, onSave, onClose }: {
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
       <SafeAreaView style={base.sheet}>
-        <View style={[base.sheetEdge, { backgroundColor: color.meal }]} />
         <View style={base.sheetHeader}>
           <Pressable accessibilityLabel="关闭校正" disabled={saving} onPress={close} style={base.sheetIcon}>
             <Ionicons name="close" size={24} color={color.ink} />
           </Pressable>
-          <Text style={base.sheetTitle} numberOfLines={1}>{snapshotReferences ? "填写数量与修正菜品" : "填写菜品数量"}</Text>
+          <Text accessibilityRole="header" style={st.correctionTitle} numberOfLines={1}>{snapshotReferences ? "填写数量与修正菜品" : "填写菜品数量"}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel="保存营养校正"
             disabled={saving} onPress={() => void save()} style={[base.saveButton, saving && base.saveButtonOff]}>
-            <Text style={[base.saveText, saving && base.saveTextOff]}>{saving ? "保存中" : "保存"}</Text>
+            <Text style={[st.correctionSaveText, saving && base.saveTextOff]}>{saving ? "保存中" : "保存"}</Text>
           </Pressable>
         </View>
         <ScrollView contentContainerStyle={base.form} keyboardShouldPersistTaps="handled">
@@ -419,9 +434,8 @@ function NutritionCorrection({ meal, base: baseVersion, onSave, onClose }: {
             const component = snapshotReferences && dishChanged(row)
               ? { ...row.component, foodId: null, nutritionReferenceStale: true, userNutritionPer100g: null } : row.component;
             const measure = reliableHouseholdMeasure(component);
-            return (
-            <View key={row.id} style={st.card}>
-              <Legend text={`${snapshotReferences ? "菜品" : "食材"} ${index + 1}`} />
+            return <Card key={row.id} style={st.card}>
+              <Text accessibilityRole="header" style={st.dishHeading}>{snapshotReferences ? "菜品" : "食材"} {index + 1}</Text>
               {!snapshotReferences && <CatalogFoodPicker value={row.component.foodId} disabled={saving} onChange={(food) => update(row.id, {
                 quantity: "", quantityUnit: "g",
                 cookingMethod: food?.preparation ?? "",
@@ -449,7 +463,7 @@ function NutritionCorrection({ meal, base: baseVersion, onSave, onClose }: {
                       if (!savingRef.current) update(row.id, { quantityUnit, quantity: "" });
                     }} /><Text style={base.helper}>1 份 {measure.label} ≈ {measure.grams} g</Text></View>
                   : <Text style={base.helper}>无可靠家用换算，请用克数填写。</Text>}
-              </View>
+               </View>
               {!snapshotReferences && row.component.uncertainty.length > 0 && (
                 <>
                   {row.component.uncertainty.map((issue, issueIndex) =>
@@ -467,8 +481,8 @@ function NutritionCorrection({ meal, base: baseVersion, onSave, onClose }: {
                   rowsRef.current = rowsRef.current.filter((item) => item.id !== row.id);
                   setRows(rowsRef.current);
                 }} />
-            </View>
-          ); })}
+            </Card>;
+          })}
           {rows.length < 20 && <SmallButton icon="add-outline" label={snapshotReferences ? "添加菜品" : "添加食材"}
             disabled={saving}
             onPress={() => {
@@ -501,47 +515,42 @@ function NutritionCorrection({ meal, base: baseVersion, onSave, onClose }: {
 
 const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   wrap: { marginTop: space.lg },
+  sectionHeader: { marginBottom: space.md },
   intro: { ...type.bodySoft, marginBottom: space.lg },
-  card: {
-    backgroundColor: color.surface, borderRadius: radius.block, padding: space.lg, marginBottom: space.md,
-    borderWidth: 1, borderColor: color.line,
-  },
-  cardOld: { backgroundColor: color.sunken, borderColor: color.sunken },
-  cardHead: { gap: 2 },
-  cardTag: { ...type.cap, color: color.mealText },
+  card: { marginBottom: space.md },
+  cardOld: { backgroundColor: color.sunken },
+  cardTag: { ...type.heading, color: color.mealText },
   cardMeta: { ...type.small },
-  food: { ...type.heading, marginTop: space.md },
-  recognized: { ...type.body, marginTop: space.sm, color: color.ink },
-  referenceRow: { marginTop: space.sm, padding: space.md, backgroundColor: color.sunken, borderRadius: 10 },
+  dishHeading: { ...type.heading, marginBottom: space.md },
+  correctionTitle: { ...type.heading, flex: 1 },
+  correctionSaveText: { ...type.label, color: color.onPrimary },
+  referenceRow: { marginTop: space.sm, padding: space.md, backgroundColor: color.softSurface, borderRadius: radius.inner },
   referenceTitle: { ...type.label, marginBottom: 2 },
-  referenceStatus: { ...type.bodySoft, marginTop: space.sm },
   partial: { ...type.small, color: color.mealText, marginTop: space.sm },
-  metaPills: { flexDirection: "row", flexWrap: "wrap", gap: space.xs, marginTop: space.sm },
-  pill: { ...type.small, color: color.mealText, backgroundColor: color.mealTint, borderRadius: radius.pill, overflow: "hidden", paddingHorizontal: 10, paddingVertical: 5 },
-  pillMuted: { color: color.inkSoft, backgroundColor: color.sunken },
   kcalLine: { marginTop: space.sm },
   kcalLabel: { ...type.small },
-  kcalValue: { fontSize: 24, lineHeight: 30, fontWeight: "800", color: color.ink, ...type.mono },
+  kcalValue: { ...type.title, ...type.numeric },
   macros: { flexDirection: "row", gap: space.sm, marginTop: space.md },
-  macro: { flex: 1, minWidth: 0, backgroundColor: color.sunken, borderRadius: 10, paddingVertical: 10, paddingHorizontal: space.sm },
+  macro: { flex: 1, minWidth: 0, backgroundColor: color.mealTint, borderRadius: radius.inner, padding: space.sm },
   macroLabel: { ...type.small },
-  macroValue: { fontSize: 16, fontWeight: "800", color: color.ink, marginTop: 2, ...type.mono },
+  macroValue: { ...type.heading, ...type.numeric },
   macroUnknown: { color: color.inkFaint },
-  macroUnit: { fontSize: 11, color: color.inkFaint },
+  macroUnit: { ...type.small },
+  estimateTiles: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+  estimateTile: { width: "48%", minWidth: 120, flexGrow: 1, borderRadius: radius.inner, padding: space.md, backgroundColor: color.sunken },
+  estimateLabel: { ...type.small, fontWeight: "700" },
+  estimateValue: { ...type.title, ...type.numeric, marginTop: space.xs },
+  estimateRange: { ...type.small, color: color.inkFaint },
   advice: { ...type.body, marginTop: space.md, marginBottom: space.sm },
   component: { marginTop: space.sm, paddingLeft: space.md, borderLeftWidth: 2, borderColor: color.meal },
   componentText: { ...type.small, color: color.ink },
   warn: { ...type.small, color: color.mealText, marginTop: 2, marginBottom: 4 },
-  basisButton: { minHeight: 42, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, borderTopWidth: 1, borderColor: color.line, marginTop: space.md, paddingTop: space.sm },
-  basisButtonText: { color: color.mealText, fontSize: 13, fontWeight: "800" },
-  coverageText: { ...type.small, marginLeft: "auto" },
-  basisPanel: { backgroundColor: color.sunken, borderRadius: 10, padding: space.md, marginTop: space.xs },
   actions: { flexDirection: "row", flexWrap: "wrap", columnGap: space.sm },
   two: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.md, marginTop: space.sm },
   unitChoice: { flex: 1, minWidth: 170 },
   picker: {
     minHeight: 48, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: 14,
-    borderRadius: radius.input, borderWidth: 1, borderColor: color.line, backgroundColor: color.surface,
+    borderRadius: radius.input, borderWidth: 1, borderColor: color.inputBorder, backgroundColor: color.surface,
   },
   pickerText: { flex: 1, ...type.body },
   pickerPanel: { marginTop: space.sm, padding: space.md, borderRadius: 10, backgroundColor: color.sunken },

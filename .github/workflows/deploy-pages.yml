@@ -35,6 +35,13 @@ jobs:
 
       - run: npm ci
 
+      - name: Run offline checks
+        run: |
+          npm run ios:check
+          npm run typecheck
+          npm test
+          npm run test:scripts
+
       - name: Build static Web Demo & PWA for GitHub Pages
         env:
           PAGES_CUSTOM_DOMAIN: ${{ vars.PAGES_CUSTOM_DOMAIN }}

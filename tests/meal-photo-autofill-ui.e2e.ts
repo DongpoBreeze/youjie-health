@@ -69,6 +69,7 @@ test('餐前照片分析经过确认回填表单并作为独立版本导出', as
   const picker = page.waitForEvent('filechooser');
   await page.getByText('选择照片', { exact: true }).click();
   await (await picker).setFiles({ name: 'meal.png', mimeType: 'image/png', buffer: png });
+  await page.getByTestId('meal-analyze-now').click();
 
   // A complete validated response opens review before it can change the form.
   await expect(page.getByText('照片识别完成，请核对。', { exact: true })).toBeVisible();
@@ -172,6 +173,7 @@ test('实时显示等待秒数，110 秒后收到完整响应仍可确认餐食�
   const picker = page.waitForEvent('filechooser');
   await page.getByText('选择照片', { exact: true }).click();
   await (await picker).setFiles({ name: 'slow-meal.png', mimeType: 'image/png', buffer: png });
+  await page.getByTestId('meal-analyze-now').click();
   await expect.poll(() => provider.responses().length).toBe(1);
 
   const waitTime = page.getByTestId('analysis-wait-time');
@@ -215,6 +217,7 @@ test('取消后计时停止，新请求重新计时并在180秒超时，迟到�
   const picker = page.waitForEvent('filechooser');
   await page.getByText('选择照片', { exact: true }).click();
   await (await picker).setFiles({ name: 'timeout-meal.png', mimeType: 'image/png', buffer: png });
+  await page.getByTestId('meal-analyze-now').click();
   await expect.poll(() => provider.responses().length).toBe(1);
   const waitTime = page.getByTestId('analysis-wait-time');
   await page.clock.fastForward(7_000);

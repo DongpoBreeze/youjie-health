@@ -4,7 +4,7 @@ import type { Profile, WeightRecord } from "../types";
 import { calculateProfileHealth, formatBmiDisplay, profileInputNumber, PROFILE_BODY_BOUNDS } from "../profile-health";
 import { isValidWeightKg, latestWeightRecord } from "../weight-records";
 import type { WeightDraft } from "./app-types";
-import { Banner, Field, Sheet } from "./components";
+import { Banner, Card, Field, Sheet } from "./components";
 import { DateTimeField } from "./date-time-field";
 import { errorText, localDateTime, parseDateTime, recordDate, timeLabel } from "./format";
 import { radius, space, type ThemeTokens } from "./theme";
@@ -123,6 +123,7 @@ export function WeightForm({
   return (
     <Sheet
       title={initial ? "编辑体重" : "记录体重"}
+      tone="weight"
       onClose={lifecycle.requestClose}
       onSave={() => { void submit(); }}
       saving={lifecycle.saving}
@@ -133,34 +134,37 @@ export function WeightForm({
           <Banner text={error} danger onClose={() => setError("")} />
         </View>
       )}
-      <View testID="weight-form-preview" style={st.preview} accessibilityLiveRegion="polite">
-        <Text style={st.cap}>WEIGHT · 本次测量</Text>
-        <View style={st.readings}>
-          <View style={st.reading}>
-            <Text style={st.label}>与上次测量相比</Text>
-            <Text testID="weight-change-preview" style={st.value}>
-              {!validWeight || !Number.isFinite(timestamp) ? "待填写" : previous
-                ? weightUnit === "kg" ? changeLabel(kg! - previous.weightKg) : formatWeightDelta(kg! - previous.weightKg, weightUnit)
-                : "暂无上次测量"}
-            </Text>
+      <Card testID="weight-form-preview" style={st.preview}>
+        <View accessibilityLiveRegion="polite">
+          <Text accessibilityRole="header" style={st.heading}>本次测量</Text>
+          <View style={st.readings}>
+            <View style={st.reading}>
+              <Text style={st.label}>与上次测量相比</Text>
+              <Text testID="weight-change-preview" style={st.value}>
+                {!validWeight || !Number.isFinite(timestamp) ? "待填写" : previous
+                  ? weightUnit === "kg" ? changeLabel(kg! - previous.weightKg) : formatWeightDelta(kg! - previous.weightKg, weightUnit)
+                  : "暂无上次测量"}
+              </Text>
+            </View>
+            <View style={st.reading}>
+              <Text style={st.label}>BMI</Text>
+              <Text testID="weight-bmi-preview" style={st.value}>{health.bmi === null ? "—" : formatBmiDisplay(health.bmi)}</Text>
+            </View>
           </View>
-          <View style={st.reading}>
-            <Text style={st.label}>BMI</Text>
-            <Text testID="weight-bmi-preview" style={st.value}>{health.bmi === null ? "—" : formatBmiDisplay(health.bmi)}</Text>
-          </View>
+          <Text testID="weight-previous-measurement" style={st.detail}>
+            {!Number.isFinite(timestamp) ? "填写有效测量时间后比较。" : previous
+              ? `上次：${recordDate(previous)} ${timeLabel(previous.occurredAt)} · ${formatWeight(previous.weightKg, weightUnit)}`
+              : "此测量时间之前还没有体重记录。"}
+          </Text>
+          <Text style={st.detail}>
+            {validHeight ? `按资料身高 ${height} cm 计算 BMI${health.age.adultApplicable ? "。" : "，需分龄解读。"}` : "在资料中填写有效身高后显示 BMI。"}
+          </Text>
         </View>
-        <Text testID="weight-previous-measurement" style={st.detail}>
-          {!Number.isFinite(timestamp) ? "填写有效测量时间后比较。" : previous
-            ? `上次：${recordDate(previous)} ${timeLabel(previous.occurredAt)} · ${formatWeight(previous.weightKg, weightUnit)}`
-            : "此测量时间之前还没有体重记录。"}
-        </Text>
-        <Text style={st.detail}>
-          {validHeight ? `按资料身高 ${height} cm 计算 BMI${health.age.adultApplicable ? "。" : "，需分龄解读。"}` : "在资料中填写有效身高后显示 BMI。"}
-        </Text>
-      </View>
+      </Card>
       <DateTimeField
         label="测量时间（YYYY-MM-DD HH:mm）"
         pickerLabel="选择测量时间"
+        tone="weight"
         value={form.at}
         onChangeText={(at) => update({ at })}
         disabled={disabled}
@@ -194,17 +198,17 @@ export function WeightForm({
   );
 }
 
-const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
-  preview: { backgroundColor: color.sunken, borderRadius: radius.block, borderWidth: 1, borderColor: color.line, borderTopWidth: 3, borderTopColor: color.ink, padding: space.lg, marginBottom: space.xl },
-  cap: { ...type.cap },
+const createStyles = ({ moduleTone, type }: ThemeTokens) => StyleSheet.create({
+  preview: { backgroundColor: moduleTone.weight.tint, marginBottom: space.xl },
+  heading: { ...type.heading, color: moduleTone.weight.text },
   readings: { flexDirection: "row", flexWrap: "wrap", gap: space.lg, marginTop: space.md },
   reading: { flexGrow: 1, flexBasis: 120, minWidth: 0 },
-  label: { color: color.inkSoft, fontSize: 12, lineHeight: 18, fontWeight: "700" },
-  value: { ...type.mono, color: color.ink, fontSize: 22, lineHeight: 30, fontWeight: "800", marginTop: space.xs },
-  detail: { color: color.inkSoft, fontSize: 12, lineHeight: 18, marginTop: space.sm },
-  unitChoices: { flexDirection: "row", gap: 3 },
-  unitChoice: { minWidth: 28, minHeight: 27, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: color.lineStrong, borderRadius: 999, backgroundColor: color.surface },
-  unitChoiceOn: { backgroundColor: color.ink, borderColor: color.ink },
-  unitChoiceText: { color: color.inkSoft, fontSize: 9.5, fontWeight: "700" },
-  unitChoiceTextOn: { color: color.onInk },
+  label: { ...type.small, fontWeight: "700" },
+  value: { ...type.title, ...type.numeric, marginTop: space.xs },
+  detail: { ...type.small, ...type.numeric, marginTop: space.sm },
+  unitChoices: { flexDirection: "row", gap: space.xs, padding: 3, borderRadius: radius.pill, backgroundColor: moduleTone.weight.tint },
+  unitChoice: { minWidth: 34, minHeight: 28, paddingHorizontal: space.sm, alignItems: "center", justifyContent: "center", borderRadius: radius.pill },
+  unitChoiceOn: { backgroundColor: moduleTone.weight.hue },
+  unitChoiceText: { ...type.small, color: moduleTone.weight.text, fontWeight: "700" },
+  unitChoiceTextOn: { color: moduleTone.weight.onHue },
 });

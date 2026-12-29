@@ -8,7 +8,7 @@ import { AiProviderError, isValidReasoningEffort, normalizeConnection, type AiCo
 import { AI_PROVIDER_PRESETS, DEFAULT_AI_URL_PLACEHOLDER, matchAiProviderPreset } from "../ai-presets";
 import { formatWeightNumber, weightUnitBounds, weightUnitLabel, weightUnitToKg, type WeightDisplayUnit } from "../weight-unit";
 import { type FormSession, useFormSession } from "./useFormDraft";
-import { Banner, Choice, Field, Legend, Note, Sheet, SmallButton, useBaseStyles } from "./components";
+import { Banner, Card, Choice, Field, Note, Sheet, SmallButton, useBaseStyles } from "./components";
 import { confirmAction, errorText } from "./format";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
@@ -162,10 +162,7 @@ export function AiSettingsForm({ initial, loadError, session, onClose, onSave, o
       {Boolean(error) && <Banner text={error} danger onClose={() => setError("")} />}
       {Boolean(loadError) && <Note icon="alert-circle-outline" text="已保存的 AI 配置读取失败，原存储仍保留。重新填写并保存会替换 AI 配置，也可仅删除 AI 配置后重设；身高体重和健康记录会保留。" />}
       <Note icon="shield-checkmark-outline" text={`照片与记录发送至所选服务，API 费用由该服务收取。Key 不包含在健康数据备份中。${Platform.OS === "web" ? "\n配置保存在此浏览器的本机存储，刷新或重开同一地址可恢复。" : ""}`} />
-      <View style={st.step}>
-        <Text style={st.stepNo}>1</Text>
-        <Text style={st.stepTitle}>连接服务</Text>
-      </View>
+      <Text accessibilityRole="header" style={st.groupTitle}>连接服务</Text>
       <View style={st.presetList} accessibilityRole="radiogroup" accessibilityLabel="AI 服务商预设">
         {AI_PROVIDER_PRESETS.map((preset) => <Pressable key={preset.id} testID={`ai-preset-${preset.id}`}
           accessibilityRole="radio" accessibilityLabel={preset.label} aria-checked={activePresetId === preset.id}
@@ -188,17 +185,17 @@ export function AiSettingsForm({ initial, loadError, session, onClose, onSave, o
         <Note text={selectedPreset.webNote} />
       )}
       <View style={base.field}>
-        <Text style={base.fieldLabel}>API 地址</Text>
-        <TextInput accessibilityLabel="API 地址" style={base.input} value={baseUrl}
+        <Text style={st.fieldLabel}>API 地址</Text>
+        <TextInput accessibilityLabel="API 地址" style={[base.input, st.inputText]} value={baseUrl}
           onChangeText={(value) => changed(() => setBaseUrl(value))} placeholder={DEFAULT_AI_URL_PLACEHOLDER}
           placeholderTextColor={color.inkFaint}
           keyboardAppearance={scheme}
           keyboardType="url" autoCapitalize="none" autoCorrect={false} editable={lifecycle.isIdle()} />
       </View>
       <View style={base.field}>
-        <Text style={base.fieldLabel}>API Key</Text>
+        <Text style={st.fieldLabel}>API Key</Text>
         <View style={st.keyRow}>
-          <TextInput accessibilityLabel="API Key" style={[base.input, { flex: 1, minWidth: 0 }]} value={apiKey}
+          <TextInput accessibilityLabel="API Key" style={[base.input, st.inputText, st.keyInput]} value={apiKey}
             keyboardAppearance={scheme}
             onChangeText={(value) => changed(() => setApiKey(value))} secureTextEntry={!showKey}
             autoCapitalize="none" autoCorrect={false} autoComplete="off" editable={lifecycle.isIdle()} />
@@ -225,10 +222,7 @@ export function AiSettingsForm({ initial, loadError, session, onClose, onSave, o
           choices={[["responses", "Responses"], ["chat_completions", "Chat Completions"]]}
           onChange={(value) => changed(() => setProtocol(value))} />
       </View>}
-      <View style={st.step}>
-        <Text style={st.stepNo}>2</Text>
-        <Text style={st.stepTitle}>选择模型</Text>
-      </View>
+      <Text accessibilityRole="header" style={st.groupTitle}>选择模型</Text>
       <SmallButton icon={query === "models" || query === "detail" ? "close-outline" : "refresh-outline"}
         label={query === "models" || query === "detail" ? "取消获取" : "获取模型列表"}
         onPress={() => query === "models" || query === "detail" ? cancelQuery() : void discover()}
@@ -237,60 +231,59 @@ export function AiSettingsForm({ initial, loadError, session, onClose, onSave, o
       {Boolean(query) && <Text style={st.status}>{query === "test" ? "正在测试所选模型…" : `正在获取${query === "models" ? "模型列表" : "模型能力"}…`}</Text>}
       {models.length > 0 && <>
         <Field label="筛选模型" value={search} onChangeText={setSearch} />
-        <Text style={base.fieldLabel}>模型</Text>
-        <ScrollView nestedScrollEnabled style={st.list}>
-          {visibleModels.map((item) => <Pressable key={item.id} accessibilityRole="radio" accessibilityLabel={`模型 ${item.id}`}
-            aria-checked={model === item.id}
-            accessibilityState={{ checked: model === item.id, disabled: !lifecycle.isIdle() }} disabled={!lifecycle.isIdle()}
-            onPress={() => void discover(item)} style={[st.option, model === item.id && st.optionOn]}>
-            <Ionicons name={model === item.id ? "radio-button-on" : "radio-button-off"} size={20} color={model === item.id ? color.pine : color.inkFaint} />
-            <View style={{ flex: 1, minWidth: 0 }}><Text style={st.optionText}>{item.id}</Text>
-              {item.label !== item.id && <Text style={type.small}>{item.label}</Text>}</View>
-          </Pressable>)}
-          {!visibleModels.length && <Text style={st.status}>没有匹配模型</Text>}
-        </ScrollView>
+        <Text style={st.fieldLabel}>模型</Text>
+        <Card padded={false} style={st.list}>
+          <ScrollView nestedScrollEnabled style={st.modelScroll}>
+            {visibleModels.map((item) => <Pressable key={item.id} accessibilityRole="radio" accessibilityLabel={`模型 ${item.id}`}
+              aria-checked={model === item.id}
+              accessibilityState={{ checked: model === item.id, disabled: !lifecycle.isIdle() }} disabled={!lifecycle.isIdle()}
+              onPress={() => void discover(item)} style={[st.option, model === item.id && st.optionOn]}>
+              <Ionicons name={model === item.id ? "radio-button-on" : "radio-button-off"} size={20} color={model === item.id ? color.primary : color.inkFaint} />
+              <View style={{ flex: 1, minWidth: 0 }}><Text style={st.optionText}>{item.id}</Text>
+                {item.label !== item.id && <Text style={type.small}>{item.label}</Text>}</View>
+            </Pressable>)}
+            {!visibleModels.length && <Text style={st.status}>没有匹配模型</Text>}
+          </ScrollView>
+        </Card>
       </>}
       {Boolean(model) && <View style={{ marginTop: space.md }}>
-        <Text style={base.fieldLabel}>已选模型</Text><Text style={[st.optionText, st.chosen]}>{model}</Text>
+        <Text style={st.fieldLabel}>已选模型</Text><Text style={st.chosen}>{model}</Text>
         <SmallButton icon={query === "test" ? "close-outline" : "pulse-outline"}
           label={query === "test" ? "取消测试" : "测试连接"}
           disabled={!lifecycle.isIdle() || !baseUrl.trim() || !apiKey.trim() || !isValidReasoningEffort(effort)}
           onPress={() => query === "test" ? cancelQuery() : void testConnection()} />
-        <Text style={[type.small, { color: color.inkSoft, marginTop: space.xs, marginBottom: space.sm }]}>发送一条简短请求验证当前地址、Key、模型和协议；服务商可能收取少量费用。</Text>
+        <Text style={st.connectionHint}>发送一条简短请求验证当前地址、Key、模型和协议；服务商可能收取少量费用。</Text>
         {advancedOpen && <View testID="ai-advanced-effort">
-        <View style={st.step}>
-          <Text style={st.stepNo}>3</Text>
-          <Text style={st.stepTitle}>推理强度</Text>
-        </View>
-        {!selected && <Text style={st.status}>{initial?.reasoningEffort || "服务默认"}（已保存；能力尚未刷新）</Text>}
-        {selected?.reasoningSource === "upstream" && <Text style={st.status}>下列强度来自上游模型信息，也可自定义填写。</Text>}
-        <View style={[st.list, st.effortList]}>{["", ...(selected?.reasoningEfforts ?? [])].map((item) => {
-          const checked = !isCustom && effort === item;
-          return <Pressable key={item} accessibilityRole="radio" aria-checked={checked}
-            accessibilityLabel={`推理强度 ${item || "服务默认"}`} accessibilityState={{ checked, disabled: !lifecycle.isIdle() }}
-            disabled={!lifecycle.isIdle()}
-            onPress={() => { if (lifecycle.isIdle()) { setEffort(item); setCustomMode(false); } }} style={[st.option, checked && st.optionOn]}>
-            <Ionicons name={checked ? "radio-button-on" : "radio-button-off"} size={20} color={checked ? color.pine : color.inkFaint} />
-            <Text style={st.optionText}>{item || "服务默认"}</Text>
-          </Pressable>;
-        })}
-          <Pressable accessibilityRole="radio" accessibilityLabel="推理强度 自定义" aria-checked={isCustom}
-            accessibilityState={{ checked: isCustom, disabled: !lifecycle.isIdle() }} disabled={!lifecycle.isIdle()}
-            onPress={() => { if (lifecycle.isIdle()) setCustomMode(true); }} style={[st.option, isCustom && st.optionOn]}>
-            <Ionicons name={isCustom ? "radio-button-on" : "radio-button-off"} size={20} color={isCustom ? color.pine : color.inkFaint} />
-            <Text style={st.optionText}>自定义</Text>
-          </Pressable>
-        </View>
-        {isCustom && <View style={base.field}>
-          <Text style={base.fieldLabel}>自定义推理强度</Text>
-          <TextInput accessibilityLabel="自定义推理强度" style={[base.input, !validEffort && st.invalidInput]} value={effort}
-            keyboardAppearance={scheme}
-            onChangeText={(value) => { if (lifecycle.isIdle()) { setEffort(value); setCustomMode(true); } }}
-            placeholder="填写服务商支持的值；留空使用默认" placeholderTextColor={color.inkFaint}
-            autoCapitalize="none" autoCorrect={false} spellCheck={false} editable={lifecycle.isIdle()} />
-          <Text style={st.effortHelp}>按服务商文档填写，原样发送；支持情况以服务商为准。留空使用服务默认，不发送强度参数。最多 64 位，仅支持英文字母、数字和 . _ -。</Text>
-          {!validEffort && <Text accessibilityRole="alert" style={st.effortError}>推理强度最多 64 位，只能包含英文字母、数字、.、_ 或 -，请修改后保存。</Text>}
-        </View>}
+          <Text accessibilityRole="header" style={st.groupTitle}>推理强度</Text>
+          {!selected && <Text style={st.status}>{initial?.reasoningEffort || "服务默认"}（已保存；能力尚未刷新）</Text>}
+          {selected?.reasoningSource === "upstream" && <Text style={st.status}>下列强度来自上游模型信息，也可自定义填写。</Text>}
+          <Card padded={false} style={st.list}>{["", ...(selected?.reasoningEfforts ?? [])].map((item) => {
+            const checked = !isCustom && effort === item;
+            return <Pressable key={item} accessibilityRole="radio" aria-checked={checked}
+              accessibilityLabel={`推理强度 ${item || "服务默认"}`} accessibilityState={{ checked, disabled: !lifecycle.isIdle() }}
+              disabled={!lifecycle.isIdle()}
+              onPress={() => { if (lifecycle.isIdle()) { setEffort(item); setCustomMode(false); } }} style={[st.option, checked && st.optionOn]}>
+              <Ionicons name={checked ? "radio-button-on" : "radio-button-off"} size={20} color={checked ? color.primary : color.inkFaint} />
+              <Text style={st.optionText}>{item || "服务默认"}</Text>
+            </Pressable>;
+          })}
+            <Pressable accessibilityRole="radio" accessibilityLabel="推理强度 自定义" aria-checked={isCustom}
+              accessibilityState={{ checked: isCustom, disabled: !lifecycle.isIdle() }} disabled={!lifecycle.isIdle()}
+              onPress={() => { if (lifecycle.isIdle()) setCustomMode(true); }} style={[st.option, isCustom && st.optionOn]}>
+              <Ionicons name={isCustom ? "radio-button-on" : "radio-button-off"} size={20} color={isCustom ? color.primary : color.inkFaint} />
+              <Text style={st.optionText}>自定义</Text>
+            </Pressable>
+          </Card>
+          {isCustom && <View style={base.field}>
+            <Text style={st.fieldLabel}>自定义推理强度</Text>
+            <TextInput accessibilityLabel="自定义推理强度" style={[base.input, st.inputText, !validEffort && st.invalidInput]} value={effort}
+              keyboardAppearance={scheme}
+              onChangeText={(value) => { if (lifecycle.isIdle()) { setEffort(value); setCustomMode(true); } }}
+              placeholder="填写服务商支持的值；留空使用默认" placeholderTextColor={color.inkFaint}
+              autoCapitalize="none" autoCorrect={false} spellCheck={false} editable={lifecycle.isIdle()} />
+            <Text style={st.effortHelp}>按服务商文档填写，原样发送；支持情况以服务商为准。留空使用服务默认，不发送强度参数。最多 64 位，仅支持英文字母、数字和 . _ -。</Text>
+            {!validEffort && <Text accessibilityRole="alert" style={st.effortError}>推理强度最多 64 位，只能包含英文字母、数字、.、_ 或 -，请修改后保存。</Text>}
+          </View>}
         </View>}
       </View>}
       {Boolean(initial || loadError) && <View style={{ marginTop: space.xl }}><SmallButton icon="trash-outline" label="删除 AI 配置" danger
@@ -401,7 +394,7 @@ export function ProfileForm({
             if (lifecycle.isIdle()) setGoal(value);
           }}
         />
-        <Legend text="身体资料（全部可选）" />
+        <Text accessibilityRole="header" style={st.groupTitle}>身体资料（全部可选）</Text>
         <Text style={st.intro}>年龄用于选择适用的参考，资料不填也可记录。</Text>
         <Choice
           label="性别（可选）"
@@ -450,7 +443,7 @@ export function ProfileForm({
           />
         </View>
         <ProfileHealthPanel profile={preview} />
-        <Legend text="每日热量目标" />
+        <Text accessibilityRole="header" style={st.groupTitle}>每日热量目标</Text>
         <View style={st.calorieActions}>
           <SmallButton icon="refresh-outline" label="使用推荐" disabled={!lifecycle.isIdle() || calorieMode === "recommended"}
             onPress={() => { if (lifecycle.isIdle()) setCalorieMode("recommended"); }} />
@@ -482,43 +475,39 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   ageError: { ...type.small, color: color.danger, marginBottom: space.md },
   two: { flexDirection: "row", gap: space.md },
   calorieActions: { flexDirection: "row", flexWrap: "wrap", gap: space.sm, marginBottom: space.sm },
-  step: { flexDirection: "row", alignItems: "center", gap: space.sm, marginTop: space.md, marginBottom: space.md },
-  stepNo: {
-    width: 22, height: 22, borderRadius: 6, backgroundColor: color.ink, color: color.paper,
-    textAlign: "center", lineHeight: 22, fontSize: 11, fontWeight: "800", overflow: "hidden", ...type.mono,
-  },
-  stepTitle: { ...type.heading },
+  groupTitle: { ...type.heading, marginTop: space.md, marginBottom: space.md },
+  fieldLabel: { ...type.label, marginBottom: space.sm },
+  inputText: { ...type.body, fontSize: type.heading.fontSize },
   keyRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
-  eye: { width: 48, height: 48, alignItems: "center", justifyContent: "center", borderRadius: radius.input, backgroundColor: color.surface, borderWidth: 1, borderColor: color.line },
+  keyInput: { flex: 1 },
+  eye: { width: 48, height: 48, alignItems: "center", justifyContent: "center", borderRadius: radius.input, backgroundColor: color.surface, borderWidth: 1, borderColor: color.inputBorder },
   status: { ...type.bodySoft, marginBottom: space.md },
-  list: {
-    maxHeight: 280, borderRadius: radius.block, backgroundColor: color.surface, marginBottom: space.lg,
-    borderWidth: 1, borderColor: color.line,
-  },
-  effortList: { maxHeight: undefined },
-  effortHelp: { ...type.small, color: color.inkSoft, marginTop: space.sm },
+  list: { marginBottom: space.lg, overflow: "hidden" },
+  modelScroll: { maxHeight: 280, backgroundColor: "transparent" },
+  connectionHint: { ...type.small, marginTop: space.xs, marginBottom: space.sm },
+  effortHelp: { ...type.small, marginTop: space.sm },
   effortError: { ...type.small, color: color.danger, marginTop: space.sm },
   invalidInput: { borderColor: color.danger },
   option: {
     flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.md, minHeight: 50,
     borderBottomWidth: 1, borderColor: color.line,
   },
-  optionOn: { backgroundColor: color.sunken },
+  optionOn: { backgroundColor: color.primaryContainer },
   optionText: { ...type.body, flexShrink: 1 },
-  chosen: { fontWeight: "700", marginBottom: space.sm },
+  chosen: { ...type.label, marginBottom: space.sm },
   presetList: { flexDirection: "row", flexWrap: "wrap", gap: space.xs, marginBottom: space.xs },
   preset: { borderRadius: radius.pill, borderWidth: 1, borderColor: color.lineStrong, backgroundColor: color.surface, paddingHorizontal: space.md, minHeight: 34, flexDirection: "row", gap: space.xs, alignItems: "center", justifyContent: "center" },
-  presetOn: { backgroundColor: color.ink, borderColor: color.ink },
-  presetText: { ...type.small, fontSize: 11.5, color: color.inkSoft, fontWeight: "700" },
-  presetTextOn: { color: color.onInk },
-  presetBadge: { ...type.small, fontSize: 10, color: color.inkSoft, backgroundColor: color.sunken, borderRadius: radius.pill, paddingHorizontal: space.xs },
-  presetHint: { ...type.small, color: color.inkSoft, marginBottom: space.md },
-  advancedToggle: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 50, paddingHorizontal: space.md, borderRadius: radius.block, borderWidth: 1, borderColor: color.line, backgroundColor: color.softSurface, marginTop: space.sm, marginBottom: space.sm },
-  advancedTitle: { ...type.label, fontSize: 12.5 },
+  presetOn: { backgroundColor: color.primary, borderColor: color.primary },
+  presetText: { ...type.small, fontWeight: "700" },
+  presetTextOn: { color: color.onPrimary },
+  presetBadge: { ...type.small, backgroundColor: color.sunken, borderRadius: radius.pill, paddingHorizontal: space.xs },
+  presetHint: { ...type.small, marginBottom: space.md },
+  advancedToggle: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 50, padding: space.md, borderRadius: radius.inner, backgroundColor: color.softSurface, marginVertical: space.sm },
+  advancedTitle: { ...type.label },
   advancedSummary: { ...type.small, marginTop: 1 },
   weightUnitChoices: { flexDirection: "row", gap: 3 },
   weightUnitChoice: { minWidth: 28, minHeight: 27, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: color.lineStrong, borderRadius: radius.pill, backgroundColor: color.surface },
-  weightUnitChoiceOn: { backgroundColor: color.ink, borderColor: color.ink },
-  weightUnitChoiceText: { ...type.small, fontSize: 9.5, color: color.inkSoft, fontWeight: "700" },
-  weightUnitChoiceTextOn: { color: color.onInk },
+  weightUnitChoiceOn: { backgroundColor: color.primary, borderColor: color.primary },
+  weightUnitChoiceText: { ...type.small, fontWeight: "700" },
+  weightUnitChoiceTextOn: { color: color.onPrimary },
 });

@@ -54,6 +54,7 @@
 !/src/appearance-store.ts
 !/src/appearance.ts
 !/src/backup.ts
+!/src/calorie-status.ts
 !/src/demo-data.ts
 !/src/domain.ts
 !/src/local-store.ts
@@ -104,6 +105,8 @@
 !/src/ui/theme.ts
 !/src/ui/toast.tsx
 !/src/ui/today.tsx
+!/src/ui/training-exercise-card.tsx
+!/src/ui/training-form-state.ts
 !/src/ui/training-form.tsx
 !/src/ui/trends-data.ts
 !/src/ui/trends.tsx

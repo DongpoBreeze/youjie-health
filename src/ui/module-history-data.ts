@@ -21,7 +21,6 @@ export const NUTRIENTS = ['calories', 'protein', 'carbs', 'fat'] as const;
 const KG_PER_LB = 0.45359237;
 
 export const exerciseNameKey = (name: string) => name.trim().toLocaleLowerCase();
-export const nutrientMidpoint = (range: NutrientRange) => (range.min + range.max) / 2;
 export const validNutrientRange = (value: NutrientRange | null | undefined): value is NutrientRange =>
   Boolean(value && Number.isFinite(value.min) && Number.isFinite(value.max) && value.min >= 0 && value.max >= value.min);
 
@@ -102,12 +101,14 @@ export function mealHistoryStats(meals: readonly MealRecord[]) {
   const dates = new Set<string>();
   const nutrientDays = Object.fromEntries(NUTRIENTS.map((key) => [key, new Map<string, NutrientRange>()])) as Record<MealNutrient, Map<string, NutrientRange>>;
   let incompleteMeals = 0;
+  let caloriesIncomplete = false;
   for (const meal of meals) {
     const date = historyRecordDate(meal);
     const nutrition = historyMealNutrition(meal);
     if (nutrition.needsAttention) incompleteMeals++;
     if (!date) continue;
     dates.add(date);
+    if (!nutrition.hasCalories || nutrition.isIncomplete) caloriesIncomplete = true;
     for (const key of NUTRIENTS) {
       const value = nutrition[key];
       if (!value) continue;
@@ -120,7 +121,7 @@ export function mealHistoryStats(meals: readonly MealRecord[]) {
     const total = values.reduce((sum, value) => ({ min: sum.min + value.min, max: sum.max + value.max }), { min: 0, max: 0 });
     return [key, { days: values.length, range: values.length ? { min: total.min / values.length, max: total.max / values.length } : null }];
   })) as Record<MealNutrient, { days: number; range: NutrientRange | null }>;
-  return { days: dates.size, meals: meals.length, incompleteMeals, averages };
+  return { days: dates.size, meals: meals.length, incompleteMeals, caloriesIncomplete, averages };
 }
 
 export function mealHistoryPhotoUris(meal: MealRecord) {

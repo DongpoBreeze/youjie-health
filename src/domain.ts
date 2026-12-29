@@ -1,4 +1,5 @@
 import type { AppData, DailySummary, MealRecord, NutrientRange, NutrientRanges, SleepRecord, TrainingExercise, TrainingRecord, WeightRecord } from './types';
+import { evaluateCalorieTarget } from './calorie-status';
 import { latestWeightRecord, syncProfileWeight } from './weight-records';
 
 export function localDate(value: string | Date = new Date()): string {
@@ -359,14 +360,21 @@ export function todayFocusMessage(data: AppData, date = localDate()): string {
   if (nutrition.length && nutrition.every((status) => !status.hasAnyNutrient)) {
     return '补充本餐食用量或确认识别结果，即可实时查看今日热量与三大营养素。';
   }
-  const target = data.profile.calorieTarget;
-  if (target !== undefined && Number.isFinite(target) && target > 0) {
-    const min = nutrition.reduce((sum, status) => sum + (status.calories?.min ?? 0), 0);
-    // An uncertain range crossing the threshold isn't a definite overage.
-    if (min - target > target / 10) {
-      const max = nutrition.reduce((sum, status) => sum + (status.calories?.max ?? 0), 0);
-      return `今日已知热量已超出目标约 ${Math.round((min + max) / 2 - target)} kcal，下一餐可适当控制份量。`;
-    }
+  const known = nutrition.map((status) => status.calories).filter((range) => range !== null);
+  const partial = nutrition.filter((status) => status.isIncomplete);
+  const range = known.length ? {
+    min: known.reduce((sum, value) => sum + value.min, 0),
+    max: known.reduce((sum, value) => sum + value.max, 0),
+  } : null;
+  const target = data.profile.calorieTarget ?? null;
+  const calorieStatus = evaluateCalorieTarget(range, target, partial.length > 0 || known.length < nutrition.length);
+  let calorieFocus: string | undefined;
+  if (calorieStatus.state === 'over' && range && target !== null) {
+    const overage = range.min === range.max
+      ? (calorieStatus.overBy === 0 ? '已略微超出目标（不足 1 kcal）' : `已超出目标约 ${calorieStatus.overBy} kcal`)
+      : calorieStatus.deltaLabel;
+    calorieFocus = `今日已知热量${overage}，下一餐可适当控制份量。`;
+    if (range.min - target > target / 10) return calorieFocus;
   }
   const latestSleep = sleep.reduce<SleepRecord | undefined>((latest, record) =>
     !latest || Date.parse(record.wokeAt) > Date.parse(latest.wokeAt) ? record : latest, undefined);
@@ -375,13 +383,12 @@ export function todayFocusMessage(data: AppData, date = localDate()): string {
     if (hours < 6) return `本次估算睡眠偏短（${hours.toFixed(1)} 小时），今晚尽量提前安排休息。`;
   }
   if (nutrition.length && !sleep.length) return '补充睡眠记录，回顾休息是否充足。';
-  const partial = nutrition.filter((status) => status.isIncomplete);
   if (partial.length) {
     const reason = partial.every((status) => status.countedDishes > 0 && status.needsPortionInput)
       ? '尚未填写食用量' : '尚未填写食用量或缺少有效营养参考';
     return `有 ${partial.length} 餐部分菜品${reason}，补全后小计会更准确。`;
   }
-  return '根据身体感受安排饮食、活动与休息。';
+  return calorieFocus ?? '根据身体感受安排饮食、活动与休息。';
 }
 
 export function summaryMarkdown(data: AppData, date = localDate()): string {

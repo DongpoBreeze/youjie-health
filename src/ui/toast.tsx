@@ -1,9 +1,10 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
+import { useReducedMotion } from "./motion";
 
 export type ToastTone = "info" | "success" | "warning" | "danger";
 
@@ -37,15 +38,13 @@ export function Toast({
   const { color } = useTheme();
   const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
-  const entrance = useRef(new Animated.Value(0)).current;
+  const reduceMotion = useReducedMotion();
+  const [entrance] = useState(() => new Animated.Value(0));
   const dismissRef = useRef(onDismiss);
   dismissRef.current = onDismiss;
 
   useEffect(() => {
-    if (!message.trim()) {
-      entrance.setValue(0);
-      return;
-    }
+    if (reduceMotion || !message.trim()) return;
     entrance.setValue(0);
     const animation = Animated.spring(entrance, {
       toValue: 1,
@@ -55,7 +54,7 @@ export function Toast({
     });
     animation.start();
     return () => animation.stop();
-  }, [entrance, message]);
+  }, [entrance, message, reduceMotion]);
 
   useEffect(() => {
     if (!message.trim() || durationMs === undefined || !Number.isFinite(durationMs) || durationMs <= 0) return;
@@ -65,10 +64,10 @@ export function Toast({
 
   if (!message.trim()) return null;
 
-  const toneColor = tone === "success" ? color.trainingText
+  const toneColor = tone === "success" ? color.success
     : tone === "warning" ? color.mealText
       : tone === "danger" ? color.danger : color.pine;
-  const toneTint = tone === "success" ? color.trainingTint
+  const toneTint = tone === "success" ? color.successTint
     : tone === "warning" ? color.mealTint
       : tone === "danger" ? color.dangerTint : color.pineTint;
 
@@ -80,10 +79,12 @@ export function Toast({
         accessibilityLiveRegion="polite"
         style={[
           styles.card,
-          { borderColor: toneTint, opacity: entrance, transform: [{ translateY: entrance.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) }] },
+          !reduceMotion && { opacity: entrance, transform: [{ translateY: entrance.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) }] },
         ]}
       >
-        <Ionicons name={TONE_ICON[tone]} size={21} color={toneColor} />
+        <View style={[styles.toneIcon, { backgroundColor: toneTint }]}>
+          <Ionicons name={TONE_ICON[tone]} size={21} color={toneColor} />
+        </View>
         <Text style={styles.message}>{message}</Text>
         {actionLabel && onAction ? (
           <Pressable
@@ -133,10 +134,16 @@ function createStyles({ color, shadow }: ThemeTokens) {
       gap: space.sm,
       paddingVertical: 10,
       paddingHorizontal: space.md,
-      backgroundColor: color.surface,
-      borderWidth: 1,
-      borderRadius: radius.block,
+      backgroundColor: color.raised,
+      borderRadius: radius.card,
       ...shadow.card,
+    },
+    toneIcon: {
+      width: 36,
+      height: 36,
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: radius.inner,
     },
     message: {
       flex: 1,

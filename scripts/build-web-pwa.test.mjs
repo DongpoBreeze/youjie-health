@@ -23,6 +23,8 @@ test('rewriteHtmlForPwa and rewriteBundleAssetPaths support both root and subpat
   const pagesHtml = rewriteHtmlForPwa(rawHtml, '/youjie-health');
   assert.match(pagesHtml, /<html lang="zh-CN">/);
   assert.match(pagesHtml, /name="youjie-pwa" content="enabled"/);
+  assert.match(pagesHtml, /name="theme-color" content="#F4F5F1" media="\(prefers-color-scheme: light\)"/);
+  assert.match(pagesHtml, /name="theme-color" content="#101311" media="\(prefers-color-scheme: dark\)"/);
   assert.match(pagesHtml, /rel="manifest" href="\.\/manifest\.webmanifest"/);
   assert.match(pagesHtml, /src="\/youjie-health\/_expo\/static\/js\/web\/app\.js"/);
   assert.match(pagesHtml, /href="\/youjie-health\/favicon\.ico"/);
@@ -66,7 +68,10 @@ test('finalizeWebPwaDist emits manifest, SW, icons, .nojekyll, 404.html and bloc
 
   const manifest = JSON.parse(await fs.readFile(path.join(dist, 'manifest.webmanifest'), 'utf8'));
   assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.orientation, 'any');
   assert.equal(manifest.start_url, './');
+  assert.equal(manifest.theme_color, '#F4F5F1');
+  assert.equal(manifest.background_color, '#F4F5F1');
   assert.equal(manifest.icons.length, 3);
   assert.equal(manifest.name, JSON.parse(buildManifestJson()).name);
 

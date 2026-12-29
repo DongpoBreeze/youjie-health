@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { nutritionInput } from './helpers/meal-nutrition';
+import { ensureDishReferenceExpanded } from './helpers/meal-review-expand';
 import { readFile } from 'node:fs/promises';
 import { parseBackupArchive } from '../src/backup';
 import { configureMockAi, fulfillProviderResponse, installMockAiProvider } from './helpers/mock-ai-provider';
@@ -7,11 +8,11 @@ import { configureMockAi, fulfillProviderResponse, installMockAiProvider } from 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a90sAAAAASUVORK5CYII=', 'base64');
 const wire = {
   components: [
-    { label: '米饭', cookingMethod: '蒸煮', confidence: 0.95, nutritionEstimate: {
+    { label: '米饭', cookingMethod: '蒸煮', confidence: 0.95, recommendedShare: 0.5, nutritionEstimate: {
       method: 'typical_recipe', per100g: { calories: { min: 130, max: 150 }, protein: { min: 2, max: 3 }, carbs: { min: 28, max: 33 }, fat: { min: 0.3, max: 1 } },
       recipeBasis: '按熟米饭的典型含水量估计可食用成品。', assumptions: ['未额外加油。'], confidence: 0.8,
     }, uncertainty: [] },
-    { label: '红色饮品', cookingMethod: null, confidence: 0.4, nutritionEstimate: null, uncertainty: ['饮品种类和糖量无法确认。'] },
+    { label: '红色饮品', cookingMethod: null, confidence: 0.4, recommendedShare: 0.5, nutritionEstimate: null, uncertainty: ['饮品种类和糖量无法确认。'] },
   ], uncertainty: ['照片边缘部分遮挡。'],
 };
 
@@ -23,21 +24,27 @@ test('生产餐食入口在识别页本地计算数量，确认后回填精简�
   await page.goto('/');
   await configureMockAi(page);
   await page.getByText('记饮食', { exact: true }).click();
+  await page.getByRole('button', { name: '午餐', exact: true }).click();
   await page.getByLabel('食物名称', { exact: true }).fill('用户提供的米饭');
   await expect(page.getByLabel('份量或参考物（可选）', { exact: true })).toHaveCount(0);
   await page.getByLabel('备注（可选）', { exact: true }).fill('蒸熟');
   const picker = page.waitForEvent('filechooser');
   await page.getByText('选择照片', { exact: true }).click();
   await (await picker).setFiles({ name: 'frontend.png', mimeType: 'image/png', buffer: png });
+  await page.getByTestId('meal-analyze-now').click();
   await expect(page.getByText('照片识别完成，请核对。', { exact: true })).toBeVisible();
   await expect(page.getByTestId('ai-meal-review')).toBeVisible();
   await expect(page.getByLabel('食物名称', { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('review-dish-1-toggle-reference')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('review-dish-2-toggle-reference')).toHaveAttribute('aria-expanded', 'true');
+  await ensureDishReferenceExpanded(page, 1);
   await expect(page.getByLabel('菜品 1 每100g热量下限', { exact: true })).toHaveValue('130');
   await expect(page.getByLabel('菜品 1 每100g热量上限', { exact: true })).toHaveValue('150');
+  await ensureDishReferenceExpanded(page, 2);
   await expect(page.getByLabel('菜品 2 每100g热量下限', { exact: true })).toHaveValue('');
   const newMealQuantity = page.getByLabel('菜品 1 食用量', { exact: true });
   await newMealQuantity.fill('250');
-  await expect(page.getByTestId('ai-meal-review').getByText(/325～375/)).toBeVisible();
+  await expect(page.getByTestId('review-nutrition-preview')).toContainText('热量 约 325～375 kcal');
   await newMealQuantity.fill('');
   await page.getByRole('button', { name: '确认填入', exact: true }).click();
   await expect(page.getByTestId('ai-meal-review')).toHaveCount(0);
@@ -55,7 +62,7 @@ test('生产餐食入口在识别页本地计算数量，确认后回填精简�
     expect(request.body?.instructions).toContain('只返回严格JSON：{components:');
     expect(request.body?.instructions).not.toContain('foodId');
     expect(request.body).toMatchObject({ model: 'mock-model', reasoning: { effort: 'high' }, max_output_tokens: 8192, stream: true });
-    expect(request.record?.data).toEqual({ foodName: '用户提供的米饭', note: '蒸熟', dishCorrections: [], photoRoles: ['before'] });
+    expect(request.record?.data).toEqual({ foodName: '用户提供的米饭', mealType: '午餐', note: '蒸熟', dishCorrections: [], photoRoles: ['before'] });
   }
   expect(requests[1].record?.reviewContext?.stage).toBe('crop_review');
   expect(requests[1].record?.reviewContext?.previousAnalysis).toEqual(wire);
@@ -114,24 +121,28 @@ test('新餐食估计数量可清空并切换家用份数，多道菜连续输�
   await page.goto('/');
   await configureMockAi(page);
   await page.getByText('记饮食', { exact: true }).click();
+  await page.getByRole('button', { name: '午餐', exact: true }).click();
   const picker = page.waitForEvent('filechooser');
   await page.getByText('选择照片', { exact: true }).click();
   await (await picker).setFiles({ name: 'quantity.png', mimeType: 'image/png', buffer: png });
+  await page.getByTestId('meal-analyze-now').click();
   await expect(page.getByText('照片识别完成，请核对。', { exact: true })).toBeVisible();
   await expect(page.getByTestId('ai-meal-review')).toBeVisible();
   await page.getByLabel('菜品 2 食用量', { exact: true }).fill('');
   await page.getByRole('button', { name: '家用份数', exact: true }).click();
   await expect(page.getByLabel('菜品 1 食用份数', { exact: true })).toHaveValue('');
   await page.getByLabel('菜品 1 食用份数', { exact: true }).fill('0.5');
-  await expect(page.getByText(/热量 约 62～73 kcal/)).toBeVisible();
+  await expect(page.getByTestId('review-nutrition-preview')).toContainText('热量 约 62～73 kcal');
   await page.getByRole('button', { name: '克（g）', exact: true }).click();
   const firstQuantity = page.getByLabel('菜品 1 食用量', { exact: true });
   const secondQuantity = page.getByLabel('菜品 2 食用量', { exact: true });
   await expect(firstQuantity).toHaveValue('');
-  await expect(page.getByText(/热量 — · 蛋白质 — · 碳水 — · 脂肪 —/)).toBeVisible();
+  const total = page.getByTestId('review-nutrition-preview');
+  await expect(total).toBeInViewport();
+  for (const label of ['热量', '蛋白质', '碳水', '脂肪']) await expect(total).toContainText(`${label} —`);
   await firstQuantity.fill('-1');
   await page.getByRole('button', { name: '确认填入', exact: true }).click();
-  await expect(page.getByText('实际食用数量请填写大于 0 且不超过 100000 的完整数字，或留空。', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('review-dish-1-preview')).toContainText('实际食用数量请填写大于 0 且不超过 100000 的完整数字，或留空。');
   await firstQuantity.fill('100');
   await secondQuantity.fill('200');
   await page.getByRole('button', { name: '确认填入', exact: true }).click();

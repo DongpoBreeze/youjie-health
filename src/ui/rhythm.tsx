@@ -81,7 +81,7 @@ export function RhythmMatrix({ marks, now, compact = false, selectedHour = null,
       <View style={st.axis}>
         {["00", "06", "12", "18", "23"].map((label) => <Text key={label} style={st.axisText}>{label}</Text>)}
       </View>
-      <Text testID="rhythm-now" style={st.srOnly}>NOW {clock}</Text>
+      <Text testID="rhythm-now" style={st.srOnly}>现在 {clock}</Text>
     </View>
   );
 }
@@ -91,17 +91,17 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   matrix: { flexDirection: "row", gap: 3 },
   col: { flex: 1, minWidth: 0, position: "relative" },
   dimmed: { opacity: 0.28 },
-  slot: { flex: 1, borderRadius: 3, backgroundColor: color.slot, overflow: "hidden", gap: 1.5 },
-  past: { backgroundColor: color.slotPast },
+  slot: { flex: 1, borderRadius: 5, backgroundColor: color.sunken, overflow: "hidden", gap: 1.5 },
+  past: { backgroundColor: color.empty },
   future: { opacity: 0.45 },
   seg: { flex: 1, opacity: 0.55 },
-  ring: { position: "absolute", top: -1.5, bottom: -1.5, left: -1.5, right: -1.5, borderWidth: 1.5, borderRadius: 4.5 },
+  ring: { position: "absolute", top: -1.5, bottom: -1.5, left: -1.5, right: -1.5, borderWidth: 1.5, borderRadius: 6.5 },
   triangle: {
     position: "absolute", top: -9, left: "50%", marginLeft: -4, width: 0, height: 0,
     borderLeftWidth: 4, borderRightWidth: 4, borderTopWidth: 5,
     borderLeftColor: "transparent", borderRightColor: "transparent", borderTopColor: color.now,
   },
   axis: { flexDirection: "row", justifyContent: "space-between", marginTop: 6 },
-  axisText: { fontSize: 9.5, lineHeight: 12, color: color.inkFaint, ...type.mono },
+  axisText: { ...type.axis },
   srOnly: { position: "absolute", width: 1, height: 1, overflow: "hidden", opacity: 0 },
 });

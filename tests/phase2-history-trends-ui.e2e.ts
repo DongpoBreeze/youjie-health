@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { join } from 'node:path';
 import { createBackupArchive } from '../src/backup';
 import { emptyData, type AppData, type MealRecord, type SleepRecord, type TrainingRecord, type WeightRecord } from '../src/types';
 import { capturePortionErrors, importPortionBackup } from './helpers/meal-estimated-portion';
@@ -101,7 +102,8 @@ async function capture(page: Page, info: TestInfo, name: string, anchor: Locator
       opacity *= Number(getComputedStyle(current).opacity);
     return opacity;
   })).toBeGreaterThan(0.99);
-  await page.screenshot({ path: `artifacts/phase2-acceptance/screenshots/${info.project.name}-${name}.png`, animations: 'disabled' });
+  const directory = process.env.PHASE2_SCREENSHOT_DIR ?? 'artifacts/phase2-acceptance/screenshots';
+  await page.screenshot({ path: join(directory, `${info.project.name}-${name}.png`), animations: 'disabled' });
 }
 
 function luminance(value: string) {
@@ -114,6 +116,11 @@ function luminance(value: string) {
   return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
 }
 
+function contrast(first: string, second: string) {
+  const values = [luminance(first), luminance(second)].sort((a, b) => a - b);
+  return (values[1] + 0.05) / (values[0] + 0.05);
+}
+
 async function readable(text: Locator) {
   const { foreground, background } = await text.evaluate((node) => {
     const foreground = getComputedStyle(node).color;
@@ -123,21 +130,41 @@ async function readable(text: Locator) {
     }
     return { foreground, background: getComputedStyle(document.body).backgroundColor };
   });
-  const values = [luminance(foreground), luminance(background)].sort((a, b) => a - b);
-  expect((values[1] + 0.05) / (values[0] + 0.05)).toBeGreaterThanOrEqual(4.5);
+  expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5);
+}
+
+async function readableTargetMarker(page: Page) {
+  const color = (testID: string) => page.getByTestId(testID).evaluate((node) => getComputedStyle(node).backgroundColor);
+  const [marker, fill] = await Promise.all([color('today-target-marker'), color('today-target-progress-fill')]);
+  expect(contrast(marker, fill)).toBeGreaterThanOrEqual(3);
+}
+
+async function uncutLabel(text: Locator, fontSize: string) {
+  await expect(text).toHaveCSS('font-size', fontSize);
+  expect(await text.evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const bounds = node.getBoundingClientRect();
+    const content = range.getBoundingClientRect();
+    return range.getClientRects().length === 1 && content.left >= bounds.left - 1 && content.right <= bounds.right + 1
+      && content.top >= bounds.top - 1 && content.bottom <= bounds.bottom + 1;
+  })).toBe(true);
 }
 
 test('today target and all three module histories: navigation, range, search, pagination and action PR', async ({ page }, info) => {
   test.setTimeout(120_000);
+  if (info.project.name === 'mobile') await page.setViewportSize({ width: 360, height: 844 });
   const errors = await arrange(page, fixture(true));
   const mealKpi = page.getByTestId('today-kpi-meal');
-  await expect(mealKpi).toContainText('1 餐 · 估算');
-  await expect(mealKpi).toHaveAccessibleName('查看饮食历史');
+  await expect(page.getByTestId('today-nutrition')).toContainText('有营养估算 1 餐');
+  await expect(page.getByTestId('today-nutrition')).toContainText('kcal · 估算');
+  await expect(mealKpi).toHaveAccessibleName('查看饮食历史，今日约 2360 kcal');
   await expect(page.getByTestId('today-target-percent')).toHaveText('118%');
   await expect(page.getByTestId('today-target-delta')).toContainText(/超出.*360 kcal/);
   await expect(page.getByTestId('today-target-progress')).toHaveAttribute('aria-valuetext', /118%/);
-  await expect(page.getByTestId('today-target-progress-fill')).toHaveCSS('background-color', 'rgb(200, 55, 44)');
-  await expect(page.getByText('DAILY SUMMARY · 今日摘要', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('today-target-progress-fill')).toHaveCSS('background-color', 'rgb(168, 72, 23)');
+  await readableTargetMarker(page);
+  await expect(page.getByTestId('today-summary-title')).toHaveText('今日摘要');
   await noOverflow(page, mealKpi, page.getByTestId('today-nutrition'));
   await capture(page, info, 'today-light-target', mealKpi);
 
@@ -146,7 +173,18 @@ test('today target and all three module histories: navigation, range, search, pa
   await expect(mealHero).toBeVisible();
   await expect(page.getByTestId('history-meal-average-calories')).toContainText(/1[,.]?820/);
   await expect(page.getByTestId('history-meal-valid-days')).toContainText('2');
+  await expect(page.getByTestId('history-meal-target-comparison')).toHaveText('约 91%');
+  await expect(page.getByTestId('history-meal-target-bar')).toHaveAttribute('aria-valuetext', /占目标 91%，已知小计未超/);
+  await expect(page.getByTestId('history-meal-target-bar-fill')).toHaveCSS('background-color', 'rgb(184, 118, 26)');
+  const mealMethod = page.getByTestId('history-meal-method');
+  await expect(mealMethod).toHaveAttribute('aria-expanded', 'false');
+  await mealMethod.click();
+  await expect(mealMethod).toHaveAttribute('aria-expanded', 'true');
+  await expect(mealHero.getByText(/下界超过目标才计为超标/)).toBeInViewport();
+  await mealMethod.click();
+  await expect(mealMethod).toHaveAttribute('aria-expanded', 'false');
   await noOverflow(page, mealHero, page.getByTestId('history-meal-card-large-meal'));
+  await uncutLabel(mealHero.getByText('日均已记录热量', { exact: true }), '12px');
   await capture(page, info, 'history-meal-light', mealHero);
   const incomplete = page.getByTestId('history-meal-only-incomplete');
   await expect(incomplete).toContainText(/待补量/);
@@ -211,6 +249,21 @@ test('today target and all three module histories: navigation, range, search, pa
   await button(page, '全部记录').click();
   await expect(button(page, '筛选饮食')).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('meal history describes the daily average against target in both recent windows', async ({ page }) => {
+  const data = fixture();
+  data.meals = [meal('near-target', testDate, '接近目标餐', 1999.7), meal('older-meal', '2026-11-07', '较早的餐', 1600.3)];
+  await arrange(page, data);
+  await expect(page.getByTestId('today-target-delta')).toHaveText('接近目标');
+  await page.getByTestId('today-kpi-meal').click();
+  const hero = page.getByTestId('history-meal-hero');
+  const bar = page.getByTestId('history-meal-target-bar');
+  await expect(hero.getByText('日均接近目标', { exact: true })).toBeVisible();
+  await expect(bar).toHaveAttribute('aria-valuetext', /日均接近目标/);
+  await tab(page, '近 30 天').click();
+  await expect(hero.getByText('日均低于目标 200 kcal', { exact: true })).toBeVisible();
+  await expect(bar).toHaveAttribute('aria-valuetext', /日均低于目标 200 kcal/);
 });
 
 test('saving sleep and adding, editing, deleting weight refreshes today, trends and archive', async ({ page }, info) => {
@@ -278,7 +331,10 @@ test('saving sleep and adding, editing, deleting weight refreshes today, trends 
 
 test('trends switch real metrics and distinguish unknown from missing, in light and dark', async ({ page }, info) => {
   test.setTimeout(120_000);
-  const errors = await arrange(page);
+  if (info.project.name === 'mobile') await page.setViewportSize({ width: 360, height: 844 });
+  const data = fixture();
+  data.meals.push(meal('partial-meal', '2026-11-24', '未估算加餐'));
+  const errors = await arrange(page, data);
   await tab(page, '趋势').click();
   const food = page.getByTestId('trends-food');
   const training = page.getByTestId('trends-training');
@@ -295,6 +351,20 @@ test('trends switch real metrics and distinguish unknown from missing, in light 
   await expect(page.getByTestId('trends-food-chart-day-2026-11-25')).toHaveAccessibleName(/未记录$/);
   await expect(page.getByTestId('trends-food-chart-unknown-2026-11-25')).toHaveCount(0);
   await expect(page.getByTestId('trends-coverage-weight')).toHaveAccessibleName(/2\/7/);
+  const overDay = page.getByTestId('trends-food-chart-day-2026-11-30');
+  const partialDay = page.getByTestId('trends-food-chart-day-2026-11-24');
+  const daily = page.getByTestId('trends-food-chart-readout');
+  await uncutLabel(overDay.getByText('2360', { exact: true }), '12px');
+  await uncutLabel(overDay.getByText('11-30', { exact: true }), '11px');
+  await overDay.click();
+  await expect(overDay).toHaveAttribute('aria-pressed', 'true');
+  await expect(daily).toHaveText('2026-11-302360 kcal，超出目标');
+  await partialDay.click();
+  await expect(overDay).toHaveAttribute('aria-pressed', 'false');
+  await expect(daily).toHaveText('2026-11-241280 kcal，已知小计，数据不完整');
+  await partialDay.click();
+  await expect(partialDay).toHaveAttribute('aria-pressed', 'false');
+  await expect(daily).toHaveCount(0);
   await capture(page, info, 'trends-energy-light', food, true);
   await page.getByTestId('trends-food-metric-protein').click();
   await expect(readout).toHaveText(/92\.0\s*g/);
@@ -324,9 +394,14 @@ test('trends switch real metrics and distinguish unknown from missing, in light 
   await expect(page.getByTestId('trends-weight-chart-point-weight-last')).toHaveAccessibleName(/69\.8/);
   await expect(page.getByTestId('trends-weight-chart-day-2026-11-25')).toHaveAccessibleName(/未记录/);
   await noOverflow(page, food, training, sleep, weightCard);
-  await button(page.getByTestId('trends-range'), '近 30 日').click();
+  const longerRange = page.getByTestId('trends-range-30');
+  await expect(longerRange).toHaveAccessibleName('近 30 日');
+  await longerRange.click();
+  await expect(longerRange).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('trends-food-samples')).toContainText('2/30');
   await noOverflow(page, food, training, sleep, weightCard);
+  await uncutLabel(overDay.getByText('30', { exact: true }), '11px');
+  await uncutLabel(page.getByTestId('trends-weight-chart').getByText('30', { exact: true }), '11px');
 
   await tab(page, '设置').click();
   await page.getByRole('radio', { name: '暗色模式', exact: true }).click();
@@ -341,6 +416,8 @@ test('trends switch real metrics and distinguish unknown from missing, in light 
   await capture(page, info, 'trends-weight-dark', weightCard, true);
 
   await tab(page, '今天').click();
+  await expect(page.getByTestId('today-target-progress-fill')).toHaveCSS('background-color', 'rgb(242, 162, 124)');
+  await readableTargetMarker(page);
   await page.getByTestId('today-kpi-training').click();
   await button(page, /^查看动作：卧推/).click();
   const hero = page.getByTestId('history-training-insight');

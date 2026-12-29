@@ -5,6 +5,24 @@ import JSZip from 'jszip';
 const base = 'https://settings-test.example/v1';
 const key = 'fake-settings-key-not-a-real-credential';
 
+test('settings includes saved weight records in the local total', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('tab', { name: '设置', exact: true }).click();
+  await expect(page.getByText('本机共 0 条记录', { exact: true })).toBeVisible();
+
+  await page.getByRole('tab', { name: '我的', exact: true }).click();
+  await page.getByTestId('me-weight-add').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('体重（kg）', { exact: true }).fill('70');
+  await dialog.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId('me-weight-latest')).toBeVisible();
+  await expect(page.getByRole('button', { name: '全部记录', exact: true })).toContainText('共 1 条');
+
+  await page.getByRole('tab', { name: '设置', exact: true }).click();
+  await expect(page.getByText('本机共 1 条记录', { exact: true })).toBeVisible();
+});
+
 test('user selects upstream model and effort, sends directly and keeps credentials out of backup', async ({ page }, info) => {
   const errors: string[] = [];
   const calls: Array<{ url: string; body: any }> = [];
@@ -33,6 +51,7 @@ test('user selects upstream model and effort, sends directly and keeps credentia
   await expect(page.getByLabel('API Key', { exact: true })).toHaveAttribute('type', 'password');
   await page.getByText('获取模型列表', { exact: true }).click();
   await page.getByRole('radio', { name: '模型 vision-test', exact: true }).click();
+  await page.getByTestId('ai-advanced-toggle').click();
   await page.getByRole('radio', { name: '推理强度 max', exact: true }).click();
   await page.screenshot({ path: info.outputPath('upstream-settings.png'), fullPage: true });
   await page.getByRole('dialog').getByText('保存', { exact: true }).click();
@@ -91,6 +110,7 @@ test('missing capability metadata uses default and stale discovery cannot restor
   await page.getByText('获取模型列表', { exact: true }).click();
   await page.getByRole('radio', { name: '模型 basic-model', exact: true }).click();
   await expect(page.getByText('上游未提供推理强度，可使用服务默认或自定义填写。', { exact: true })).toBeVisible();
+  await page.getByTestId('ai-advanced-toggle').click();
   await expect(page.getByRole('radio', { name: '推理强度 服务默认', exact: true })).toBeVisible();
   await expect(page.getByRole('radio', { name: '推理强度 max', exact: true })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('missing-capabilities.png'), fullPage: true });

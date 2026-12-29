@@ -1,5 +1,6 @@
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
+import { evaluateCalorieTarget } from '../src/calorie-status';
 import { sleepRegularityStats } from '../src/domain';
 import type { MealAnalysis, MealRecord, SleepRecord, TrainingExercise, TrainingRecord } from '../src/types';
 import {
@@ -8,6 +9,7 @@ import {
   mealHistoryPhotoUris, mealHistoryStats, sleepHistoryHours, sleepHistoryTimeline, sortHistory,
   trainingActionOptions, trainingHistoryStats, trainingMatchesAction,
 } from '../src/ui/module-history-data';
+import { buildMealTrend } from '../src/ui/trends-data';
 
 const at = '2026-12-01T12:00:00Z';
 const range = (value: number) => ({ min: value, max: value });
@@ -84,6 +86,7 @@ test('meal daily averages exclude unknown-only dates and use independent macro s
   assert.deepEqual(stats.averages.carbs, { days: 2, range: range(70) });
   assert.deepEqual(stats.averages.fat, { days: 1, range: range(30) });
   assert.equal(stats.incompleteMeals, 4);
+  assert.equal(stats.caloriesIncomplete, true);
   assert.equal(mealHistoryStats([meal('only-unknown')]).averages.calories.range, null);
 });
 
@@ -99,6 +102,44 @@ test('valid zero calories are counted; invalid nutrition and stale analysis neve
   assert.equal(historyMealNutrition(stale).needsAttention, true);
 });
 
+test('history compares the daily calorie range and flags only gaps that affect calories', () => {
+  const crossing = analysedMeal('crossing', { calories: { min: 1800, max: 2400 }, protein: null });
+  const complete = mealHistoryStats([crossing]);
+  assert.equal(complete.incompleteMeals, 1);
+  assert.equal(complete.caloriesIncomplete, false);
+  assert.equal(evaluateCalorieTarget(complete.averages.calories.range, 2000, complete.caloriesIncomplete).state, 'crossing');
+
+  const partial = mealHistoryStats([crossing, meal('unknown')]);
+  assert.equal(partial.caloriesIncomplete, true);
+  assert.deepEqual(partial.averages.calories, complete.averages.calories);
+  assert.equal(evaluateCalorieTarget(partial.averages.calories.range, 2400, partial.caloriesIncomplete).deltaLabel, '已知小计未超');
+  assert.equal(mealHistoryStats([meal('undated', { occurredAt: '' }), crossing]).caloriesIncomplete, false);
+});
+
+test('trend calorie bars distinguish crossing, strict overage, missing and partial daily totals', () => {
+  const dates = ['2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01'];
+  const records = [
+    analysedMeal('within', { calories: { min: 1500, max: 2000 } }),
+    { ...analysedMeal('first', { calories: { min: 1000, max: 1200 } }), occurredAt: '2026-11-30T12:00:00Z' },
+    { ...analysedMeal('second', { calories: { min: 1000, max: 1200 } }), occurredAt: '2026-11-30T12:00:00Z' },
+    { ...analysedMeal('over', { calories: { min: 2001, max: 2300 } }), occurredAt: '2026-11-29T12:00:00Z' },
+    meal('partial-unknown', { occurredAt: '2026-11-29T14:00:00Z' }),
+    meal('unknown', { occurredAt: '2026-11-28T12:00:00Z' }),
+  ];
+  const trend = buildMealTrend(records, dates, 'calories', 2000);
+  assert.deepEqual(trend.points.map(({ state, value, calorieTargetState }) => [state, value, calorieTargetState]), [
+    ['unlogged', null, 'unknown'],
+    ['unknown', null, 'unknown'],
+    ['value', 2150.5, 'over'],
+    ['value', 2200, 'crossing'],
+    ['value', 1750, 'within'],
+  ]);
+  assert.equal(trend.overTargetDays, 1);
+  assert.equal(trend.partialDays, 1);
+  assert.equal(buildMealTrend(records, dates, 'calories').points[2].calorieTargetState, 'no-target');
+  assert.equal(buildMealTrend(records, dates, 'protein', 2000).overTargetDays, 0);
+});
+
 test('incomplete dishes remain partial even when all four nutrient subtotals have values', () => {
   const partial = analysedMeal('partial', {
     status: 'approximate', coverage: { total: 2, matched: 2, counted: 1, unknownLabels: [], missingQuantityLabels: ['汤'] },
@@ -107,6 +148,7 @@ test('incomplete dishes remain partial even when all four nutrient subtotals hav
   assert.equal(historyMealNutrition(partial).hasAnyNutrient, true);
   assert.equal(historyMealNutrition(partial).isIncomplete, true);
   assert.equal(historyMealNutrition(partial).needsAttention, true);
+  assert.equal(mealHistoryStats([partial]).caloriesIncomplete, true);
   assert.deepEqual(historyMealNutrition(partial).missingLabels, ['汤']);
 });
 

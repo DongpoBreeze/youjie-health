@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { ensureDishReferenceExpanded } from './helpers/meal-review-expand';
 import { readFile } from 'node:fs/promises';
 import { createBackupArchive, parseBackupArchive } from '../src/backup';
 import { emptyData, type DatabaseNutritionSource, type MealRecord, type NutrientRange, type NutrientRanges, type Profile } from '../src/types';
@@ -69,11 +70,13 @@ async function uploadPhoto(page: Page) {
   const chooser = page.waitForEvent('filechooser');
   await page.getByText('选择照片', { exact: true }).click();
   await (await chooser).setFiles({ name: 'confirmation-portion.png', mimeType: 'image/png', buffer: png });
+  await page.getByTestId('meal-analyze-now').click();
   await expect(page.getByTestId('ai-meal-review')).toBeVisible();
   await expect(page.getByText('照片识别完成，请核对。', { exact: true })).toBeVisible();
 }
 
 async function setRanges(page: Page, index: number, ranges: NutrientRanges) {
+  await ensureDishReferenceExpanded(page, index);
   for (const [key, label] of nutrients) {
     await page.getByLabel(`菜品 ${index} 每100g${label}下限`, { exact: true }).fill(String(ranges[key].min));
     await page.getByLabel(`菜品 ${index} 每100g${label}上限`, { exact: true }).fill(String(ranges[key].max));
@@ -81,6 +84,7 @@ async function setRanges(page: Page, index: number, ranges: NutrientRanges) {
 }
 
 async function expectRanges(page: Page, index: number, ranges: NutrientRanges) {
+  await ensureDishReferenceExpanded(page, index);
   for (const [key, label] of nutrients) {
     await expect(page.getByLabel(`菜品 ${index} 每100g${label}下限`, { exact: true })).toHaveValue(String(ranges[key].min));
     await expect(page.getByLabel(`菜品 ${index} 每100g${label}上限`, { exact: true })).toHaveValue(String(ranges[key].max));
@@ -435,7 +439,7 @@ for (const providerName of ['usda-fdc', 'local-category'] as const) {
   });
 }
 
-test('待确认菜品仅改做法仍不估填，明确菜名并补完整营养后自动估填', async ({ page }, info) => {
+test('待确认菜品仅改做法仍不估填，明确菜名并补完整营养后可按手填数量确认', async ({ page }, info) => {
   const errors = captureErrors(page);
   const provider = await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route,
     { components: [{ ...dish('待确认菜品', null, '未知'), confidence: 0.2, uncertainty: ['菜品身份待确认。'] }], uncertainty: [] }) });
@@ -453,8 +457,11 @@ test('待确认菜品仅改做法仍不估填，明确菜名并补完整营养�
   await page.getByLabel('菜品 1 名称', { exact: true }).fill('熟米饭');
   await setRanges(page, 1, originalRanges);
   await expect(page.getByLabel('菜品 1 名称', { exact: true })).toHaveValue('熟米饭');
-  const grams = Number(await page.getByLabel('菜品 1 食用量', { exact: true }).inputValue());
-  expect(grams).toBeGreaterThan(0);
+  await expect(reference).toContainText('菜品份额建议');
+  const quantity = page.getByLabel('菜品 1 食用量', { exact: true });
+  await expect(quantity).toHaveValue('');
+  const grams = 150;
+  await quantity.fill(String(grams));
   await expectNoOverflow(page);
   await reference.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('explicit-dish-identity-enables-portion-reference.png'), fullPage: true });
@@ -501,7 +508,7 @@ test('本餐自动估填克数，已有用户数量优先并保存独立的每10
   await expect(riceQuantity).toHaveValue('120');
   const chickenGrams = Number(await chickenQuantity.inputValue());
   expect(chickenGrams).toBeGreaterThan(0);
-  await expect(page.getByTestId('ai-meal-review').getByText(/^热量 约 \d/)).toBeVisible();
+  await expect(page.getByTestId('review-nutrition-preview')).toContainText(/热量\s+约 \d/);
   await expectNoOverflow(page);
   await chickenQuantity.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('portion-adopted-preserves-manual-120g.png'), fullPage: true });
@@ -608,7 +615,7 @@ test('食用量标签右侧同排单位在手机和桌面均无溢出，家用�
   await page.screenshot({ path: info.outputPath('quantity-label-and-unit-same-row.png'), fullPage: true });
   await unit.getByRole('button', { name: '家用份数', exact: true }).click();
   await page.getByLabel('菜品 1 食用份数', { exact: true }).fill('0.5');
-  await expect(page.getByTestId('ai-meal-review').getByText(/^热量 约 65～75 kcal/)).toBeVisible();
+  await expect(page.getByTestId('review-nutrition-preview')).toContainText('热量 约 65～75 kcal');
   await expectNoOverflow(page);
   await confirmReview(page);
   await expectTotals(page, {

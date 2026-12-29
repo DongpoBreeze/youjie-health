@@ -8,13 +8,13 @@ import { persistMedia } from "../storage";
 import { getAiSettingsVersion, isAiConfigured } from "../ai";
 import { applyEstimatedMealQuantities, buildMealReviewAnalysis, createEmptyMealReviewRow, createMealReviewRows, mealReviewConfirmationMessage, mergeReviewedQuantities, updateMealReviewRow, type MealReviewRow } from "../meal-review";
 import { estimateMealPortion } from "../meal-portion-reference";
-import { LOCAL_REVIEW_MODEL, keepEditedGrams, keepUserNutrition, nutritionEstimateText, nutritionRows, reviewRefreshOutcome, withPortionAssumption } from "../meal-review-refresh";
+import { LOCAL_REVIEW_MODEL, keepEditedGrams, keepUserNutrition, nutritionRows, reviewRefreshOutcome, withPortionAssumption } from "../meal-review-refresh";
 import { MAX_MEAL_PHOTOS, mealBeforePhotoUris } from "../meal-photos";
-import { nutritionFieldsFromAnalysis, nutritionFieldsFromMeal, parseMealNutritionFields, type MealNutritionRanges } from "../meal-nutrition-fields";
+import { nutritionFieldsFromAnalysis, nutritionFieldsFromMeal, parseMealNutritionFields, type MealNutritionFields, type MealNutritionRanges } from "../meal-nutrition-fields";
 import { createMealAnalysisDraft, photoAnalysisSnapshot, prepareMealAnalysisForSave, restoreMealFormDraft, type MealAnalysisDraft } from "../meal-analysis-draft";
 import { type FormSession, useFormDraft, useFormSession } from "./useFormDraft";
-import { Banner, Choice, DraftStatus, Field, MediaPreview, Note, Sheet, SmallButton, useBaseStyles } from "./components";
-import { MealAnalysisList } from "./meal-analysis";
+import { Banner, Card, Choice, DraftStatus, Field, MediaPreview, Note, SectionHeader, Sheet, SmallButton, useBaseStyles } from "./components";
+import { MealAnalysisList, MealNutritionEstimateTiles } from "./meal-analysis";
 import { MealReviewPage } from "./meal-review";
 import { AnalysisWaitTime } from "./analysis-wait-time";
 import { MEAL_ANALYSIS_STAGE_TIMEOUT_MS } from "../ai-provider";
@@ -636,28 +636,30 @@ export function MealForm({
     placeholder={showQuickAiPanel ? "顺手补一句更准，例如：米饭吃了一半、少油、去皮鸡腿（选填）" : "补充你知道的信息"}
     multiline
   />;
-  const quickAiPanel = showQuickAiPanel ? <View testID="meal-quick-ai-panel" style={st.quickAiPanel}>
-    <Text style={st.quickAiTitle}>拍完就走 · 一句话描述（选填）</Text>
-    <Text style={st.quickAiHint}>{quickAiReady ? "顺手补充吃了一半、少油或去皮等信息，点下方按钮立刻保存并在后台自动估算入账。" : "配置 AI 后支持拍照自动后台估算，目前可直接点击右上角保存。"}</Text>
-    {noteField}
-    <View style={st.quickAiActions}>
-      <Pressable testID="meal-save-and-analyze" accessibilityRole="button" accessibilityLabel="保存并后台识别"
-        disabled={!quickAiReady || quickSubmitting || !draft.loaded || draft.readFailed || !lifecycle.isIdle()}
-        accessibilityState={{ disabled: !quickAiReady || quickSubmitting || !draft.loaded || draft.readFailed || !lifecycle.isIdle() }}
-        onPress={saveAndAnalyze} style={({ pressed }) => [st.quickAiPrimary, pressed && base.pressed,
-          (!quickAiReady || quickSubmitting || !lifecycle.isIdle()) && base.dim]}>
-        <Ionicons name="sparkles-outline" size={17} color={color.onMeal} />
-        <Text style={st.quickAiPrimaryText}>{quickSubmitting ? "正在保存…" : "保存并后台识别"}</Text>
-      </Pressable>
-      <Pressable testID="meal-analyze-now" accessibilityRole="button" accessibilityLabel="原地识别并核对"
-        disabled={photoBusy || !lifecycle.isIdle() || !draft.loaded || draft.readFailed}
-        onPress={confirmPhotoAnalysis} style={({ pressed }) => [st.quickAiSecondary, pressed && base.pressed]}>
-        <Text style={st.quickAiSecondaryText}>原地识别并核对</Text>
-      </Pressable>
-    </View>
+  const quickAiPanel = showQuickAiPanel ? <View testID="meal-quick-ai-panel" style={st.section}>
+    <Card style={st.warmCard}>
+      <Text style={st.pendingTitle}>拍完就走 · 一句话描述（选填）</Text>
+      <Text style={st.quickAiHint}>{quickAiReady ? "顺手补充吃了一半、少油或去皮等信息，点下方按钮立刻保存并在后台自动估算入账。" : "配置 AI 后支持拍照自动后台估算，目前可直接点击右上角保存。"}</Text>
+      {noteField}
+      <View style={st.quickAiActions}>
+        <Pressable testID="meal-save-and-analyze" accessibilityRole="button" accessibilityLabel="保存并后台识别"
+          disabled={!quickAiReady || quickSubmitting || !draft.loaded || draft.readFailed || !lifecycle.isIdle()}
+          accessibilityState={{ disabled: !quickAiReady || quickSubmitting || !draft.loaded || draft.readFailed || !lifecycle.isIdle() }}
+          onPress={saveAndAnalyze} style={({ pressed }) => [st.quickAiPrimary, pressed && base.pressed,
+            (!quickAiReady || quickSubmitting || !lifecycle.isIdle()) && base.dim]}>
+          <Ionicons name="sparkles-outline" size={17} color={color.onMeal} />
+          <Text style={st.quickAiPrimaryText}>{quickSubmitting ? "正在保存…" : "保存并后台识别"}</Text>
+        </Pressable>
+        <Pressable testID="meal-analyze-now" accessibilityRole="button" accessibilityLabel="原地识别并核对"
+          disabled={photoBusy || !lifecycle.isIdle() || !draft.loaded || draft.readFailed}
+          onPress={confirmPhotoAnalysis} style={({ pressed }) => [st.quickAiSecondary, pressed && base.pressed]}>
+          <Text style={st.quickAiSecondaryText}>原地识别并核对</Text>
+        </Pressable>
+      </View>
+    </Card>
   </View> : null;
   const nutritionSection = (
-    <View style={st.manual}>
+    <Card style={st.section}>
       <View testID="meal-nutrition-header" style={st.nutritionHeader}>
         <Text style={st.nutritionTitle}>营养值（可选）</Text>
         <View style={st.nutritionActions}>
@@ -682,33 +684,10 @@ export function MealForm({
           </Pressable>}
         </View>
       </View>
-      {showNutritionSummary ? <>
-        {autoEstimated && <Text testID="meal-auto-estimated-hint" style={st.nutritionHelp}>AI 已按当前资料自动估算食用量，点「修改本餐食用量」可随时微调。</Text>}
-        <Text style={st.nutritionHelp}>按当前菜品营养参考和食用量估算；范围反映营养参考的不确定性。</Text>
-        {nutritionIncomplete && <Text style={st.nutritionIncomplete}>营养值格式无效，请点击“修改营养值”检查已填写的项目。</Text>}
-        <View testID="meal-nutrition-summary" style={st.nutritionSummary}>
-          {nutritionRows.map(([key, label, unit]) => {
-            const display = nutritionEstimateText(nutritionRanges?.[key] ?? null, key);
-            return <View key={key} testID={`meal-nutrition-${key}`} style={st.nutritionSummaryItem}>
-              <Text style={st.nutritionSummaryLabel}>{label}</Text>
-              <Text style={st.nutritionSummaryValue}>{display.estimate}<Text style={st.nutritionSummaryUnit}> {unit}</Text></Text>
-              {display.range ? <Text style={st.nutritionSummaryRange}>估算范围 {display.range} {unit}</Text>
-                : <Text style={st.nutritionSummaryRange}>{display.estimate === '未知' ? '未填写' : '范围未展开'}</Text>}
-            </View>;
-          })}
-        </View>
-      </> : <>
-        <Text style={st.nutritionHelp}>各项可单独填写数值或区间（如 450～550）；未填项不计入汇总。</Text>
-        <View style={st.two}>
-          <Field label="热量 kcal" value={form.calories} onChangeText={(value) => update({ calories: value })} placeholder="例如 500 或 450～550" />
-          <Field label="蛋白质 g" value={form.protein} onChangeText={(value) => update({ protein: value })} placeholder="例如 20 或 18～22" />
-        </View>
-        <View style={st.two}>
-          <Field label="碳水 g" value={form.carbs} onChangeText={(value) => update({ carbs: value })} placeholder="例如 60 或 55～65" />
-          <Field label="脂肪 g" value={form.fat} onChangeText={(value) => update({ fat: value })} placeholder="例如 15 或 12～18" />
-        </View>
-      </>}
-    </View>
+      {showNutritionSummary
+        ? renderNutritionSummary(st, nutritionRanges, nutritionIncomplete, Boolean(autoEstimated))
+        : renderNutritionFields(st, form, (key, value) => update({ [key]: value }))}
+    </Card>
   );
   if (reviewOpen && reviewResult) return <MealReviewPage
     rows={reviewRows} note={reviewNote} status={reviewStatus} error={reviewError} busy={photoBusy || lifecycle.saving || lifecycle.closing}
@@ -755,11 +734,11 @@ export function MealForm({
           <Banner text={error} danger onClose={() => setError("")} />
         )}
         {completionNeedsNutrition && <View testID="meal-completion-nutrition">
-          <Text style={st.pendingTitle}>补录本餐营养</Text>
+          <SectionHeader title="补录本餐营养" tone="meal" />
           <Text style={st.nutritionHelp}>暂无可核对的菜品，直接填写已知的营养值即可保存；未知项可留空。</Text>
           {nutritionSection}
         </View>}
-        {analysisDraft.review?.pending && reviewResult && !photoBusy && <View testID="meal-pending-analysis" style={st.pendingPanel}>
+        {analysisDraft.review?.pending && reviewResult && !photoBusy && <Card testID="meal-pending-analysis" style={[st.section, st.warmCard]}>
           <View style={st.pendingHeader}>
             <Ionicons name="sparkles-outline" size={18} color={color.mealText} />
             <Text style={st.pendingTitle}>AI 结果待确认</Text>
@@ -787,25 +766,18 @@ export function MealForm({
               <Ionicons name="arrow-forward" size={16} color={color.mealText} />
             </Pressable>
           </View>
-        </View>}
+        </Card>}
         {beforePhotos.length ? (
-          <View testID="meal-before-photos">
-            {beforePhotos.map((uri, index) => <MediaPreview
-              key={uri}
-              uri={uri}
-              label={beforePhotos.length === 1 ? "餐前照片" : `餐前照片 ${index + 1}`}
-              onRemove={() => {
-                const remaining = mealBeforePhotoUris(formRef.current).filter((photo) => photo !== uri);
-                update({ imageUri: remaining[0], beforeImageUris: remaining });
-              }}
-            />)}
-          </View>
+          renderBeforePhotos(st, beforePhotos, (uri) => {
+            const remaining = mealBeforePhotoUris(formRef.current).filter((photo) => photo !== uri);
+            update({ imageUri: remaining[0], beforeImageUris: remaining });
+          })
         ) : (
-          <View style={st.capture}>
+          <Card style={st.capture}>
             <View style={st.captureIcon}>
               <Ionicons name="camera-outline" size={28} color={color.mealText} />
             </View>
-            <Text style={st.captureTitle}>先拍下这一餐</Text>
+            <Text accessibilityRole="header" style={st.captureTitle}>先拍下这一餐</Text>
             <Text style={st.captureText}>照片只保存在本机，分析前会单独询问。没有照片也能直接填写。</Text>
             <View style={st.captureRow}>
               <Pressable
@@ -817,7 +789,7 @@ export function MealForm({
                   void pick(true);
                 }}
               >
-                <Ionicons name="camera" size={18} color={color.onMeal} />
+                <Ionicons name="camera" size={18} color={color.onPrimary} />
                 <Text style={st.captureMainText}>拍照</Text>
               </Pressable>
               <Pressable
@@ -833,7 +805,7 @@ export function MealForm({
                 <Text style={st.captureAltText}>选择照片</Text>
               </Pressable>
             </View>
-          </View>
+          </Card>
         )}
         {quickAiPanel}
         {beforePhotos.length > 0 && (
@@ -863,19 +835,19 @@ export function MealForm({
           />
         )}
         {(Boolean(visiblePhotoStatus) || photoBusy || photoAnalysis) && (
-          <View style={st.photoPanel}>
+          <Card style={st.photoPanel}>
             {Boolean(visiblePhotoStatus) && (
               <View style={st.photoStatusRow}>
                 {photoBusy && <View style={st.pulse} />}
                 <Text accessibilityRole="alert" style={st.photoStatus}>{visiblePhotoStatus}</Text>
               </View>
             )}
-    {photoBusy && photoStartedAt !== null && <Text style={st.photoText}><AnalysisWaitTime startedAt={photoStartedAt} timeoutMs={MEAL_ANALYSIS_STAGE_TIMEOUT_MS} limitLabel="单次请求上限" /></Text>}
+            {photoBusy && photoStartedAt !== null && <Text style={st.photoText}><AnalysisWaitTime startedAt={photoStartedAt} timeoutMs={MEAL_ANALYSIS_STAGE_TIMEOUT_MS} limitLabel="单次请求上限" /></Text>}
             {photoBusy && <SmallButton icon="close-circle-outline" label="取消照片分析" onPress={() => {
               cancelPhotoRequest();
               setPhotoStatus("照片分析已取消，照片和输入已保留。");
             }} />}
-          </View>
+          </Card>
         )}
         <Choice
           label="餐次"
@@ -925,77 +897,105 @@ export function MealForm({
   );
 }
 
+type MealFormStyles = ReturnType<typeof createStyles>;
+
+function renderBeforePhotos(st: MealFormStyles, photos: readonly string[], onRemove: (uri: string) => void) {
+  const multiple = photos.length > 1;
+  return <View testID="meal-before-photos" style={st.photoGrid}>
+    {photos.map((uri, index) => <View key={uri} style={multiple ? st.photoCell : st.photoCellFull}>
+      <MediaPreview uri={uri} label={multiple ? `餐前照片 ${index + 1}` : "餐前照片"} onRemove={() => onRemove(uri)} />
+    </View>)}
+  </View>;
+}
+
+function renderNutritionSummary(st: MealFormStyles, ranges: MealNutritionRanges | null, incomplete: boolean, autoEstimated: boolean) {
+  return <>
+    {autoEstimated && <Text testID="meal-auto-estimated-hint" style={st.nutritionHelp}>AI 已按当前资料自动估算食用量，点「修改本餐食用量」可随时微调。</Text>}
+    <Text style={st.nutritionHelp}>按当前菜品营养参考和食用量估算；范围反映营养参考的不确定性。</Text>
+    {incomplete && <Text style={st.nutritionIncomplete}>营养值格式无效，请点击“修改营养值”检查已填写的项目。</Text>}
+    <View testID="meal-nutrition-summary">
+      <MealNutritionEstimateTiles ranges={ranges} />
+    </View>
+  </>;
+}
+
+function renderNutritionFields(st: MealFormStyles, fields: MealNutritionFields, onChange: (key: keyof MealNutritionFields, value: string) => void) {
+  return <>
+    <Text style={st.nutritionHelp}>各项可单独填写数值或区间（如 450～550）；未填项不计入汇总。</Text>
+    <View style={st.two}>
+      <Field label="热量 kcal" value={fields.calories} onChangeText={(value) => onChange("calories", value)} placeholder="例如 500 或 450～550" />
+      <Field label="蛋白质 g" value={fields.protein} onChangeText={(value) => onChange("protein", value)} placeholder="例如 20 或 18～22" />
+    </View>
+    <View style={st.two}>
+      <Field label="碳水 g" value={fields.carbs} onChangeText={(value) => onChange("carbs", value)} placeholder="例如 60 或 55～65" />
+      <Field label="脂肪 g" value={fields.fat} onChangeText={(value) => onChange("fat", value)} placeholder="例如 15 或 12～18" />
+    </View>
+  </>;
+}
+
 const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   capture: {
-    backgroundColor: color.mealTint, borderRadius: radius.block, padding: space.xl, borderWidth: 1, borderColor: color.mealBorder, borderTopWidth: 3, borderTopColor: color.meal,
+    backgroundColor: color.mealTint, padding: space.xl,
     alignItems: "center", marginBottom: space.xl,
   },
   captureIcon: {
     width: 52, height: 52, borderRadius: 26, backgroundColor: color.surface,
     alignItems: "center", justifyContent: "center", marginBottom: space.md,
   },
-  captureTitle: { ...type.heading, fontSize: 18, lineHeight: 24 },
+  captureTitle: { ...type.heading },
   captureText: { ...type.bodySoft, textAlign: "center", marginTop: space.xs, maxWidth: 300 },
   captureRow: { flexDirection: "row", gap: space.sm, marginTop: space.lg, alignSelf: "stretch" },
   captureMain: {
-    flex: 1.4, minHeight: 48, borderRadius: radius.pill, backgroundColor: color.meal,
+    flex: 1.4, minHeight: 48, borderRadius: radius.pill, backgroundColor: color.primary,
     flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
   },
-  captureMainText: { color: color.onMeal, fontSize: 14.5, fontWeight: "800" },
+  captureMainText: { ...type.label, color: color.onPrimary },
   captureAlt: {
-    flex: 1, minHeight: 48, borderRadius: radius.pill, backgroundColor: "transparent", borderWidth: 1.5, borderColor: color.meal,
+    flex: 1, minHeight: 48, borderRadius: radius.pill, backgroundColor: color.surface,
     flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
   },
-  captureAltText: { color: color.ink, fontSize: 14.5, fontWeight: "800" },
+  captureAltText: { ...type.label, color: color.mealText },
+  photoGrid: { flexDirection: "row", flexWrap: "wrap", columnGap: space.sm },
+  photoCell: { flexBasis: "48%", flexGrow: 1, minWidth: 0 },
+  photoCellFull: { width: "100%" },
   photoTools: { flexDirection: "row", flexWrap: "wrap", columnGap: space.sm },
-  quickAiPanel: { padding: space.lg, marginBottom: space.lg, borderRadius: radius.block, backgroundColor: color.mealTint,
-    borderWidth: 1, borderColor: color.mealBorder, borderTopWidth: 3, borderTopColor: color.meal },
-  quickAiTitle: { ...type.heading, color: color.mealText },
+  section: { marginBottom: space.lg },
+  warmCard: { backgroundColor: color.mealTint },
   quickAiHint: { ...type.bodySoft, marginTop: space.xs },
   quickAiActions: { gap: space.sm, marginTop: space.md },
   quickAiPrimary: { minHeight: 48, borderRadius: radius.pill, backgroundColor: color.meal, flexDirection: "row",
     alignItems: "center", justifyContent: "center", gap: space.xs },
   quickAiPrimaryText: { ...type.label, color: color.onMeal },
-  quickAiSecondary: { minHeight: 44, borderRadius: radius.pill, borderWidth: 1, borderColor: color.meal,
+  quickAiSecondary: { minHeight: 44, borderRadius: radius.pill, backgroundColor: color.surface,
     alignItems: "center", justifyContent: "center" },
   quickAiSecondaryText: { ...type.label, color: color.mealText },
-  pendingPanel: { padding: space.lg, marginBottom: space.xl, borderRadius: radius.block, backgroundColor: color.mealTint, borderWidth: 1, borderColor: color.mealBorder, borderTopWidth: 3, borderTopColor: color.meal },
   pendingHeader: { flexDirection: "row", alignItems: "center", gap: space.sm },
   pendingTitle: { ...type.heading, color: color.mealText },
   pendingNames: { ...type.heading, marginTop: space.sm, marginBottom: space.xs },
   pendingNutrition: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
   pendingNutrient: { flexGrow: 1, flexBasis: "44%", minWidth: 0, paddingVertical: space.sm },
   pendingNutrientLabel: { ...type.small },
-  pendingNutrientValue: { ...type.label, ...type.mono, marginTop: 2 },
+  pendingNutrientValue: { ...type.label, ...type.numeric, marginTop: 2 },
   pendingHint: { ...type.small, color: color.mealText, marginTop: space.sm },
   pendingActions: { flexDirection: "row", gap: space.sm, marginTop: space.lg },
   pendingPrimary: { flex: 1, minHeight: 44, paddingHorizontal: space.sm, borderRadius: radius.pill, backgroundColor: color.meal, alignItems: "center", justifyContent: "center" },
   pendingPrimaryText: { ...type.label, color: color.onMeal },
-  pendingSecondary: { flex: 1, minHeight: 44, paddingHorizontal: space.sm, borderRadius: radius.pill, borderWidth: 1, borderColor: color.meal, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs },
+  pendingSecondary: { flex: 1, minHeight: 44, paddingHorizontal: space.sm, borderRadius: radius.pill, backgroundColor: color.surface, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs },
   pendingSecondaryText: { ...type.label, color: color.mealText },
   photoPanel: {
-    borderLeftWidth: 3, borderColor: color.meal, paddingLeft: space.md, marginBottom: space.xl,
+    marginBottom: space.xl,
   },
   photoStatusRow: { flexDirection: "row", alignItems: "center", gap: space.sm, marginBottom: space.sm },
   pulse: { width: 8, height: 8, borderRadius: 4, backgroundColor: color.meal },
   photoStatus: { ...type.label, flex: 1 },
   photoText: { ...type.bodySoft, marginBottom: 4 },
   two: { flexDirection: "row", gap: space.md },
-  manual: {
-    marginTop: space.sm, paddingTop: space.sm, borderTopWidth: 1, borderColor: color.line,
-  },
   nutritionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, marginBottom: space.xs },
   nutritionActions: { flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 },
   nutritionTitle: { ...type.heading, flexShrink: 1 },
   nutritionAction: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, minHeight: 44, flexShrink: 0 },
   nutritionActionText: { ...type.small, color: color.mealText, fontWeight: "700" },
   nutritionHelp: { ...type.small, marginBottom: space.lg },
-  nutritionSummary: { flexDirection: "row", flexWrap: "wrap", gap: space.sm, marginBottom: space.lg },
-  nutritionSummaryItem: { width: "48%", minWidth: 130, flexGrow: 1, borderRadius: 10, padding: space.md, backgroundColor: color.sunken },
-  nutritionSummaryLabel: { fontSize: 10.5, lineHeight: 14, fontWeight: "700", color: color.inkSoft },
-  nutritionSummaryValue: { ...type.title, ...type.mono, color: color.ink, marginTop: 4 },
-  nutritionSummaryUnit: { ...type.small, color: color.inkSoft },
-  nutritionSummaryRange: { ...type.small, color: color.inkFaint, marginTop: 2 },
   nutritionIncomplete: { ...type.small, color: color.danger, marginBottom: space.sm },
   dateHintRow: { flexDirection: "row", alignItems: "center", gap: space.sm, marginTop: space.xs, marginBottom: space.sm },
   dateHintText: { ...type.small, color: color.mealText, flex: 1 },

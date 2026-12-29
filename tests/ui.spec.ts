@@ -11,7 +11,6 @@ test('offline records and original photo survive restart, export and restore', a
   await page.screenshot({ path: `artifacts/${testInfo.project.name}-today.png`, fullPage: true });
   await page.getByText('记饮食', { exact: true }).click();
   await page.getByLabel('食物名称', { exact: true }).fill('测试午餐');
-  await page.getByLabel(/份量或参考物/).fill('一碗');
   const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a90sAAAAASUVORK5CYII=', 'base64');
   const photoPicker = page.waitForEvent('filechooser');
   await page.getByText('选择照片', { exact: true }).click();
@@ -42,7 +41,7 @@ test('offline records and original photo survive restart, export and restore', a
   }));
   await page.getByText('记训练', { exact: true }).click();
   await page.getByText('有氧 / 其他', { exact: true }).click();
-  await page.getByRole('textbox', { name: '运动类型', exact: true }).fill('快走测试');
+  await page.getByRole('textbox', { name: '运动名称', exact: true }).fill('快走测试');
   await page.getByLabel('时长（分钟）', { exact: true }).fill('20');
   const videoPicker = page.waitForEvent('filechooser');
   await page.getByText('添加', { exact: true }).click();
@@ -52,7 +51,7 @@ test('offline records and original photo survive restart, export and restore', a
   await page.locator('video').evaluate((element: HTMLVideoElement) => element.play());
   await expect.poll(() => page.locator('video').evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0);
   await page.getByText('保存', { exact: true }).click();
-  await expect(page.getByRole('textbox', { name: '运动类型', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByText('记睡眠', { exact: true }).click();
   await page.getByLabel(/入睡（/).fill('2026-10-09 23:30');
   await page.getByLabel(/起床（/).fill('2026-10-10 07:00');
@@ -103,7 +102,8 @@ test('offline records and original photo survive restart, export and restore', a
   await page.getByText('快走测试', { exact: true }).click();
   await expect.poll(() => page.locator('video').evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThanOrEqual(2);
   await page.getByLabel('关闭', { exact: true }).click();
-  await page.getByLabel('删除记录', { exact: true }).first().click();
+  await page.getByRole('button', { name: '筛选饮食', exact: true }).click();
+  await page.getByRole('button', { name: '删除记录', exact: true }).click();
   await expect(page.getByText('测试午餐', { exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: '设置', exact: true }).click();
   const afterDeleteDownload = page.waitForEvent('download');

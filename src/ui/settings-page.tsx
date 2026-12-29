@@ -7,7 +7,7 @@ import type { AppearanceMode } from "../appearance";
 import { WEIGHT_DISPLAY_UNITS, weightUnitTitle } from "../weight-unit";
 import { applyWebPwaUpdate, getWebPwaState, promptWebPwaInstall, subscribeWebPwa, type WebPwaState } from "../pwa-web";
 import { formatStorageBytes, getWebStorageStatus, requestWebPersistentStorage, type WebStorageStatus } from "../storage-web";
-import { SmallButton, useBaseStyles, type IconName } from "./components";
+import { Card, SectionHeader, SmallButton, useBaseStyles, type IconName } from "./components";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
 import { Reveal } from "./motion";
@@ -55,37 +55,39 @@ function AppearanceSettings() {
   const disabled = saving || !ready;
   return (
     <View>
-      <View style={st.panel} accessibilityRole="radiogroup" accessibilityLabel="外观模式">
-        {appearanceOptions.map((option, index) => {
-          const selected = mode === option.mode;
-          return (
-            <Pressable
-              key={option.mode}
-              accessibilityRole="radio"
-              accessibilityLabel={option.label}
-              aria-checked={selected}
-              aria-disabled={disabled}
-              accessibilityHint={option.detail}
-              accessibilityState={{ checked: selected, disabled }}
-              disabled={disabled}
-              onPress={() => { void setMode(option.mode).catch(() => undefined); }}
-              style={({ pressed }) => [st.appearanceOption, index < appearanceOptions.length - 1 && st.settingLine,
-                selected && st.appearanceSelected, pressed && base.pressed]}
-            >
-              <View style={st.settingIcon}>
-                <Ionicons name={option.icon} size={17} color={color.ink} />
-              </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={type.label}>{option.label}</Text>
-                <Text style={type.small}>{option.detail}</Text>
-              </View>
-              <View style={[st.radio, selected && st.radioSelected]}>
-                {selected && <View style={st.radioDot} />}
-              </View>
-            </Pressable>
-          );
-        })}
-      </View>
+      <Card padded={false} style={st.panel}>
+        <View accessibilityRole="radiogroup" accessibilityLabel="外观模式">
+          {appearanceOptions.map((option, index) => {
+            const selected = mode === option.mode;
+            return (
+              <Pressable
+                key={option.mode}
+                accessibilityRole="radio"
+                accessibilityLabel={option.label}
+                aria-checked={selected}
+                aria-disabled={disabled}
+                accessibilityHint={option.detail}
+                accessibilityState={{ checked: selected, disabled }}
+                disabled={disabled}
+                onPress={() => { void setMode(option.mode).catch(() => undefined); }}
+                style={({ pressed }) => [st.option, index < appearanceOptions.length - 1 && st.settingLine,
+                  selected && st.optionSelected, pressed && base.pressed]}
+              >
+                <View style={st.settingIcon}>
+                  <Ionicons name={option.icon} size={17} color={color.ink} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={type.label}>{option.label}</Text>
+                  <Text style={type.small}>{option.detail}</Text>
+                </View>
+                <View style={[st.radio, selected && st.radioSelected]}>
+                  {selected && <View style={st.radioDot} />}
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+      </Card>
       <Text style={st.appearanceStatus} accessibilityLiveRegion="polite">
         {saving ? "正在保存外观设置…" : `当前外观：${scheme === "dark" ? "暗色模式" : "浅色模式"}${mode === "system" ? " · 跟随系统" : ""}。`}
       </Text>
@@ -164,8 +166,8 @@ function WebPwaSection() {
 
   return (
     <View testID="settings-web-pwa" style={st.section}>
-      <Text style={st.group}>WEB · 离线与本地存储</Text>
-      <View style={st.panel}>
+      <SectionHeader title="离线与本地存储" />
+      <Card padded={false} style={st.panel}>
         <View style={[st.webRow, st.settingLine]}>
           <View style={st.settingIcon}>
             <Ionicons name={pwa.standalone ? "checkmark-circle-outline" : "phone-portrait-outline"} size={17} color={color.ink} />
@@ -206,7 +208,7 @@ function WebPwaSection() {
             </Pressable>
           )}
         </View>
-      </View>
+      </Card>
       {Boolean(feedback) && <Text style={st.appearanceStatus}>{feedback}</Text>}
       <Text style={st.appearanceHint}>Web 版数据保存在当前浏览器本机 IndexedDB；换浏览器或清除站点数据前，建议导出下方完整 ZIP 备份（也可直接导入 Android / iOS 端）。</Text>
     </View>
@@ -248,21 +250,20 @@ export function Settings({
   const st = useThemedStyles(createStyles);
   const base = useBaseStyles();
   const { weightUnit, setWeightUnit, aiConsent, clearConsentHosts, setAskConsentEveryTime } = usePreferences();
-  const total = data.meals.length + data.trainings.length + data.sleeps.length;
+  const total = data.meals.length + data.trainings.length + data.sleeps.length + (data.weights?.length ?? 0);
   return (
     <ScrollView contentContainerStyle={[contentStyle, st.screen]} showsVerticalScrollIndicator={false}>
-      <Reveal index={0}>
-        <Text style={st.cap}>SETTINGS · 本机</Text>
-        <Text style={st.title}>设置</Text>
+      <Reveal index={0} onceKey="settings-heading">
+        <Text accessibilityRole="header" style={st.title}>设置</Text>
         <Text style={st.intro}>外观、AI 服务与数据管理。所有设置只保存在这台设备上。</Text>
       </Reveal>
-      <Reveal index={1} style={st.section}>
-        <Text style={st.group}>APPEARANCE · 外观</Text>
+      <Reveal index={1} onceKey="settings-appearance" style={st.section}>
+        <SectionHeader title="外观" />
         <AppearanceSettings />
       </Reveal>
-      <Reveal index={2} style={st.section}>
-        <Text style={st.group}>AI · 服务</Text>
-        <View style={st.panel}>
+      <Reveal index={2} onceKey="settings-ai" style={st.section}>
+        <SectionHeader title="AI 服务" />
+        <Card padded={false} style={st.panel}>
           <Setting
             icon="sparkles-outline"
             title="AI 服务设置"
@@ -288,47 +289,49 @@ export function Settings({
             accessibilityLabel="清除已记住的 AI 授权" onPress={() => { void clearConsentHosts(); }}
             style={({ pressed }) => [st.consentClear, pressed && base.pressed]}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={st.consentClearTitle}>清除已记住的 AI 授权</Text>
+              <Text style={st.consentTitle}>清除已记住的 AI 授权</Text>
               <Text style={st.consentDetail}>{`已记住 ${aiConsent.consentedHosts.length} 个域名：${aiConsent.consentedHosts.join("、")}`}</Text>
             </View>
             <Ionicons name="trash-outline" size={17} color={color.inkSoft} />
           </Pressable>}
-        </View>
+        </Card>
         {Boolean(aiSettingsError) && onAiReconfigure && (
           <View>
             <SmallButton icon="create-outline" label="重新配置 AI 服务" disabled={!aiSettingsReady} onPress={onAiReconfigure} />
           </View>
         )}
       </Reveal>
-      <Reveal index={3} style={st.section}>
-        <Text style={st.group}>PREFERENCES · 单位偏好</Text>
-        <View style={st.panel} accessibilityRole="radiogroup" accessibilityLabel="体重单位">
-          {WEIGHT_DISPLAY_UNITS.map((unit, index) => {
-            const selected = weightUnit === unit;
-            return <Pressable key={unit} testID={`settings-weight-unit-${unit}`} accessibilityRole="radio"
-              accessibilityLabel={weightUnitTitle(unit)} aria-checked={selected}
-              accessibilityState={{ checked: selected }}
-              onPress={() => { void setWeightUnit(unit); }}
-              style={({ pressed }) => [st.preferenceOption, index < WEIGHT_DISPLAY_UNITS.length - 1 && st.settingLine,
-                selected && st.preferenceSelected, pressed && base.pressed]}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={st.preferenceTitle}>{weightUnitTitle(unit)}</Text>
-                <Text style={st.preferenceDetail}>{unit === "kg" ? "按公斤显示" : unit === "jin" ? "1 斤 = 0.5 kg" : "1 lb ≈ 0.4536 kg"}</Text>
-              </View>
-              <View style={[st.radio, selected && st.radioSelected]}>{selected && <View style={st.radioDot} />}</View>
-            </Pressable>;
-          })}
-        </View>
+      <Reveal index={3} onceKey="settings-units" style={st.section}>
+        <SectionHeader title="单位偏好" />
+        <Card padded={false} style={st.panel}>
+          <View accessibilityRole="radiogroup" accessibilityLabel="体重单位">
+            {WEIGHT_DISPLAY_UNITS.map((unit, index) => {
+              const selected = weightUnit === unit;
+              return <Pressable key={unit} testID={`settings-weight-unit-${unit}`} accessibilityRole="radio"
+                accessibilityLabel={weightUnitTitle(unit)} aria-checked={selected}
+                accessibilityState={{ checked: selected }}
+                onPress={() => { void setWeightUnit(unit); }}
+                style={({ pressed }) => [st.option, index < WEIGHT_DISPLAY_UNITS.length - 1 && st.settingLine,
+                  selected && st.optionSelected, pressed && base.pressed]}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={st.consentTitle}>{weightUnitTitle(unit)}</Text>
+                  <Text style={st.consentDetail}>{unit === "kg" ? "按公斤显示" : unit === "jin" ? "1 斤 = 0.5 kg" : "1 lb ≈ 0.4536 kg"}</Text>
+                </View>
+                <View style={[st.radio, selected && st.radioSelected]}>{selected && <View style={st.radioDot} />}</View>
+              </Pressable>;
+            })}
+          </View>
+        </Card>
         <Text style={st.appearanceHint}>切换立即生效并保存在本机；已有记录不变。</Text>
       </Reveal>
       {Platform.OS === "web" && (
-        <Reveal index={4}>
+        <Reveal index={4} onceKey="settings-web">
           <WebPwaSection />
         </Reveal>
       )}
-      <Reveal index={5} style={st.section}>
-        <Text style={st.group}>DATA · 本机共 {total} 条记录</Text>
-        <View style={st.panel}>
+      <Reveal index={5} onceKey="settings-data" style={st.section}>
+        <SectionHeader title="数据管理" subtitle={`本机共 ${total} 条记录`} />
+        <Card padded={false} style={st.panel}>
           <Setting icon="download-outline" title="导出完整备份" detail="记录、媒体和每日摘要" onPress={onExport} />
           <Setting icon="document-text-outline" title="导出今日 Markdown" detail="本地摘要的可读文件" onPress={onMarkdown} />
           <Setting icon="cloud-upload-outline" title="恢复备份" detail="取消选择不会改变当前数据" onPress={onImport} last={!onLoadDemo && !(hasDemo && onClearDemo)} />
@@ -337,10 +340,10 @@ export function Settings({
           ) : onLoadDemo ? (
             <Setting icon="flask-outline" title="加载 7 天示例数据" detail="一键体验饮食、训练、睡眠与趋势" onPress={onLoadDemo} last />
           ) : null}
-        </View>
-        <View style={st.panel}>
+        </Card>
+        <Card padded={false} style={st.panel}>
           <Setting icon="trash-outline" title="删除本机数据" detail="App 外的备份不会被撤回" onPress={onDelete} danger last />
-        </View>
+        </Card>
       </Reveal>
       <View style={st.privacy}>
         <Ionicons name="lock-closed" size={14} color={color.inkFaint} />
@@ -350,43 +353,36 @@ export function Settings({
   );
 }
 
-function createStyles({ color, type, shadow }: ThemeTokens) {
+function createStyles({ color, type }: ThemeTokens) {
   return StyleSheet.create({
-  screen: { gap: 14 },
-  section: { gap: 10 },
-  cap: { ...type.cap },
-  title: { ...type.display, fontSize: 28, lineHeight: 34, marginTop: 6 },
-  intro: { fontSize: 12.5, lineHeight: 19, color: color.inkSoft, marginTop: space.xs },
-  group: { ...type.cap, marginTop: 8, paddingHorizontal: 2 },
-  panel: { backgroundColor: color.surface, borderRadius: 20, paddingHorizontal: 14, borderWidth: 1, borderColor: color.line, ...shadow.card },
-  setting: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 60 },
-  settingLine: { borderBottomWidth: 1, borderColor: color.line },
-  consentRow: { minHeight: 68, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.sm },
-  consentTitle: { ...type.label, fontSize: 12.5 },
-  consentDetail: { ...type.small, marginTop: 2 },
-  switchTrack: { width: 48, height: 28, padding: 3, borderRadius: radius.pill, backgroundColor: color.lineStrong, justifyContent: "center" },
-  switchTrackOn: { backgroundColor: color.ink },
-  switchThumb: { width: 22, height: 22, borderRadius: 11, backgroundColor: color.paper, ...shadow.card },
-  switchThumbOn: { alignSelf: "flex-end", backgroundColor: color.paper },
-  consentClear: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.sm },
-  consentClearTitle: { ...type.label, color: color.ink, fontSize: 12.5 },
-  webRow: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 68, paddingVertical: space.sm },
-  webActionBtn: { paddingHorizontal: 12, minHeight: 34, borderRadius: radius.pill, backgroundColor: color.ink, alignItems: "center", justifyContent: "center", flexShrink: 0 },
-  webActionText: { fontSize: 11.5, fontWeight: "700", color: color.paper },
-  preferenceOption: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 62, paddingVertical: space.sm, paddingHorizontal: 6, marginHorizontal: -6 },
-  preferenceSelected: { backgroundColor: color.highlight, borderRadius: 10, borderColor: "transparent" },
-  preferenceTitle: { ...type.label },
-  preferenceDetail: { ...type.small },
-  settingIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: color.sunken, alignItems: "center", justifyContent: "center" },
-  appearanceOption: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 68, paddingVertical: space.sm, paddingHorizontal: 6, marginHorizontal: -6 },
-  appearanceSelected: { backgroundColor: color.highlight, borderRadius: 10, borderColor: "transparent" },
-  radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: color.inkFaint, alignItems: "center", justifyContent: "center", marginLeft: space.xs },
-  radioSelected: { borderColor: color.ink, backgroundColor: color.ink },
-  radioDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: color.paper },
-  appearanceStatus: { ...type.small, fontSize: 11.5, marginTop: space.sm, paddingHorizontal: space.xs },
-  appearanceHint: { ...type.small, fontSize: 11.5, color: color.inkFaint, marginTop: 2, paddingHorizontal: space.xs },
-  appearanceError: { ...type.small, color: color.danger, marginTop: space.xs, paddingHorizontal: space.xs },
-  privacy: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: space.sm, paddingHorizontal: space.xs },
-  privacyText: { fontSize: 11, lineHeight: 16, color: color.inkFaint, textAlign: "center", flexShrink: 1 },
+    screen: { gap: space.xl },
+    section: { gap: space.sm },
+    title: { ...type.display },
+    intro: { ...type.bodySoft, marginTop: space.xs },
+    panel: { paddingHorizontal: space.lg, paddingVertical: space.xs },
+    setting: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 60, paddingVertical: space.sm },
+    settingLine: { borderBottomWidth: 1, borderColor: color.line },
+    consentRow: { minHeight: 68, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.sm },
+    consentTitle: { ...type.label },
+    consentDetail: { ...type.small, marginTop: 2 },
+    switchTrack: { width: 48, height: 28, padding: 3, borderRadius: radius.pill, backgroundColor: color.sunken, borderWidth: 1, borderColor: color.inputBorder, justifyContent: "center", flexShrink: 0 },
+    switchTrackOn: { backgroundColor: color.primary, borderColor: color.primary },
+    switchThumb: { width: 20, height: 20, borderRadius: radius.pill, backgroundColor: color.inputBorder },
+    switchThumbOn: { alignSelf: "flex-end", backgroundColor: color.onPrimary },
+    consentClear: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.sm },
+    webRow: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 68, paddingVertical: space.sm },
+    webActionBtn: { paddingHorizontal: space.md, minHeight: 44, borderRadius: radius.pill, backgroundColor: color.primary, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+    webActionText: { ...type.label, color: color.onPrimary },
+    option: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 68, paddingVertical: space.sm, paddingHorizontal: space.sm, marginHorizontal: -space.sm },
+    optionSelected: { backgroundColor: color.primaryContainer, borderRadius: radius.inner, borderColor: "transparent" },
+    settingIcon: { width: 36, height: 36, borderRadius: radius.input, backgroundColor: color.sunken, alignItems: "center", justifyContent: "center" },
+    radio: { width: 22, height: 22, borderRadius: radius.pill, borderWidth: 2, borderColor: color.inputBorder, alignItems: "center", justifyContent: "center", marginLeft: space.xs },
+    radioSelected: { borderColor: color.primary },
+    radioDot: { width: 10, height: 10, borderRadius: radius.pill, backgroundColor: color.primary },
+    appearanceStatus: { ...type.small, marginTop: space.sm, paddingHorizontal: space.xs },
+    appearanceHint: { ...type.small, marginTop: space.xs, paddingHorizontal: space.xs },
+    appearanceError: { ...type.small, color: color.danger, marginTop: space.xs, paddingHorizontal: space.xs },
+    privacy: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, paddingHorizontal: space.xs },
+    privacyText: { ...type.small, textAlign: "center", flexShrink: 1 },
   });
 }

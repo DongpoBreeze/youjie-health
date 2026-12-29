@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { nutritionInput } from './helpers/meal-nutrition';
+import { ensureDishReferenceExpanded } from './helpers/meal-review-expand';
 import { readFile } from 'node:fs/promises';
 import { createBackupArchive, parseBackupArchive } from '../src/backup';
 import { emptyData, type MealRecord } from '../src/types';
@@ -42,11 +43,13 @@ async function uploadPhoto(page: Page) {
   const chooser = page.waitForEvent('filechooser');
   await page.getByText('选择照片', { exact: true }).click();
   await (await chooser).setFiles({ name: 'review.png', mimeType: 'image/png', buffer: png });
+  await page.getByTestId('meal-analyze-now').click();
   await expect(page.getByTestId('ai-meal-review')).toBeVisible();
   await expect(page.getByText('照片识别完成，请核对。', { exact: true })).toBeVisible();
 }
 
 async function setRanges(page: Page, dish: number, ranges: Ranges) {
+  await ensureDishReferenceExpanded(page, dish);
   const fields = [['calories', '热量'], ['protein', '蛋白质'], ['carbs', '碳水'], ['fat', '脂肪']] as const;
   for (const [key, label] of fields) {
     await page.getByLabel(`菜品 ${dish} 每100g${label}下限`, { exact: true }).fill(String(ranges[key].min));
@@ -55,6 +58,7 @@ async function setRanges(page: Page, dish: number, ranges: Ranges) {
 }
 
 async function expectRangesEmpty(page: Page, dish = 1) {
+  await ensureDishReferenceExpanded(page, dish);
   for (const nutrient of ['热量', '蛋白质', '碳水', '脂肪']) {
     for (const bound of ['下限', '上限'])
       await expect(page.getByLabel(`菜品 ${dish} 每100g${nutrient}${bound}`, { exact: true })).toHaveValue('');
@@ -114,12 +118,12 @@ test('完整响应进入独立确认页，确认后只回填可编辑营养值�
   await page.getByLabel('备注（可选）', { exact: true }).fill('需要保留的备注');
   await uploadPhoto(page);
   const review = page.getByTestId('ai-meal-review');
-  await expect(review.getByText('AI 识别', { exact: true })).toBeVisible();
+  await expect(review.getByRole('heading', { name: '核对识别结果', exact: true })).toBeVisible();
   await expect(page.getByLabel('食物名称', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '保存', exact: true })).toHaveCount(0);
   await expect(page.getByLabel('菜品 1 名称', { exact: true })).toHaveValue('熟米饭');
   await page.getByLabel('菜品 1 食用量', { exact: true }).fill('200');
-  await expect(review.getByText(/热量 约 260～300 kcal/)).toBeVisible();
+  await expect(review.getByTestId('review-nutrition-preview')).toContainText('热量 约 260～300 kcal');
   await expectNoOverflow(page);
   await page.getByLabel('菜品 1 名称', { exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('ai-review-before-confirmation.png'), fullPage: true });
@@ -161,6 +165,42 @@ test('完整响应进入独立确认页，确认后只回填可编辑营养值�
   expect(errors).toEqual([]);
 });
 
+test('逐键填写 0.5 时营养参考保持折叠，改名并填齐有效参考后可收起', async ({ page }) => {
+  await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route, original) });
+  await openMeal(page);
+  await uploadPhoto(page);
+  const toggle = page.getByTestId('review-dish-1-toggle-reference');
+  const preview = page.getByTestId('review-dish-1-preview');
+  const quantity = page.getByLabel('菜品 1 食用量', { exact: true });
+  const reference = page.getByLabel('菜品 1 每100g热量下限', { exact: true });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await quantity.clear();
+  for (const [key, value] of [['0', '0'], ['.', '0.'], ['5', '0.5']]) {
+    await quantity.pressSequentially(key);
+    await expect(quantity).toHaveValue(value);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(reference).toHaveCount(0);
+    if (value !== '0.5') {
+      await expect(preview).toContainText('实际食用数量请填写');
+      await expect(page.getByTestId('review-nutrition-preview')).not.toContainText('实际食用数量请填写');
+    }
+  }
+  await expect(preview).not.toContainText('实际食用数量请填写');
+
+  await page.getByLabel('菜品 1 名称', { exact: true }).fill('红米饭');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle).toBeDisabled();
+  await expect(reference).toHaveValue('');
+  await setRanges(page, 1, originalRanges);
+  await reference.fill('901');
+  await expect(toggle).toBeDisabled();
+  await reference.fill(String(originalRanges.calories.min));
+  await expect(toggle).toBeEnabled();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(reference).toHaveCount(0);
+});
+
 test('修正菜名和做法清空旧营养，AI复核发送修正并用新范围保留食用量', async ({ page }, info) => {
   const errors = captureErrors(page);
   const reviewedRanges: Ranges = {
@@ -175,16 +215,23 @@ test('修正菜名和做法清空旧营养，AI复核发送修正并用新范围
   });
   await openMeal(page);
   await uploadPhoto(page);
+  const toggle = page.getByTestId('review-dish-1-toggle-reference');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await page.getByLabel('菜品 1 名称', { exact: true }).fill('少油蛋炒饭');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle).toHaveAccessibleName('收起菜品 1 每 100 g 营养参考');
   await page.getByLabel('菜品 1 做法', { exact: true }).fill('少油炒');
   await expectRangesEmpty(page);
   await page.getByLabel('菜品 1 食用量', { exact: true }).fill('150');
   await page.getByLabel('补充说明（用于复核）', { exact: true }).fill('鸡蛋已拌入米饭，少油炒制。');
   await page.getByRole('button', { name: 'AI 复核', exact: true }).click();
+  await expect(page.getByText('AI 复核完成，请核对。', { exact: true })).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await ensureDishReferenceExpanded(page, 1);
   await expect(page.getByLabel('菜品 1 每100g热量下限', { exact: true })).toHaveValue('200');
   await expect(page.getByLabel('菜品 1 每100g热量上限', { exact: true })).toHaveValue('240');
   await expect(page.getByLabel('菜品 1 食用量', { exact: true })).toHaveValue('150');
-  await expect(page.getByTestId('ai-meal-review').getByText(/热量 约 300～360 kcal/)).toBeVisible();
+  await expect(page.getByTestId('review-nutrition-preview')).toContainText('热量 约 300～360 kcal');
   const requests = provider.responses();
   expect(requests).toHaveLength(2);
   expect(requests[1].record?.data.dishCorrections).toEqual(expect.arrayContaining([
@@ -233,7 +280,7 @@ test('人工修改每100g四项范围并增删菜品可直接确认，不追加A
   await page.getByLabel('菜品 2 做法', { exact: true }).fill('清蒸');
   await setRanges(page, 2, pumpkinRanges);
   await page.getByLabel('菜品 2 食用量', { exact: true }).fill('200');
-  await expect(page.getByTestId('ai-meal-review').getByText(/热量 约 310～410 kcal/)).toBeVisible();
+  await expect(page.getByTestId('review-nutrition-preview')).toContainText('热量 约 310～410 kcal');
   await expectNoOverflow(page);
   await page.screenshot({ path: info.outputPath('manual-nutrition-added-dish.png'), fullPage: true });
   await confirmReview(page);
@@ -287,7 +334,7 @@ test('未确认复核和编辑不覆盖已确认营养值，保存保留每次�
   await page.getByLabel('菜品 1 名称', { exact: true }).fill('尚未确认的新菜品');
   await page.getByRole('button', { name: '返回饮食', exact: true }).click();
   await expect(page.getByLabel('食物名称', { exact: true })).toHaveValue('熟米饭');
-  await expect(page.getByText('尚未确认的新菜品', { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('meal-pending-names')).toHaveText('尚未确认的新菜品');
   await expect((await nutritionInput(page, '热量 kcal'))).toHaveValue('260～300');
   const archive = await saveAndExport(page);
   const versions = archive.data.meals[0].analyses!;
@@ -313,8 +360,11 @@ test('确认页家用份数按本地换算，改做法清空旧参考和份数�
   await uploadPhoto(page);
   await page.getByRole('button', { name: '家用份数', exact: true }).click();
   await page.getByLabel('菜品 1 食用份数', { exact: true }).fill('0.5');
-  await expect(page.getByTestId('ai-meal-review').getByText(/热量 约 65～75 kcal/)).toBeVisible();
+  await expect(page.getByTestId('review-nutrition-preview')).toContainText('热量 约 65～75 kcal');
+  const toggle = page.getByTestId('review-dish-1-toggle-reference');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await page.getByLabel('菜品 1 做法', { exact: true }).fill('油炒');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expectRangesEmpty(page);
   await expect(page.getByLabel('菜品 1 食用份数', { exact: true })).toHaveCount(0);
   await expect(page.getByLabel('菜品 1 食用量', { exact: true })).toHaveValue('');
@@ -364,6 +414,7 @@ test('复核失败、取消和返回均保留编辑，迟到结果不能覆盖�
   await expect(page.getByText(/复核失败/).first()).toBeVisible();
   await expect(reviewButton).toBeEnabled();
   await expect(page.getByLabel('菜品 1 名称', { exact: true })).toHaveValue('保留编辑');
+  await ensureDishReferenceExpanded(page, 1);
   await expect(page.getByLabel('菜品 1 每100g热量下限', { exact: true })).toHaveValue('160');
   await expect(page.getByLabel('菜品 1 食用量', { exact: true })).toHaveValue('125');
   await reviewButton.click();
@@ -373,6 +424,7 @@ test('复核失败、取消和返回均保留编辑，迟到结果不能覆盖�
   await expect(reviewButton).toBeEnabled();
   await finishes[0]();
   await expect(page.getByLabel('菜品 1 名称', { exact: true })).toHaveValue('保留编辑');
+  await ensureDishReferenceExpanded(page, 1);
   await expect(page.getByLabel('菜品 1 每100g热量下限', { exact: true })).toHaveValue('160');
   await expect(page.getByLabel('补充说明（用于复核）', { exact: true })).toHaveValue('复核失败也保留本说明');
   await reviewButton.click();
@@ -385,6 +437,7 @@ test('复核失败、取消和返回均保留编辑，迟到结果不能覆盖�
   await expect(page.getByText('菜品与营养', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '查看识别结果', exact: true }).click();
   await expect(page.getByLabel('菜品 1 名称', { exact: true })).toHaveValue('保留编辑');
+  await ensureDishReferenceExpanded(page, 1);
   await expect(page.getByLabel('菜品 1 每100g热量下限', { exact: true })).toHaveValue('160');
   await expect(page.getByLabel('菜品 1 食用量', { exact: true })).toHaveValue('125');
   await expectNoOverflow(page);

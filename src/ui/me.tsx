@@ -3,8 +3,9 @@ import { ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } fr
 import { Ionicons } from "@expo/vector-icons";
 import type { AppData, Goal } from "../types";
 import { recordLocalDate } from "../domain";
-import { space, type ThemeTokens } from "./theme";
+import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
+import { Card, SectionHeader } from "./components";
 import { PressScale, Reveal } from "./motion";
 import { ProfileHealthPanel } from "./profile-health";
 import { profileAgeReference } from "../profile-health";
@@ -45,6 +46,7 @@ export function Me({
   onOpenWeight: (id?: string) => void;
 }) {
   const { color, moduleTone } = useTheme();
+  const weightTone = moduleTone.weight;
   const st = useThemedStyles(createStyles);
   const { weightUnit } = usePreferences();
   const p = data.profile;
@@ -60,62 +62,57 @@ export function Me({
   const templateCount = data.workoutTemplates?.length ?? 0;
   return (
     <ScrollView contentContainerStyle={[contentStyle, st.screen]} showsVerticalScrollIndicator={false}>
-      <Reveal index={0}>
-        <View style={st.capRow}>
-          <Text style={st.cap}>PROFILE · 本机</Text>
-          <Text style={st.pill}>{total} 条记录</Text>
-        </View>
-        <Text style={st.title}>我的</Text>
+      <Reveal index={0} onceKey="me-heading">
+        <Text accessibilityRole="header" style={st.title}>我的</Text>
         <Text style={st.intro}>目标和资料只影响后续建议，不会改写已有记录。</Text>
       </Reveal>
-      <Reveal index={1}>
-      <PressScale
-        accessibilityRole="button"
-        onPress={onProfile}
-        scaleTo={0.98}
-        style={st.profile}
-      >
-        <View style={st.profileTop}>
-          <View style={st.profileAvatar}>
-            <Ionicons name="person" size={22} color={color.onTraining} />
-          </View>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={st.cap}>GOAL · 当前目标</Text>
-            <Text style={st.profileGoal}>{p.goal ? goalLabels[p.goal] : "尚未设置目标"}</Text>
-          </View>
-        </View>
-        <Text testID="profile-demographics" style={st.demographics}>
-          {`性别：${p.sex === "male" ? "男" : p.sex === "female" ? "女" : "未填写"} · 年龄：${p.ageYears === undefined ? "未填写" : `${p.ageYears} 岁`}`}
-        </Text>
-        <Text testID="profile-age-group" style={st.ageGroup}>
-          {`年龄分组：${profileAgeReference(p.ageYears).label}`}
-        </Text>
-        <View style={st.stats}>
-          {[
-            ["身高", p.heightCm ? `${p.heightCm}` : "—", "cm"],
-            ["体重", p.weightKg ? formatWeightNumber(p.weightKg, weightUnit) : "—", weightUnitLabel(weightUnit)],
-            ["热量目标", p.calorieTarget ? `${p.calorieTarget}` : "—", "kcal/日"],
-          ].map(([label, value, unit]) => (
-            <View key={label} style={st.stat}>
-              <Text style={st.statLabel}>{label}</Text>
-              <Text style={st.statValue}>{value}</Text>
-              <Text style={st.statUnit}>{value === "—" ? "未填写" : unit}</Text>
+      <Reveal index={1} onceKey="me-profile">
+        <PressScale accessibilityRole="button" onPress={onProfile} scaleTo={0.98}>
+          <Card>
+            <View style={st.profileTop}>
+              <View style={st.profileAvatar}>
+                <Ionicons name="person" size={22} color={color.onPrimary} />
+              </View>
+              <View style={st.flexText}>
+                <Text style={st.statLabel}>当前目标</Text>
+                <Text style={st.profileGoal}>{p.goal ? goalLabels[p.goal] : "尚未设置目标"}</Text>
+              </View>
             </View>
-          ))}
-        </View>
-        <Text style={st.targetSource}>{p.calorieTargetSource === "recommended" ? "热量目标 · 自动起始建议" : p.calorieTarget ? "热量目标 · 手动填写" : p.calorieTargetSource === "manual" ? "热量目标 · 手动留空" : "热量目标 · 尚未填写"}</Text>
-        <View style={st.profileEdit}>
-          <Text style={st.profileEditText}>修改目标与资料</Text>
-          <Ionicons name="chevron-forward" size={14} color={color.inkSoft} />
-        </View>
-      </PressScale>
+            <Text testID="profile-demographics" style={st.demographics}>
+              {`性别：${p.sex === "male" ? "男" : p.sex === "female" ? "女" : "未填写"} · 年龄：${p.ageYears === undefined ? "未填写" : `${p.ageYears} 岁`}`}
+            </Text>
+            <Text testID="profile-age-group" style={st.ageGroup}>
+              {`年龄分组：${profileAgeReference(p.ageYears).label}`}
+            </Text>
+            <View style={st.stats}>
+              {[
+                ["身高", p.heightCm ? `${p.heightCm}` : "—", "cm"],
+                ["体重", p.weightKg ? formatWeightNumber(p.weightKg, weightUnit) : "—", weightUnitLabel(weightUnit)],
+                ["热量目标", p.calorieTarget ? `${p.calorieTarget}` : "—", "kcal/日"],
+              ].map(([label, value, unit]) => (
+                <View key={label} style={st.stat}>
+                  <Text style={st.statLabel}>{label}</Text>
+                  <Text style={st.statValue}>{value}</Text>
+                  <Text style={st.statUnit}>{value === "—" ? "未填写" : unit}</Text>
+                </View>
+              ))}
+            </View>
+            <Text style={st.targetSource}>{p.calorieTargetSource === "recommended" ? "热量目标 · 自动起始建议" : p.calorieTarget ? "热量目标 · 手动填写" : p.calorieTargetSource === "manual" ? "热量目标 · 手动留空" : "热量目标 · 尚未填写"}</Text>
+            <View style={[st.action, st.profileEdit]}>
+              <Text style={st.actionText}>修改目标与资料</Text>
+              <Ionicons name="chevron-forward" size={16} color={color.onPrimary} />
+            </View>
+          </Card>
+        </PressScale>
       </Reveal>
-      <Reveal index={2}>
-        <View style={st.weightCard}>
+      <Reveal index={2} onceKey="me-weight">
+        <Card>
           <View style={st.weightHeader}>
-            <View style={st.weightHeading}>
-              <Text style={st.cap}>WEIGHT · 身体记录</Text>
-              <Text style={st.recordsTitle}>体重</Text>
+            <View style={[st.weightIcon, { backgroundColor: weightTone.tint }]}>
+              <Ionicons name={weightTone.icon} size={22} color={weightTone.text} />
+            </View>
+            <View style={st.flexText}>
+              <SectionHeader title="体重" tone="weight" />
             </View>
             <PressScale
               testID="me-weight-add"
@@ -124,10 +121,10 @@ export function Me({
               accessibilityHint={weightUnit === "kg" ? "记录测量时间、公斤数和可选备注" : `记录测量时间、${weightUnitLabel(weightUnit)}数和可选备注`}
               onPress={() => onOpenWeight()}
               scaleTo={0.96}
-              style={st.weightAdd}
+              style={st.action}
             >
-              <Ionicons name="add" size={18} color={color.onInk} />
-              <Text style={st.weightAddText}>记体重</Text>
+              <Ionicons name="add" size={18} color={color.onPrimary} />
+              <Text style={st.actionText}>记体重</Text>
             </PressScale>
           </View>
           {recentWeight ? (
@@ -138,29 +135,29 @@ export function Me({
               accessibilityHint={`测量于 ${recordLocalDate(recentWeight)} ${timeLabel(recentWeight.occurredAt)}`}
               onPress={() => onOpenWeight(recentWeight.id)}
               scaleTo={0.98}
-              style={st.weightRecent}
+              style={[st.weightRecent, { backgroundColor: weightTone.tint }]}
             >
-              <View style={st.weightHeading}>
+              <View style={st.flexText}>
                 <Text style={st.statLabel}>最近测量</Text>
-                <Text style={st.weightValue}>{formatWeightNumber(recentWeight.weightKg, weightUnit)}<Text style={st.weightUnit}> {weightUnitLabel(weightUnit)}</Text></Text>
+                <Text style={[st.weightValue, { color: weightTone.text }]}>{formatWeightNumber(recentWeight.weightKg, weightUnit)}<Text style={st.weightUnit}> {weightUnitLabel(weightUnit)}</Text></Text>
                 <Text style={st.recordsDetail}>{recordLocalDate(recentWeight)} · {timeLabel(recentWeight.occurredAt)}</Text>
               </View>
-              <Ionicons name="chevron-forward" size={18} color={color.inkSoft} />
+              <Ionicons name="chevron-forward" size={18} color={weightTone.text} />
             </PressScale>
           ) : (
-            <View style={st.weightEmpty}>
+            <View style={[st.weightEmpty, { backgroundColor: weightTone.tint }]}>
               <Text style={st.recordsDetail}>还没有体重记录</Text>
               <Text style={st.weightHint}>记下一次测量，开始观察变化。</Text>
             </View>
           )}
-        </View>
+        </Card>
       </Reveal>
-      <Reveal index={3}>
+      <Reveal index={3} onceKey="me-health">
         <ProfileHealthPanel profile={p} />
       </Reveal>
-      <Reveal index={4} style={st.section}>
-        <Text style={st.group}>RECORDS · 我的记录</Text>
-        <View style={st.records}>
+      <Reveal index={4} onceKey="me-records">
+        <Card style={st.records}>
+          <SectionHeader title="我的记录" />
           <View style={st.recordTiles}>
             {modules.map(([kind, count]) => {
               const tone = moduleTone[kind];
@@ -190,17 +187,17 @@ export function Me({
             scaleTo={0.98}
             style={st.recordsFoot}
           >
-            <View style={{ flex: 1, minWidth: 0 }}>
+            <View style={st.flexText}>
               <Text style={st.recordsTitle}>全部记录</Text>
               <Text style={st.recordsDetail} numberOfLines={1}>
                 {total ? `共 ${total} 条 · 最近 ${latest}${templateCount ? ` · ${templateCount} 个训练模板` : ""}` : "还没有记录，从今天页开始记一笔"}
               </Text>
             </View>
             <View style={st.recordsGo}>
-              <Ionicons name="arrow-forward" size={16} color={color.onInk} />
+              <Ionicons name="arrow-forward" size={16} color={color.onPrimary} />
             </View>
           </PressScale>
-        </View>
+        </Card>
       </Reveal>
       <View style={st.privacy}>
         <Ionicons name="lock-closed" size={14} color={color.inkFaint} />
@@ -210,50 +207,43 @@ export function Me({
   );
 }
 
-function createStyles({ color, type, shadow }: ThemeTokens) {
+function createStyles({ color, type }: ThemeTokens) {
   return StyleSheet.create({
-  screen: { gap: 14 },
-  section: { gap: 10 },
-  capRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  cap: { ...type.cap },
-  pill: { fontSize: 10, lineHeight: 14, fontWeight: "700", color: color.inkSoft, backgroundColor: color.sunken, paddingVertical: 2, paddingHorizontal: 8, borderRadius: 999, overflow: "hidden" },
-  title: { ...type.display, fontSize: 28, lineHeight: 34, marginTop: 6 },
-  intro: { fontSize: 12.5, lineHeight: 19, color: color.inkSoft, marginTop: space.xs },
-  profile: { backgroundColor: color.surface, borderRadius: 20, padding: 18, borderWidth: 1, borderColor: color.line, borderTopWidth: 4, borderTopColor: color.training, ...shadow.card },
-  profileTop: { flexDirection: "row", alignItems: "center", gap: 12 },
-  profileAvatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: color.training, alignItems: "center", justifyContent: "center" },
-  profileGoal: { color: color.ink, fontSize: 24, lineHeight: 30, fontWeight: "800", letterSpacing: -0.3, marginTop: 2 },
-  demographics: { color: color.inkSoft, fontSize: 12, lineHeight: 19, marginTop: space.sm },
-  ageGroup: { color: color.inkFaint, fontSize: 11, lineHeight: 17, marginTop: 2 },
-  stats: { flexDirection: "row", gap: space.sm, marginTop: 14 },
-  stat: { flex: 1, minWidth: 0, backgroundColor: color.sunken, borderRadius: 14, paddingVertical: 12, paddingHorizontal: 12 },
-  statLabel: { color: color.inkSoft, fontSize: 10.5, lineHeight: 14, fontWeight: "700" },
-  statValue: { color: color.ink, fontSize: 18, lineHeight: 24, fontWeight: "800", marginTop: 4, ...type.mono },
-  statUnit: { color: color.inkFaint, fontSize: 10, lineHeight: 13 },
-  targetSource: { color: color.inkFaint, fontSize: 11, lineHeight: 17, marginTop: space.sm },
-  profileEdit: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 12, paddingTop: 10, minHeight: 28, borderTopWidth: 1, borderTopColor: color.line },
-  profileEditText: { color: color.inkSoft, fontSize: 12.5, fontWeight: "700", flex: 1 },
-  group: { ...type.cap, marginTop: 8, paddingHorizontal: 2 },
-  weightCard: { backgroundColor: color.surface, borderRadius: 20, padding: 16, borderWidth: 1, borderColor: color.line, ...shadow.card },
-  weightHeader: { flexDirection: "row", alignItems: "center", gap: space.md },
-  weightHeading: { flex: 1, minWidth: 0, gap: 4 },
-  weightAdd: { minHeight: 44, paddingHorizontal: 12, borderRadius: 22, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: color.ink },
-  weightAddText: { color: color.onInk, fontSize: 12.5, lineHeight: 18, fontWeight: "700" },
-  weightRecent: { flexDirection: "row", alignItems: "center", gap: space.md, marginTop: space.md, padding: space.md, borderRadius: 14, backgroundColor: color.sunken, minHeight: 76 },
-  weightValue: { ...type.mono, color: color.ink, fontSize: 26, lineHeight: 34, fontWeight: "800" },
-  weightUnit: { color: color.inkSoft, fontSize: 13, fontWeight: "600" },
-  weightEmpty: { marginTop: space.md, paddingTop: space.md, borderTopWidth: 1, borderTopColor: color.line },
-  weightHint: { color: color.inkFaint, fontSize: 11, lineHeight: 17, marginTop: 2 },
-  records: { backgroundColor: color.surface, borderRadius: 20, padding: 14, borderWidth: 1, borderColor: color.line, ...shadow.card },
-  recordTiles: { flexDirection: "row", gap: space.sm },
-  recordTile: { flex: 1, minWidth: 0, borderRadius: 14, paddingVertical: 12, paddingHorizontal: 12, gap: 2 },
-  recordCount: { fontSize: 22, lineHeight: 28, fontWeight: "800", marginTop: 4, ...type.mono },
-  recordLabel: { color: color.inkSoft, fontSize: 11, lineHeight: 15, fontWeight: "700" },
-  recordsFoot: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 56, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: color.line },
-  recordsTitle: { ...type.label },
-  recordsDetail: { ...type.small, marginTop: 1 },
-  recordsGo: { width: 34, height: 34, borderRadius: 17, backgroundColor: color.ink, alignItems: "center", justifyContent: "center" },
-  privacy: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: space.sm, paddingHorizontal: space.xs },
-  privacyText: { fontSize: 11, lineHeight: 16, color: color.inkFaint, textAlign: "center", flexShrink: 1 },
+    screen: { gap: space.lg },
+    title: { ...type.display },
+    intro: { ...type.bodySoft, marginTop: space.xs },
+    flexText: { flex: 1, minWidth: 0 },
+    profileTop: { flexDirection: "row", alignItems: "center", gap: space.md },
+    profileAvatar: { width: 48, height: 48, borderRadius: radius.pill, backgroundColor: color.primary, alignItems: "center", justifyContent: "center" },
+    profileGoal: { ...type.title },
+    demographics: { ...type.bodySoft, marginTop: space.md },
+    ageGroup: { ...type.small },
+    stats: { flexDirection: "row", gap: space.sm, marginTop: space.md },
+    stat: { flex: 1, minWidth: 0, backgroundColor: color.sunken, borderRadius: radius.inner, paddingVertical: space.md, paddingHorizontal: space.sm },
+    statLabel: { ...type.small },
+    statValue: { ...type.heading, ...type.numeric, marginTop: space.xs },
+    statUnit: { ...type.small },
+    targetSource: { ...type.small, marginTop: space.sm },
+    profileEdit: { alignSelf: "flex-start", marginTop: space.md },
+    weightHeader: { flexDirection: "row", alignItems: "center", gap: space.sm },
+    weightIcon: { width: 44, height: 44, borderRadius: radius.inner, alignItems: "center", justifyContent: "center" },
+    action: { minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.pill, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs, backgroundColor: color.primary },
+    actionText: { ...type.label, color: color.onPrimary },
+    weightRecent: { flexDirection: "row", alignItems: "center", gap: space.md, marginTop: space.md, padding: space.md, borderRadius: radius.inner, minHeight: 76 },
+    weightValue: { ...type.reading },
+    weightUnit: { ...type.label, color: color.inkSoft },
+    weightEmpty: { marginTop: space.md, padding: space.md, borderRadius: radius.inner },
+    weightHint: { ...type.small, marginTop: space.xs },
+    records: { gap: space.md },
+    recordTiles: { flexDirection: "row", gap: space.sm },
+    recordTile: { flex: 1, minWidth: 0, borderRadius: radius.inner, padding: space.md, gap: space.xs },
+    recordCount: { ...type.title, ...type.numeric },
+    recordLabel: { ...type.small },
+    recordsFoot: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 52, paddingTop: space.sm, borderTopWidth: 1, borderTopColor: color.line },
+    recordsTitle: { ...type.label },
+    recordsDetail: { ...type.small, ...type.numeric },
+    recordsGo: { width: 34, height: 34, borderRadius: radius.pill, backgroundColor: color.primary, alignItems: "center", justifyContent: "center" },
+    privacy: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, marginTop: space.sm, paddingHorizontal: space.xs },
+    privacyText: { ...type.small, textAlign: "center", flexShrink: 1 },
   });
 }
