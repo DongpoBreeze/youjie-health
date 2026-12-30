@@ -68,6 +68,9 @@ test('path policy rejects traversal, alternate streams, absolute paths, aliases,
     'src//ui/me.tsx', 'src/ui/me.tsx/', 'app.tsx', 'src/ui/new-feature.tsx',
     'src/private-ai-settings.ts', 'src/ui/.env', 'src/ui/backup.json', 'assets/private.png',
     'data/nutrition/private-settings.json', 'data/validation/photo.jpg', 'server/data/state.sqlite',
+    'data/nutrition/usda-sr-legacy.json', 'data/nutrition/category-ranges.json',
+    'server/legacy-nutrition/usda-sr-legacy.json', 'server/legacy-nutrition/category-ranges.json',
+    'server/legacy-nutrition/dataset.mjs', 'server/legacy-nutrition/calculate.mjs',
     '.env.production', '.expo/settings.json', '.codex/config.toml', 'credentials.json',
     'certs/distribution.p12', 'ios/user.mobileprovision', 'artifacts/private-backup.zip',
   ];
@@ -82,6 +85,9 @@ test('gitignore semantics enforce the EAS source allowlist, including nested and
   for (const file of IOS_SOURCE_FILES) assert.equal(matcher.ignores(file), false, file);
   for (const file of [
     'server/data/health.json', 'server/index.mjs', 'data/validation/photo.jpg',
+    'data/nutrition/usda-sr-legacy.json', 'data/nutrition/category-ranges.json',
+    'server/legacy-nutrition/usda-sr-legacy.json', 'server/legacy-nutrition/category-ranges.json',
+    'server/legacy-nutrition/dataset.mjs', 'server/legacy-nutrition/calculate.mjs',
     'data/validation/nested/original.heic', 'data/nutrition/ai-key.json',
     'artifacts/source/src/ui/me.tsx', 'src/ui/.env.local', 'src/ui/nested/private.ts',
     'src/ui/unknown.tsx', 'src/private-config.ts', 'assets/camera-roll.png',

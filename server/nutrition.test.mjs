@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateMealNutrition, validateMealRecognition } from '../shared/nutrition.mjs';
-import { analyseRecognition, nutritionDataset } from './nutrition.mjs';
+import { validateMealRecognition } from '../shared/nutrition.mjs';
+import { calculateLegacyMealNutrition } from './legacy-nutrition/calculate.mjs';
+import { analyseRecognition } from './nutrition.mjs';
+import { nutritionDataset } from './legacy-nutrition/dataset.mjs';
 
 const modelNutritionEstimate = { basisGrams: 100, method: 'typical_recipe', per100g: {
   calories: { min: 120, max: 150 }, protein: { min: 2, max: 4 }, carbs: { min: 24, max: 32 }, fat: { min: 0, max: 1 },
@@ -27,7 +29,7 @@ test('photo recognition exposes per-100g references and never estimates serving 
 });
 
 test('user grams calculate locally and missing dishes remain outside the subtotal', () => {
-  const result = calculateMealNutrition(meal([
+  const result = calculateLegacyMealNutrition(meal([
     component({ userQuantity: { amount: 150, unit: 'g' } }),
     component({ foodId: 'chicken_roasted', label: '烤鸡肉', userQuantity: null }),
   ]), nutritionDataset, { mode: 'user-quantity-v2' });
@@ -39,7 +41,7 @@ test('user grams calculate locally and missing dishes remain outside the subtota
 });
 
 test('local broad category references survive preparation uncertainty and are marked approximate', () => {
-  const result = calculateMealNutrition(meal([component({ foodId: null, label: '肉类主菜', category: 'meat',
+  const result = calculateLegacyMealNutrition(meal([component({ foodId: null, label: '肉类主菜', category: 'meat',
     userQuantity: { amount: 100, unit: 'g' }, uncertainty: ['烹调方式不确定'] })]), nutritionDataset, { mode: 'user-quantity-v2' });
   assert.equal(result.status, 'approximate');
   assert.deepEqual(result.components[0].source.per100gRange.calories, { min: 100, max: 250 });
@@ -47,7 +49,7 @@ test('local broad category references survive preparation uncertainty and are ma
 });
 
 test('ambiguous dish labels keep a confirmed broad category reference', () => {
-  const result = calculateMealNutrition(meal([component({ foodId: null, label: '青椒或青甜椒', category: 'vegetable',
+  const result = calculateLegacyMealNutrition(meal([component({ foodId: null, label: '青椒或青甜椒', category: 'vegetable',
     userQuantity: { amount: 100, unit: 'g' }, uncertainty: ['具体品种无法确认'] })]), nutritionDataset, { mode: 'user-quantity-v2' });
   assert.equal(result.status, 'approximate');
   assert.equal(result.components[0].source.provider, 'local-category');
@@ -56,7 +58,7 @@ test('ambiguous dish labels keep a confirmed broad category reference', () => {
 });
 
 test('unknown dish nutrition stays visible and excluded from a partial subtotal', () => {
-  const result = calculateMealNutrition(meal([
+  const result = calculateLegacyMealNutrition(meal([
     component({ userQuantity: { amount: 100, unit: 'g' } }),
     component({ foodId: null, label: '未识别菜品', userQuantity: { amount: 80, unit: 'g' } }),
   ]), nutritionDataset, { mode: 'user-quantity-v2' });
@@ -68,7 +70,7 @@ test('unknown dish nutrition stays visible and excluded from a partial subtotal'
 });
 
 test('unreliable household conversion is rejected and does not count toward intake', () => {
-  const result = calculateMealNutrition(meal([component({ foodId: null, label: '未识别菜品', userQuantity: { amount: 1, unit: 'household' } })]), nutritionDataset, { mode: 'user-quantity-v2' });
+  const result = calculateLegacyMealNutrition(meal([component({ foodId: null, label: '未识别菜品', userQuantity: { amount: 1, unit: 'household' } })]), nutritionDataset, { mode: 'user-quantity-v2' });
   assert.equal(result.status, 'unknown');
   assert.equal(result.components[0].userQuantity, null);
   assert.deepEqual(result.coverage.missingQuantityLabels, ['未识别菜品']);
@@ -93,14 +95,14 @@ test('ambiguous identity with close candidate scores withholds exact USDA match'
 });
 
 test('legacy preparation-specific USDA entries keep independent per-100g references', () => {
-  const raw = calculateMealNutrition(meal([component({ foodId: 'rice_white_long_grain_raw', label: '生米' })]), nutritionDataset, { mode: 'user-quantity-v2' });
-  const cooked = calculateMealNutrition(meal([component({ foodId: 'rice_white_long_grain_cooked', label: '熟米饭' })]), nutritionDataset, { mode: 'user-quantity-v2' });
+  const raw = calculateLegacyMealNutrition(meal([component({ foodId: 'rice_white_long_grain_raw', label: '生米' })]), nutritionDataset, { mode: 'user-quantity-v2' });
+  const cooked = calculateLegacyMealNutrition(meal([component({ foodId: 'rice_white_long_grain_cooked', label: '熟米饭' })]), nutritionDataset, { mode: 'user-quantity-v2' });
   assert.equal(raw.components[0].source.per100g.calories, 365);
   assert.equal(cooked.components[0].source.per100g.calories, 130);
 });
 
 test('legacy ingredient-weight calculator remains available for imported records', () => {
-  const result = calculateMealNutrition({
+  const result = calculateLegacyMealNutrition({
     ...meal([component({ grams: { min: 100, max: 100 }, quantitySource: 'user', consumedFraction: { min: 1, max: 1 } })]),
     estimateScope: 'photo_serving',
   }, nutritionDataset);

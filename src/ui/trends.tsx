@@ -113,7 +113,7 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
           <InfoDisclosure label="口径说明" testID="trends-food-method">
             <Text style={st.method}>数值取每日已知营养区间的中点。日均优先汇总已完结日期，仅今日有值时计入今日。有缺项的日期显示已知小计。虚线槽表示该项未知，空白表示未记录。</Text>
             {foodMetric === "calories" && <Text style={st.method}>
-              {target === null ? "设置每日热量目标后显示目标线。" : "横虚线为当前每日目标。区间下界高于目标 5% 以上才计入超出天数，含未核对建议量的日期暂缓判定。"}
+              {target === null ? "设置每日热量目标后显示目标线。" : "横虚线为当前每日目标。区间下界高于目标 5% 以上才计入超出天数，含未核对常规份量的日期暂缓判定。"}
             </Text>}
           </InfoDisclosure>
         </Card>

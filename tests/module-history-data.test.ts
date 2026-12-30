@@ -194,6 +194,7 @@ test('pure and mixed suggested quantities count as over target only when confirm
   assert.deepEqual(trend.points.map((point) => point.calorieTargetState), ['over', 'crossing', 'crossing']);
   assert.deepEqual(trend.points.map((point) => point.value), [2700, 2400, 2200]);
   assert.equal(trend.overTargetDays, 1);
+  assert.equal(trend.points.at(-1)?.calorieTargetLabel, '含按常规份量预填，待核对克数');
   for (const [records, confirmedMinCalories, state] of [
     [belowThreshold, 1200, 'crossing'], [overThreshold, 2200, 'over'],
     [[...belowThreshold, ...overThreshold], 1700, 'crossing'],

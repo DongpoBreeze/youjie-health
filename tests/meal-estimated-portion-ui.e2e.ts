@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { nutritionInput } from './helpers/meal-nutrition';
 import { ensureDishReferenceExpanded } from './helpers/meal-review-expand';
 import { adaptFrontendMealRecognition } from '../shared/nutrition.mjs';
-import { calculateMealNutrition, nutritionDataset } from '../src/nutrition';
+import { calculateMealNutrition } from '../src/nutrition';
 import type { MealAnalysis, MealRecord, NutrientRanges } from '../src/types';
 import {
   configureMockAi, fulfillProviderJson, fulfillProviderResponse, installMockAiProvider, MOCK_AI_MODEL,
@@ -35,7 +35,7 @@ async function openSavedPortionReview(page: import('@playwright/test').Page, dis
   const now = new Date().toISOString();
   const photoUri = `file:///saved-${encodeURIComponent(dish.label)}.png`;
   const recognition = adaptFrontendMealRecognition({ components: [dish], uncertainty: [] });
-  const analysis = calculateMealNutrition(recognition as unknown as MealAnalysis, nutritionDataset, 'ai-per100g-v3', {
+  const analysis = calculateMealNutrition(recognition as unknown as MealAnalysis, 'ai-per100g-v3', {
     provenance: { model: MOCK_AI_MODEL, createdAt: now },
   });
   const meal: MealRecord = { id: 'saved-portion-boundary', type: 'meal', createdAt: now, occurredAt: now,
@@ -48,7 +48,7 @@ async function openSavedPortionReview(page: import('@playwright/test').Page, dis
   await reopenPortionReview(page);
 }
 
-test('默认成人自动估填，保存体重改变估值且有效目标优先；确认、刷新和 ZIP 恢复保留估计来源', async ({ page, browser }, info) => {
+test('默认成人与不同体重按常规份量预填，热量目标独立；刷新和 ZIP 恢复保留估计来源', async ({ page, browser }, info) => {
   const errors = capturePortionErrors(page);
   const provider = await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route, portionAnswer) });
   await page.emulateMedia({ colorScheme: 'light' });
@@ -56,11 +56,8 @@ test('默认成人自动估填，保存体重改变估值且有效目标优先�
   await page.getByRole('button', { name: '午餐', exact: true }).click();
   await uploadPortionPhoto(page);
   const adultGrams = Number(await portionQuantity(page).inputValue());
-  expect(adultGrams).toBeGreaterThan(0);
-  // 60 kg × 25–35 kcal/kg/day × 35% lunch ÷ 200 kcal/100 g.
-  expect(adultGrams).toBeGreaterThanOrEqual(262);
-  expect(adultGrams).toBeLessThanOrEqual(368);
-  await expect(page.getByTestId('meal-portion-estimate')).toContainText(/60\s*kg/);
+  expect(adultGrams).toBe(180);
+  await expect(page.getByTestId('meal-portion-estimate')).toContainText('一般成人默认体格');
   await expect(page.getByTestId('review-dish-1')).toContainText('估计');
   await expect(page.getByTestId('meal-portion-reference')).toHaveCount(0);
   await expect(portionReview(page).getByText('本餐备餐参考', { exact: true })).toHaveCount(0);
@@ -96,7 +93,6 @@ test('默认成人自动估填，保存体重改变估值且有效目标优先�
   await uploadPortionPhoto(page);
   const weightedGrams = Number(await portionQuantity(page).inputValue());
   expect(weightedGrams).toBeGreaterThan(adultGrams);
-  expect(weightedGrams / adultGrams).toBeCloseTo(1.5, 1);
   await expect(page.getByTestId('meal-portion-estimate')).toContainText(/90\s*kg/);
   await confirmPortionReview(page);
   await expectPortionFormula(page, [{ grams: weightedGrams, per100g: pointRanges() }]);
@@ -108,13 +104,11 @@ test('默认成人自动估填，保存体重改变估值且有效目标优先�
   await page.getByRole('button', { name: '午餐', exact: true }).click();
   await uploadPortionPhoto(page);
   const targetGrams = Number(await portionQuantity(page).inputValue());
-  expect(targetGrams).toBeGreaterThan(0);
-  expect(targetGrams).toBeLessThan(adultGrams);
-  expect(targetGrams * 2).toBeCloseTo(1200 * 0.35, 0);
-  await expect(page.getByTestId('meal-portion-estimate')).toContainText(/目标|1200/);
+  expect(targetGrams).toBe(weightedGrams);
+  await expect(page.getByTestId('meal-portion-estimate')).toContainText('体重 90 kg');
   await confirmPortionReview(page);
   await expectPortionFormula(page, [{ grams: targetGrams, per100g: pointRanges() }]);
-  await page.getByLabel('食物名称', { exact: true }).fill('目标优先午餐');
+  await page.getByLabel('食物名称', { exact: true }).fill('设置热量目标的午餐');
   await savePortionMeal(page);
 
   await page.reload();
@@ -123,19 +117,19 @@ test('默认成人自动估填，保存体重改变估值且有效目标优先�
   await reopenPortionReview(page);
   await expect(portionQuantity(page)).toHaveValue(String(adultGrams));
   await expect(page.getByTestId('review-dish-1')).toContainText('估计');
+  await expect(page.getByTestId('meal-portion-estimate')).toHaveText('已保留本餐保存的食用量，可按实际情况修改或使用倍率调整。');
   await page.getByRole('button', { name: '返回饮食', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
   const { archive, bytes } = await exportPortionBackup(page);
   expect(archive.data.profile).toMatchObject({ weightKg: 90, calorieTarget: 1200 });
-  for (const [title, grams] of [['默认成人午餐', adultGrams], ['90kg 体重午餐', weightedGrams], ['目标优先午餐', targetGrams]] as const) {
+  for (const [title, grams] of [['默认成人午餐', adultGrams], ['90kg 体重午餐', weightedGrams], ['设置热量目标的午餐', targetGrams]] as const) {
     const meal = archive.data.meals.find((entry) => entry.foodName === title)!;
     expect(meal).toBeDefined();
     const confirmed = latestPortionAnalysis(meal).analysis;
     expect(confirmed).toMatchObject({ status: 'approximate',
       components: [{ userQuantity: { amount: grams, unit: 'g', origin: 'estimated' } }] });
-    expect(confirmed.assumptions.join('\n')).toContain('食用量参考：');
-    expect(confirmed.assumptions.join('\n')).toContain('kcal');
-    expect(confirmed.assumptions.join('\n')).toContain('按 AI 对本次菜品组合的建议分配');
+    expect(confirmed.assumptions.join('\n')).toContain('常规份量参考：');
+    expect(confirmed.assumptions.join('\n')).toContain(`熟米饭（主食）${grams} g`);
     const original = meal.analyses!.find((version) => version.model === MOCK_AI_MODEL)!;
     expect(original.analysis.components![0].userQuantity).toBeNull();
     for (const [key] of portionNutrients) expect(original.analysis[key]).toBeNull();
@@ -159,7 +153,7 @@ test('默认成人自动估填，保存体重改变估值且有效目标优先�
   expect(errors).toEqual([]);
 });
 
-test('旧分析已有估计数量但缺少份额时提示复核，补估空白项并保留原数量', async ({ page }) => {
+test('旧分析缺少食物形态时提示复核，补估空白项并保留原数量', async ({ page }) => {
   const errors = capturePortionErrors(page);
   const now = new Date().toISOString();
   const photoUri = 'file:///meal-with-empty-portion.png';
@@ -167,23 +161,23 @@ test('旧分析已有估计数量但缺少份额时提示复核，补估空白�
   const eggReference = pointRanges(155, 13, 1, 11);
   const provider = await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route, {
     components: [
-      portionDish('熟米饭', riceReference, '蒸煮', 0.65),
-      portionDish('卤鸡蛋', eggReference, '卤', 0.35),
+      portionDish('熟米饭', riceReference, '蒸煮', 'staple'),
+      portionDish('卤鸡蛋', eggReference, '卤', 'main_dish'),
     ], uncertainty: [],
   }) });
   const oldRecognition = adaptFrontendMealRecognition({ components: [
-    portionDish('熟米饭', riceReference, '蒸煮', 0.65),
-    portionDish('卤鸡蛋', eggReference, '卤', 0.35),
+    portionDish('熟米饭', riceReference),
+    portionDish('卤鸡蛋', eggReference, '卤', 'main_dish'),
   ], uncertainty: [] });
   const oldInput = {
     ...oldRecognition,
     status: 'unknown', calories: null, protein: null, carbs: null, fat: null,
-    components: oldRecognition.components.map(({ recommendedShare: _share, ...component }, index) => ({
+    components: oldRecognition.components.map(({ category: _category, ...component }, index) => ({
       ...component,
       userQuantity: index === 0 ? { amount: 120, unit: 'g', origin: 'estimated' as const } : null,
     })),
   } as unknown as MealAnalysis;
-  const oldAnalysis = calculateMealNutrition(oldInput, nutritionDataset, 'ai-per100g-v3', {
+  const oldAnalysis = calculateMealNutrition(oldInput, 'ai-per100g-v3', {
     provenance: { model: MOCK_AI_MODEL, createdAt: now },
   });
   const oldMeal: MealRecord = {
@@ -200,8 +194,7 @@ test('旧分析已有估计数量但缺少份额时提示复核，补估空白�
   await expect(portionQuantity(page, 1)).toHaveValue('120');
   await expect(portionQuantity(page, 2)).toHaveValue('');
   const guidance = portionReview(page).getByTestId('meal-portion-estimate');
-  await expect(guidance).toContainText('AI 复核');
-  await expect(guidance).not.toContainText('并为可估算的空白菜品填入建议量');
+  await expect(guidance).toHaveText('已保留本餐保存的食用量，可按实际情况修改或使用倍率调整。');
   await portionReview(page).getByRole('button', { name: 'AI 复核', exact: true }).click();
   await expect(portionReview(page).getByText('AI 复核完成，请核对。', { exact: true })).toBeVisible();
 
@@ -218,15 +211,15 @@ test('旧分析已有估计数量但缺少份额时提示复核，补估空白�
   expect(errors).toEqual([]);
 });
 
-test('打开旧餐食时给已有建议份额的空白菜品补估量并保留已保存数量', async ({ page }) => {
+test('打开旧餐食时给已有食物形态的空白菜品补估量并保留已保存数量', async ({ page }) => {
   const errors = capturePortionErrors(page);
   const now = new Date().toISOString();
   const photoUri = 'file:///saved-meal-with-empty-quantity.png';
   const riceReference = pointRanges(130, 2, 28, 0.3);
   const eggReference = pointRanges(155, 13, 1, 11);
   const originalRecognition = adaptFrontendMealRecognition({ components: [
-    portionDish('熟米饭', riceReference, '蒸煮', 0.65),
-    portionDish('卤鸡蛋', eggReference, '卤', 0.35),
+    portionDish('熟米饭', riceReference, '蒸煮', 'staple'),
+    portionDish('卤鸡蛋', eggReference, '卤', 'main_dish'),
   ], uncertainty: [] });
   const oldInput = {
     ...originalRecognition,
@@ -235,7 +228,7 @@ test('打开旧餐食时给已有建议份额的空白菜品补估量并保留�
       userQuantity: index === 0 ? { amount: 120, unit: 'g', origin: 'estimated' as const } : null,
     })),
   } as unknown as MealAnalysis;
-  const oldAnalysis = calculateMealNutrition(oldInput, nutritionDataset, 'ai-per100g-v3', {
+  const oldAnalysis = calculateMealNutrition(oldInput, 'ai-per100g-v3', {
     provenance: { model: MOCK_AI_MODEL, createdAt: now },
   });
   const oldMeal: MealRecord = {
@@ -253,7 +246,7 @@ test('打开旧餐食时给已有建议份额的空白菜品补估量并保留�
   const eggGrams = Number(await portionQuantity(page, 2).inputValue());
   expect(riceGrams).toBe(120);
   expect(eggGrams).toBeGreaterThan(0);
-  await expect(page.getByTestId('meal-portion-estimate')).toContainText('为新补估菜品填入建议量');
+  await expect(page.getByTestId('meal-portion-estimate')).toHaveText('已保留本餐保存的食用量，并为新增菜品按常规份量预填。');
   await confirmPortionReview(page);
   await expectPortionFormula(page, [
     { grams: riceGrams, per100g: riceReference },
@@ -263,29 +256,63 @@ test('打开旧餐食时给已有建议份额的空白菜品补估量并保留�
   expect(errors).toEqual([]);
 });
 
+test('重开已保存克数时按显示原值确认整颗蛋及不同体格、餐次下的主食', async ({ page }) => {
+  const now = new Date().toISOString();
+  const dishes = [portionDish('水煮蛋', undefined, '煮', 'main_dish'),
+    portionDish('茶叶蛋', undefined, '卤', 'main_dish'), portionDish('熟米饭')];
+  const grams = [100, 80, 160];
+  const recognition = adaptFrontendMealRecognition({ components: dishes, uncertainty: [] });
+  const analysis = calculateMealNutrition({ ...recognition, components: recognition.components.map((component, index) => ({
+    ...component, userQuantity: { amount: grams[index], unit: 'g', origin: 'estimated' },
+  })) } as unknown as MealAnalysis, 'ai-per100g-v3', { provenance: { model: MOCK_AI_MODEL, createdAt: now } });
+  const meal: MealRecord = { id: 'saved-egg-grams', type: 'meal', createdAt: now, occurredAt: now, revision: 1,
+    mealType: '晚餐', foodName: '保存的整颗蛋和米饭', portion: '', note: '', source: 'ai', estimateStatus: 'estimated',
+    analyses: [{ id: 'saved-egg-grams-analysis', sourceVersion: 1, model: MOCK_AI_MODEL, createdAt: now, analysis }],
+  };
+  await restorePortionMeals(page, [meal], { heightCm: 190, weightKg: 90 });
+  await reopenPortionMeal(page, meal.foodName);
+  await reopenPortionReview(page);
+  const review = portionReview(page);
+  for (const [index, amount] of grams.entries()) {
+    const dish = index + 1;
+    const confirm = review.getByTestId(`review-dish-${dish}-confirm-quantity`);
+    await expect(portionQuantity(page, dish)).toHaveValue(String(amount));
+    await confirm.click();
+    await expect(portionQuantity(page, dish)).toHaveValue(String(amount));
+    await expect(confirm).toHaveCount(0);
+  }
+  await expect(review.getByTestId('review-dish-1-egg-2')).toHaveText('2 个');
+  await expect(review.getByTestId('review-dish-3-mult-1')).toHaveAccessibleName('恢复 1 倍（160 g）');
+  await confirmPortionReview(page);
+  await savePortionMeal(page);
+  const { archive } = await exportPortionBackup(page);
+  expect(latestPortionAnalysis(archive.data.meals[0]).analysis.components!.map((dish) => dish.userQuantity))
+    .toEqual(grams.map((amount) => ({ amount, unit: 'g', origin: 'user' })));
+});
+
 test('已知未成年时解释成人参考不适用，不建议为补量发起AI复核', async ({ page }) => {
   await openSavedPortionReview(page, portionDish('熟米饭'), { ageYears: 16 });
   await expect(portionQuantity(page)).toHaveValue('');
   const guidance = page.getByTestId('meal-portion-estimate');
   await expect(guidance).toContainText('未成年人');
-  await expect(guidance).toContainText('逐菜填写食用量');
+  await expect(guidance).toContainText('逐菜填写实际食用量');
   await expect(guidance).not.toContainText('AI 复核');
 });
 
-test('热量密度低于换算边界时说明原因，不建议无效的AI复核', async ({ page }) => {
-  await openSavedPortionReview(page, portionDish('清汤蔬菜', pointRanges(40, 1, 8, 1), '煮'));
+test('汤饮的热量密度与默认份量冲突时提示手填克数', async ({ page }) => {
+  await openSavedPortionReview(page, portionDish('浓奶昔', pointRanges(180, 3, 23, 8), '搅拌', 'soup_drink'));
   await expect(portionQuantity(page)).toHaveValue('');
   const guidance = page.getByTestId('meal-portion-estimate');
-  await expect(guidance).toContainText('热量密度');
-  await expect(guidance).toContainText('手动填写各菜食用量');
+  await expect(guidance).toContainText('请核对后填写实际食用量');
+  await expect(page.getByTestId('review-dish-1')).toContainText('该菜热量密度与默认份量类型不符，未自动预填，请手动填写克数。');
   await expect(guidance).not.toContainText('AI 复核');
 });
 
-test('份额把握较低时仍采用 AI 的最佳估计并自动填入每道菜', async ({ page }) => {
+test('实际份额未知时按食物形态为每道菜预填常规克数', async ({ page }) => {
   const errors = capturePortionErrors(page);
-  const rice = portionDish('米饭', pointRanges(130, 2, 28, 0.3), '蒸煮', 0.75);
-  rice.uncertainty = ['餐盘中各菜实际份额不清，按主食与主菜组合尽力估计。'];
-  const main = portionDish('煎鱼', pointRanges(220, 24, 0, 13), '煎', 0.25);
+  const rice = portionDish('米饭', pointRanges(130, 2, 28, 0.3), '蒸煮', 'staple');
+  rice.uncertainty = ['餐盘中各菜实际份额不清。'];
+  const main = portionDish('煎鱼', pointRanges(220, 24, 0, 13), '煎', 'main_dish');
   const provider = await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route,
     { components: [rice, main], uncertainty: [] }) });
   await openPortionMeal(page);
@@ -296,7 +323,7 @@ test('份额把握较低时仍采用 AI 的最佳估计并自动填入每道菜'
   expect(riceGrams).toBeGreaterThan(0);
   expect(mainGrams).toBeGreaterThan(0);
   expect(riceGrams).toBeGreaterThan(mainGrams);
-  await expect(page.getByTestId('meal-portion-estimate')).toContainText('按实际情况修改');
+  await expect(page.getByTestId('meal-portion-estimate')).toContainText('常规份量预填');
   await confirmPortionReview(page);
   await expectPortionFormula(page, [
     { grams: riceGrams, per100g: pointRanges(130, 2, 28, 0.3) },
@@ -464,7 +491,7 @@ test('确认触发的复核失败保留编辑和旧表单，不自动重试，�
 test('用户覆盖和主动清空优先，显式复核及刷新重开保持清空，部分小计只计入有数量的菜', async ({ page }) => {
   const errors = capturePortionErrors(page);
   const chicken = pointRanges(100, 20, 5, 3);
-  const answer = { components: [portionDish('熟米饭', pointRanges(), '蒸煮', 0.7), portionDish('清蒸鸡肉', chicken, '清蒸', 0.3)], uncertainty: [] };
+  const answer = { components: [portionDish('熟米饭', pointRanges(), '蒸煮', 'staple'), portionDish('清蒸鸡肉', chicken, '清蒸', 'main_dish')], uncertainty: [] };
   const provider = await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route, answer) });
   await openPortionMeal(page);
   await uploadPortionPhoto(page);
@@ -520,7 +547,7 @@ for (const kind of ['unknown', 'identity-conflict'] as const) {
     await uploadPortionPhoto(page);
     const recognitionCount = provider.responses().length;
     await expect(portionQuantity(page)).toHaveValue('');
-    await expect(page.getByTestId('meal-portion-estimate')).toContainText(/未知|未确认|待确认|无法|缺少/);
+    await expect(page.getByTestId('meal-portion-estimate')).toContainText('暂无可预填菜品');
     await expect(portionReview(page)).toContainText('热量 —');
     await confirmPortionReview(page);
     await expectPortionTotals(page, null);
@@ -575,11 +602,11 @@ for (const degradation of ['unknown-reference', 'same-name-identity-conflict', '
     const errors = capturePortionErrors(page);
     const chicken = pointRanges(100, 20, 5, 3);
     const updatedRice = pointRanges(240, 12, 30, 7);
-    const original = { components: [portionDish('熟米饭'), portionDish('清蒸鸡肉', chicken, '清蒸')], uncertainty: [] };
-    const affected = degradation === 'unknown-reference' ? portionDish('清蒸鸡肉', null, '清蒸')
+    const original = { components: [portionDish('熟米饭'), portionDish('清蒸鸡肉', chicken, '清蒸', 'main_dish')], uncertainty: [] };
+    const affected = degradation === 'unknown-reference' ? portionDish('清蒸鸡肉', null, '清蒸', 'main_dish')
       : degradation === 'same-name-identity-conflict'
-        ? { ...portionDish('清蒸鸡肉', chicken, '清蒸'), uncertainty: ['菜品身份冲突，食材身份无法确认。'] }
-        : portionDish('清蒸鸡肉', chicken, '清蒸');
+        ? { ...portionDish('清蒸鸡肉', chicken, '清蒸', 'main_dish'), uncertainty: ['菜品身份冲突，食材身份无法确认。'] }
+        : portionDish('清蒸鸡肉', chicken, '清蒸', 'main_dish');
     const reviewed = { components: [portionDish('番茄炖饭', updatedRice), affected],
       uncertainty: degradation === 'unrecognized-extra-dish' ? ['还有一道主食未识别。'] : [] };
     let calls = 0;

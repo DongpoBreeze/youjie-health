@@ -1,0 +1,703 @@
+{
+  "generatedAt": "2026-11-15T04:00:00.000Z",
+  "legacyUnconfirmedAssumption": "热量仍沿用按目标建议量预填，尚未核对实际克数。",
+  "meals": [
+    {
+      "id": "legacy-ingredient-v1",
+      "type": "meal",
+      "createdAt": "2026-11-15T04:00:00.000Z",
+      "occurredAt": "2026-11-15T04:00:00.000Z",
+      "timezone": "UTC",
+      "revision": 1,
+      "mealType": "午餐",
+      "foodName": "白米饭、水煮蛋",
+      "portion": "",
+      "note": "",
+      "source": "photo",
+      "estimateStatus": "estimated",
+      "analyses": [
+        {
+          "id": "legacy-ingredient-v1-v1",
+          "model": "legacy/fixture",
+          "createdAt": "2026-11-15T04:00:00.000Z",
+          "sourceVersion": 1,
+          "analysis": {
+            "status": "estimated",
+            "confidence": 1,
+            "estimateScope": "consumed_intake",
+            "coverage": {
+              "matched": 2,
+              "total": 2,
+              "unknownLabels": []
+            },
+            "foodName": "白米饭、水煮蛋",
+            "calories": {
+              "min": 272.5,
+              "max": 311.5
+            },
+            "protein": {
+              "min": 10.3,
+              "max": 11.2
+            },
+            "carbs": {
+              "min": 42.8,
+              "max": 51.4
+            },
+            "fat": {
+              "min": 5.7,
+              "max": 5.9
+            },
+            "components": [
+              {
+                "foodId": "rice_white_long_grain_cooked",
+                "label": "白米饭",
+                "grams": {
+                  "min": 150,
+                  "max": 180
+                },
+                "quantitySource": "user",
+                "consumedFraction": {
+                  "min": 1,
+                  "max": 1
+                },
+                "uncertainty": [],
+                "source": {
+                  "provider": "usda-fdc",
+                  "fdcId": "168878",
+                  "dataset": "SR Legacy 2018-04",
+                  "sourceUrl": "https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_sr_legacy_food_json_2018-04.zip",
+                  "description": "Rice, white, long-grain, regular, enriched, cooked",
+                  "preparation": "熟制（煮，长粒，强化）",
+                  "per100g": {
+                    "calories": 130,
+                    "protein": 2.69,
+                    "carbs": 28.2,
+                    "fat": 0.28
+                  }
+                }
+              },
+              {
+                "foodId": "egg_hard_boiled",
+                "label": "水煮蛋",
+                "grams": {
+                  "min": 50,
+                  "max": 50
+                },
+                "quantitySource": "user",
+                "consumedFraction": {
+                  "min": 1,
+                  "max": 1
+                },
+                "uncertainty": [],
+                "source": {
+                  "provider": "usda-fdc",
+                  "fdcId": "173424",
+                  "dataset": "SR Legacy 2018-04",
+                  "sourceUrl": "https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_sr_legacy_food_json_2018-04.zip",
+                  "description": "Egg, whole, cooked, hard-boiled",
+                  "preparation": "熟制（煮，全熟）",
+                  "per100g": {
+                    "calories": 155,
+                    "protein": 12.6,
+                    "carbs": 1.12,
+                    "fat": 10.6
+                  }
+                }
+              }
+            ],
+            "unresolved": [],
+            "assumptions": [],
+            "advice": "旧版食材重量估算。",
+            "nutritionSource": {
+              "provider": "usda-fdc",
+              "dataset": "SR Legacy 2018-04",
+              "sourceUrl": "https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_sr_legacy_food_json_2018-04.zip",
+              "archiveSha256": "0FE8AE486A2C8EB42CB96413F058DEB51863A46C8FB8EEB4B1FB45006DD338EF",
+              "license": "CC0-1.0",
+              "method": "ingredient-weight-v1",
+              "coverage": "complete"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "legacy-user-quantity-v2",
+      "type": "meal",
+      "createdAt": "2026-11-15T04:00:00.000Z",
+      "occurredAt": "2026-11-15T04:00:00.000Z",
+      "timezone": "UTC",
+      "revision": 1,
+      "mealType": "午餐",
+      "foodName": "熟米饭、青菜",
+      "portion": "",
+      "note": "",
+      "source": "photo",
+      "estimateStatus": "estimated",
+      "analyses": [
+        {
+          "id": "legacy-user-quantity-v2-v1",
+          "model": "legacy/fixture",
+          "createdAt": "2026-11-15T04:00:00.000Z",
+          "sourceVersion": 1,
+          "analysis": {
+            "status": "approximate",
+            "confidence": 0.5,
+            "coverage": {
+              "matched": 2,
+              "total": 2,
+              "unknownLabels": [],
+              "counted": 2,
+              "missingQuantityLabels": [],
+              "unknownNutritionLabels": []
+            },
+            "foodName": "熟米饭、青菜",
+            "calories": {
+              "min": 235,
+              "max": 315
+            },
+            "protein": {
+              "min": 6,
+              "max": 12.1
+            },
+            "carbs": {
+              "min": 50.3,
+              "max": 72.3
+            },
+            "fat": {
+              "min": 0.4,
+              "max": 4.5
+            },
+            "components": [
+              {
+                "foodId": "rice_white_long_grain_cooked",
+                "label": "熟米饭",
+                "grams": null,
+                "quantitySource": "unknown",
+                "consumedFraction": null,
+                "userQuantity": {
+                  "amount": 1.5,
+                  "unit": "household",
+                  "origin": "user"
+                },
+                "uncertainty": [],
+                "householdMeasure": {
+                  "label": "半碗熟米饭",
+                  "grams": 100,
+                  "approximate": true
+                },
+                "source": {
+                  "provider": "usda-fdc",
+                  "fdcId": "168878",
+                  "dataset": "SR Legacy 2018-04",
+                  "sourceUrl": "https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_sr_legacy_food_json_2018-04.zip",
+                  "description": "Rice, white, long-grain, regular, enriched, cooked",
+                  "preparation": "熟制（煮，长粒，强化）",
+                  "per100g": {
+                    "calories": 130,
+                    "protein": 2.69,
+                    "carbs": 28.2,
+                    "fat": 0.28
+                  },
+                  "householdMeasure": {
+                    "label": "半碗熟米饭",
+                    "grams": 100,
+                    "approximate": true
+                  }
+                }
+              },
+              {
+                "foodId": null,
+                "label": "青菜",
+                "grams": null,
+                "quantitySource": "unknown",
+                "consumedFraction": null,
+                "userQuantity": {
+                  "amount": 200,
+                  "unit": "g",
+                  "origin": "user"
+                },
+                "category": "vegetable",
+                "uncertainty": [],
+                "householdMeasure": null,
+                "source": {
+                  "provider": "local-category",
+                  "dataset": "Local generic category ranges v1",
+                  "categoryId": "vegetable",
+                  "per100gRange": {
+                    "calories": {
+                      "min": 20,
+                      "max": 60
+                    },
+                    "protein": {
+                      "min": 1,
+                      "max": 4
+                    },
+                    "carbs": {
+                      "min": 4,
+                      "max": 15
+                    },
+                    "fat": {
+                      "min": 0,
+                      "max": 2
+                    }
+                  }
+                }
+              }
+            ],
+            "unresolved": [],
+            "assumptions": [],
+            "advice": "旧版用户份量估算。",
+            "nutritionSource": {
+              "provider": "mixed",
+              "dataset": "USDA SR Legacy + local generic category ranges v1",
+              "sourceUrl": "https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_sr_legacy_food_json_2018-04.zip",
+              "archiveSha256": "0FE8AE486A2C8EB42CB96413F058DEB51863A46C8FB8EEB4B1FB45006DD338EF",
+              "license": "CC0-1.0",
+              "method": "user-quantity-v2",
+              "coverage": "incomplete"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "legacy-ai-v3-estimated",
+      "type": "meal",
+      "createdAt": "2026-11-15T04:00:00.000Z",
+      "occurredAt": "2026-11-15T04:00:00.000Z",
+      "timezone": "UTC",
+      "revision": 1,
+      "mealType": "午餐",
+      "foodName": "熟米饭、水煮蛋",
+      "portion": "",
+      "note": "",
+      "source": "photo",
+      "estimateStatus": "estimated",
+      "analyses": [
+        {
+          "id": "legacy-ai-v3-estimated-v1",
+          "model": "legacy/fixture",
+          "createdAt": "2026-11-15T04:00:00.000Z",
+          "sourceVersion": 1,
+          "analysis": {
+            "status": "approximate",
+            "confidence": 0.9,
+            "foodName": "熟米饭、水煮蛋",
+            "calories": {
+              "min": 277,
+              "max": 314
+            },
+            "protein": {
+              "min": 10.1,
+              "max": 11.8
+            },
+            "carbs": {
+              "min": 45.2,
+              "max": 51.2
+            },
+            "fat": {
+              "min": 5.1,
+              "max": 6.7
+            },
+            "components": [
+              {
+                "foodId": null,
+                "label": "熟米饭",
+                "grams": null,
+                "quantitySource": "unknown",
+                "consumedFraction": null,
+                "userQuantity": {
+                  "amount": 180,
+                  "unit": "g",
+                  "origin": "estimated"
+                },
+                "recommendedShare": 0.7,
+                "confidence": 0.9,
+                "cookingMethod": "蒸",
+                "uncertainty": [],
+                "source": {
+                  "provider": "model",
+                  "basisGrams": 100,
+                  "method": "typical_recipe",
+                  "per100gRange": {
+                    "calories": {
+                      "min": 115,
+                      "max": 130
+                    },
+                    "protein": {
+                      "min": 2.3,
+                      "max": 2.8
+                    },
+                    "carbs": {
+                      "min": 25,
+                      "max": 28
+                    },
+                    "fat": {
+                      "min": 0.2,
+                      "max": 0.5
+                    }
+                  },
+                  "recipeBasis": "常见蒸白米饭。",
+                  "assumptions": [],
+                  "confidence": 0.9,
+                  "model": "legacy/vision-v1",
+                  "generatedAt": "2026-11-15T04:00:00.000Z"
+                },
+                "householdMeasure": {
+                  "label": "半碗熟米饭",
+                  "grams": 100,
+                  "approximate": true
+                }
+              },
+              {
+                "foodId": null,
+                "label": "水煮蛋",
+                "grams": null,
+                "quantitySource": "unknown",
+                "consumedFraction": null,
+                "userQuantity": {
+                  "amount": 1,
+                  "unit": "household",
+                  "origin": "user"
+                },
+                "recommendedShare": 0.3,
+                "confidence": 0.9,
+                "cookingMethod": "煮",
+                "uncertainty": [],
+                "source": {
+                  "provider": "model",
+                  "basisGrams": 100,
+                  "method": "typical_recipe",
+                  "per100gRange": {
+                    "calories": {
+                      "min": 140,
+                      "max": 160
+                    },
+                    "protein": {
+                      "min": 12,
+                      "max": 13.5
+                    },
+                    "carbs": {
+                      "min": 0.5,
+                      "max": 1.5
+                    },
+                    "fat": {
+                      "min": 9.5,
+                      "max": 11.5
+                    }
+                  },
+                  "recipeBasis": "全蛋水煮。",
+                  "assumptions": [],
+                  "confidence": 0.9,
+                  "model": "legacy/vision-v1",
+                  "generatedAt": "2026-11-15T04:00:00.000Z"
+                },
+                "householdMeasure": {
+                  "label": "1 个鸡蛋",
+                  "grams": 50,
+                  "approximate": true
+                }
+              }
+            ],
+            "coverage": {
+              "matched": 2,
+              "referenceCount": 2,
+              "total": 2,
+              "counted": 2,
+              "unknownLabels": [],
+              "unknownNutritionLabels": [],
+              "missingQuantityLabels": []
+            },
+            "unresolved": [],
+            "assumptions": [
+              "食用量含按一般成人、体重或热量目标及餐次参考估计的数量，未作为称重实测，也未从照片推断重量；本餐营养为近似估算，可按实际食用量修改。",
+              "食用量参考：每日 1800～1800 kcal，午餐 630～630 kcal。"
+            ],
+            "advice": "旧版按目标建议量预填。",
+            "nutritionSource": {
+              "provider": "model",
+              "method": "ai-per100g-v3",
+              "coverage": "complete"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "legacy-manual-suggested",
+      "type": "meal",
+      "createdAt": "2026-11-15T04:00:00.000Z",
+      "occurredAt": "2026-11-15T04:00:00.000Z",
+      "timezone": "UTC",
+      "revision": 1,
+      "mealType": "午餐",
+      "foodName": "熟米饭、水煮蛋",
+      "portion": "",
+      "note": "",
+      "source": "photo",
+      "estimateStatus": "estimated",
+      "analyses": [
+        {
+          "id": "legacy-manual-suggested-v1",
+          "model": "legacy/fixture",
+          "createdAt": "2026-11-15T04:00:00.000Z",
+          "sourceVersion": 1,
+          "analysis": {
+            "status": "estimated",
+            "confidence": 0.9,
+            "estimateScope": "consumed_intake",
+            "coverage": {
+              "matched": 2,
+              "total": 2,
+              "unknownLabels": [],
+              "counted": 2,
+              "referenceCount": 2,
+              "missingQuantityLabels": [],
+              "unknownNutritionLabels": []
+            },
+            "foodName": "熟米饭、水煮蛋",
+            "calories": {
+              "min": 277,
+              "max": 314
+            },
+            "protein": {
+              "min": 25,
+              "max": 25
+            },
+            "carbs": {
+              "min": 45.2,
+              "max": 51.2
+            },
+            "fat": {
+              "min": 5.1,
+              "max": 6.7
+            },
+            "assumptions": [
+              "食用量含按一般成人、体重或热量目标及餐次参考估计的数量，未作为称重实测，也未从照片推断重量；本餐营养为近似估算，可按实际食用量修改。",
+              "食用量参考：每日 1800～1800 kcal，午餐 630～630 kcal。",
+              "热量仍沿用按目标建议量预填，尚未核对实际克数。"
+            ],
+            "advice": "营养为用户手动填写的整餐总量，仅汇总已填写项目；原菜品与每 100 g 参考保留供核对，未按菜品重新求和。",
+            "components": [
+              {
+                "foodId": null,
+                "label": "熟米饭",
+                "grams": null,
+                "recommendedShare": 0.7,
+                "userQuantity": {
+                  "amount": 180,
+                  "unit": "g",
+                  "origin": "estimated"
+                },
+                "householdMeasure": {
+                  "label": "半碗熟米饭",
+                  "grams": 100,
+                  "approximate": true
+                },
+                "quantitySource": "unknown",
+                "consumedFraction": null,
+                "cookingMethod": "蒸",
+                "confidence": 0.9,
+                "uncertainty": [],
+                "source": {
+                  "provider": "model",
+                  "basisGrams": 100,
+                  "method": "typical_recipe",
+                  "per100gRange": {
+                    "calories": {
+                      "min": 115,
+                      "max": 130
+                    },
+                    "protein": {
+                      "min": 2.3,
+                      "max": 2.8
+                    },
+                    "carbs": {
+                      "min": 25,
+                      "max": 28
+                    },
+                    "fat": {
+                      "min": 0.2,
+                      "max": 0.5
+                    }
+                  },
+                  "recipeBasis": "常见蒸白米饭。",
+                  "assumptions": [],
+                  "confidence": 0.9,
+                  "model": "legacy/vision-v1",
+                  "generatedAt": "2026-11-15T04:00:00.000Z"
+                }
+              },
+              {
+                "foodId": null,
+                "label": "水煮蛋",
+                "grams": null,
+                "recommendedShare": 0.3,
+                "userQuantity": {
+                  "amount": 1,
+                  "unit": "household",
+                  "origin": "user"
+                },
+                "householdMeasure": {
+                  "label": "1 个鸡蛋",
+                  "grams": 50,
+                  "approximate": true
+                },
+                "quantitySource": "unknown",
+                "consumedFraction": null,
+                "cookingMethod": "煮",
+                "confidence": 0.9,
+                "uncertainty": [],
+                "source": {
+                  "provider": "model",
+                  "basisGrams": 100,
+                  "method": "typical_recipe",
+                  "per100gRange": {
+                    "calories": {
+                      "min": 140,
+                      "max": 160
+                    },
+                    "protein": {
+                      "min": 12,
+                      "max": 13.5
+                    },
+                    "carbs": {
+                      "min": 0.5,
+                      "max": 1.5
+                    },
+                    "fat": {
+                      "min": 9.5,
+                      "max": 11.5
+                    }
+                  },
+                  "recipeBasis": "全蛋水煮。",
+                  "assumptions": [],
+                  "confidence": 0.9,
+                  "model": "legacy/vision-v1",
+                  "generatedAt": "2026-11-15T04:00:00.000Z"
+                }
+              }
+            ],
+            "nutritionSource": {
+              "provider": "manual",
+              "calculatedAt": "2026-11-15T04:00:00.000Z",
+              "method": "manual-total-v1"
+            },
+            "unresolved": []
+          }
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "legacy-ingredient-v1": {
+      "calories": {
+        "min": 272.5,
+        "max": 311.5
+      },
+      "protein": {
+        "min": 10.3,
+        "max": 11.2
+      },
+      "carbs": {
+        "min": 42.8,
+        "max": 51.4
+      },
+      "fat": {
+        "min": 5.7,
+        "max": 5.9
+      },
+      "hasCalories": true,
+      "hasAnyNutrient": true,
+      "hasUnconfirmedSuggestedQuantity": false,
+      "allSuggestedOnly": false,
+      "isIncomplete": false,
+      "missingLabels": [],
+      "countedDishes": 2,
+      "totalDishes": 2,
+      "needsPortionInput": false
+    },
+    "legacy-user-quantity-v2": {
+      "calories": {
+        "min": 235,
+        "max": 315
+      },
+      "protein": {
+        "min": 6,
+        "max": 12.1
+      },
+      "carbs": {
+        "min": 50.3,
+        "max": 72.3
+      },
+      "fat": {
+        "min": 0.4,
+        "max": 4.5
+      },
+      "hasCalories": true,
+      "hasAnyNutrient": true,
+      "hasUnconfirmedSuggestedQuantity": false,
+      "allSuggestedOnly": false,
+      "isIncomplete": true,
+      "missingLabels": [],
+      "countedDishes": 2,
+      "totalDishes": 2,
+      "needsPortionInput": false
+    },
+    "legacy-ai-v3-estimated": {
+      "calories": {
+        "min": 277,
+        "max": 314
+      },
+      "protein": {
+        "min": 10.1,
+        "max": 11.8
+      },
+      "carbs": {
+        "min": 45.2,
+        "max": 51.2
+      },
+      "fat": {
+        "min": 5.1,
+        "max": 6.7
+      },
+      "hasCalories": true,
+      "hasAnyNutrient": true,
+      "hasUnconfirmedSuggestedQuantity": true,
+      "allSuggestedOnly": false,
+      "isIncomplete": false,
+      "missingLabels": [],
+      "countedDishes": 2,
+      "totalDishes": 2,
+      "needsPortionInput": false
+    },
+    "legacy-manual-suggested": {
+      "calories": {
+        "min": 277,
+        "max": 314
+      },
+      "protein": {
+        "min": 25,
+        "max": 25
+      },
+      "carbs": {
+        "min": 45.2,
+        "max": 51.2
+      },
+      "fat": {
+        "min": 5.1,
+        "max": 6.7
+      },
+      "hasCalories": true,
+      "hasAnyNutrient": true,
+      "hasUnconfirmedSuggestedQuantity": true,
+      "allSuggestedOnly": true,
+      "isIncomplete": false,
+      "missingLabels": [],
+      "countedDishes": 2,
+      "totalDishes": 2,
+      "needsPortionInput": false
+    }
+  }
+}

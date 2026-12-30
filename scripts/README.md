@@ -23,7 +23,7 @@ npm run test:scripts
 |---|---|---|
 | 本地开发预览 | `start-local-preview.mjs` | `npm run web:codex` 的诊断入口；普通 App 使用 `npm run dev`，固定 `http://localhost:8081/` |
 | Android 构建 | `android-build.ps1`、`prepare-android.ps1`、`autolinking-ascii.mjs` | 构建步骤和设备验证范围见 [Android 说明](../docs/android-testing.md) |
-| 营养数据与离线评估 | `import-usda.mjs`、`evaluate-meal-dataset.mjs` | USDA 用于旧记录兼容；评估器不调用模型，缺少真值时保留待评估状态 |
+| 营养数据与离线评估 | `../server/legacy-nutrition/`、`evaluate-meal-dataset.mjs` | 服务端保留旧口径的 USDA 数据；评估器离线运行，缺少真值时保留待评估状态 |
 | 单图及批次诊断 | `test-meal-frontend.mjs`、`test-real-food-image.mjs`、`batch-real-food-image.mjs`、`capture-app-food-image.mjs` | 按各自协议和冻结输入运行；保存请求记录，不覆盖餐食原始输入 |
 | 请求账本与报告 | `real-meal-test-ledger.mjs`、`meal-comparison.mjs`、`build-real-meal-comparison.mjs`、`build-meal-ab-report.mjs` | 保留历史请求和失败；报告不替代人工营养真值 |
 | 历史对照与速度试验 | `meal-ab-*`、`meal-latency-*`、`meal-effort-speed-trial.*`、`meal-high-nutrition-comparison.*`、`meal-multidish-speed-trial.*` | 保留原路径，以免破坏源码指纹和报告引用；不是当前 App 的调用入口 |
@@ -35,5 +35,5 @@ npm run test:scripts
 
 - 当前规格从[文档索引](../docs/README.md)进入，历史运行结果从[开发记录](../docs/development.md)查找。
 - `artifacts/` 被 Git 忽略，但不等于可以整体删除。真实响应、失败 trace、冻结照片和请求账本可能是唯一证据。
-- `server/usda-data.test.mjs` 依赖 `artifacts/usda/` 的原始 USDA ZIP；部分历史脚本测试还依赖以前冻结的图片和 manifest。全新检出后的复现条件尚未完全自足。
+- 本地食物库移至 `server/legacy-nutrition/` 时，已退役 `scripts/import-usda.mjs` 和 `server/usda-data.test.mjs`。部分历史实验仍需使用先前冻结的图片和 manifest 才能复现。
 - 本轮整理保留旧工具及其冻结检查；后续应将普通离线测试改为临时合成 fixture，将历史实验的复现检查单独运行。

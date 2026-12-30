@@ -182,17 +182,17 @@ test('A 建议克数待核对，可从首页抵达，并在日均和摘要中保
       userQuantity: { amount: 500, unit: 'g', origin: 'estimated' },
       userNutritionPer100g: { calories: { min: 440, max: 440 }, protein: { min: 21, max: 21 }, carbs: { min: 50, max: 50 }, fat: { min: 17.2, max: 17.2 } },
     }],
-  }, undefined, 'reference-quantity-v1');
+  }, 'reference-quantity-v1');
   await restoreData(page, { profile: { goal: 'health', ageYears: 32, heightCm: 175, weightKg: 70, calorieTarget: 2000 }, meals: [meal] });
   const card = page.getByTestId('today-nutrition');
   const notice = card.getByRole('button', { name: '核对建议量鸡肉饭的食用量' });
-  await expect(notice.getByText('含按目标建议量预填 · 核对克数后判定达标', { exact: true })).toBeVisible();
+  await expect(notice.getByText('含按常规份量预填 · 核对克数后判定达标', { exact: true })).toBeVisible();
   await expect(card.getByTestId('today-target-delta')).toContainText('核对克数后判定达标');
   await expect(card.getByTestId('today-nutrient-protein')).toContainText('参考 84–112 g');
   await card.getByRole('button', { name: '口径说明' }).click();
   await expect(card.getByText(/肾功能异常请遵医嘱/)).toBeVisible();
   const pending = page.getByTestId(`today-incomplete-meal-${meal.id}`);
-  await expect(pending).toContainText('按目标建议量预填 · 待核对克数');
+  await expect(pending).toContainText('按常规份量预填 · 待核对克数');
   if (info.project.name === 'mobile') {
     const trainingMetrics = page.getByTestId('today-kpi-training');
     await expect(pending).toBeVisible();
@@ -201,14 +201,14 @@ test('A 建议克数待核对，可从首页抵达，并在日均和摘要中保
   }
   await page.getByRole('button', { name: '查看完整摘要' }).click();
   await expect(page.getByText('今日关注', { exact: true })).toHaveCount(0);
-  await expect(page.getByTestId('today-focus-message')).toContainText('按目标建议量预填');
+  await expect(page.getByTestId('today-focus-message')).toContainText('按常规份量预填');
   await expect(page.getByText('记饮食', { exact: true })).toHaveCount(1);
 
   await page.getByTestId('today-kpi-meal').click();
   const history = page.getByTestId('history-meal-hero');
   await expect(history.getByText('日均已记录热量', { exact: true })).toBeVisible();
-  await expect(history.getByText('含按目标建议量预填 · 待核对克数')).toBeVisible();
-  await expect(page.getByTestId(`history-meal-card-${meal.id}`)).toContainText('按目标建议量 · 待核对');
+  await expect(history.getByText('含按常规份量预填 · 待核对克数')).toBeVisible();
+  await expect(page.getByTestId(`history-meal-card-${meal.id}`)).toContainText('按常规份量 · 待核对');
   await page.getByTestId('history-back').click();
   await page.getByRole('tab', { name: '趋势', exact: true }).click();
   await expect(page.getByTestId('trends-food-chart-day-2026-11-30')).toHaveAccessibleName(/待核对克数/);

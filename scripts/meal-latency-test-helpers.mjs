@@ -3,6 +3,7 @@ import { mkdtemp, rm, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { legacyMealPromptCatalog, readLegacyNutritionDataset } from '../server/legacy-nutrition/dataset.mjs';
 import { mealRecognitionInstructions } from '../shared/nutrition.mjs';
 import { registerOfflineInputs } from './meal-experiment-inputs.mjs';
 import { LATENCY_CONFIG, LATENCY_PROFILES, makeLatencySchedule, sha256 } from './meal-latency-core.mjs';
@@ -103,9 +104,8 @@ export async function syntheticLatencyOptions(directory, extra = {}) {
       prepared: { path, sha256: sha256(bytes), bytes: bytes.length, width: 2, height: 2, mime: 'image/jpeg' } });
   }
   const fixtureProjectRoot = extra.projectRoot ?? projectRoot;
-  const catalog = JSON.parse(await readFile(join(fixtureProjectRoot, 'data/nutrition/usda-sr-legacy.json'), 'utf8'));
-  const categories = JSON.parse(await readFile(join(fixtureProjectRoot, 'data/nutrition/category-ranges.json'), 'utf8'));
-  const conciseSha = sha256(mealRecognitionInstructions('whole', catalog.foods, Object.keys(categories.categories), 'concise'));
+  const { foods, categoryIds } = legacyMealPromptCatalog(readLegacyNutritionDataset(join(fixtureProjectRoot, 'server/legacy-nutrition')));
+  const conciseSha = sha256(mealRecognitionInstructions('whole', foods, categoryIds, 'concise'));
   const fixture = registerOfflineInputs({ root, evidence, conciseSha, latencyRunId: 'offline-source-latency',
     effortRunId: 'offline-source-effort', nutritionRunId: 'offline-source-nutrition',
     meals: [meals[0], meals[3], meals[5]].map((row, index) => ({ mealId: row.mealId, label: `合成测试餐 ${index + 1}`,

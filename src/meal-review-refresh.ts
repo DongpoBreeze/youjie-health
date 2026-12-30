@@ -1,6 +1,6 @@
 import type { MealRecord, NutrientRanges, Profile } from './types';
 import { buildMealReviewAnalysis, type MealReviewRow } from './meal-review';
-import { estimateMealPortion, hasIncompleteMealRecognition } from './meal-portion-reference';
+import { estimateMealPortion, hasIncompleteMealRecognition, PORTION_ROLE_LABELS } from './meal-portion-reference';
 import { hasMealIdentityConflict, resolveStoredNutritionReference } from '../shared/nutrition.mjs';
 
 type ReviewAnalysis = ReturnType<typeof buildMealReviewAnalysis>;
@@ -95,22 +95,25 @@ export function withPortionAssumption(
   if (!analysis.components?.some((component) => component.userQuantity?.origin === 'estimated')) return analysis;
   const reference = estimateMealPortion(profile, mealType, analysis);
   if (reference.status !== 'ready') return analysis;
-  const prefix = options.append ? '新增食用量参考：' : '食用量参考：';
-  const range = (value: { min: number; max: number } | null) => value ? `${value.min}～${value.max}` : '未知';
+  const prefix = options.append ? '新增常规份量参考：' : '常规份量参考：';
+  const isPortionDetail = (item: string) => /^(?:新增)?(?:食用量|常规份量)参考：/.test(item);
   const selectedIndices = options.componentIndices ? new Set(options.componentIndices) : undefined;
-  const dishes = reference.dishes.filter((dish) => !selectedIndices || selectedIndices.has(dish.index))
-    .map((dish) => `${dish.label} ${(dish.share * 100).toFixed(0)}% ${range(dish.grams)} g`).join('、');
+  const dishes = reference.dishes.flatMap((dish) => {
+    const quantity = analysis.components?.[dish.index]?.userQuantity;
+    if (dish.grams === null || quantity?.origin !== 'estimated' || (selectedIndices && !selectedIndices.has(dish.index))) return [];
+    const roleLabel = dish.role ? PORTION_ROLE_LABELS[dish.role] : PORTION_ROLE_LABELS.main_dish;
+    const grams = quantity.unit === 'g' ? quantity.amount : dish.grams;
+    return [`${dish.label}（${roleLabel}）${grams} g`];
+  }).join('、');
   if (!dishes) return analysis;
-  const detail = `${prefix}每日 ${range(reference.dailyCalories)} kcal，${mealType} ${range(reference.mealCalories)} kcal；`
-    + `${options.append ? '本次新增估量按 AI 对当前完整菜品组合的建议份额换算' : `整餐参考 ${range(reference.totalGrams)} g；按 AI 对本次菜品组合的建议分配`}，各菜参考：${dishes}，默认采用各菜区间中点整数克。`
-    + reference.assumptions.join('');
+  const detail = `${prefix}${reference.summaryLine}。各菜参考：${dishes}。`;
   const assumptions = options.append ? (analysis.assumptions ?? [])
-    : (analysis.assumptions ?? []).filter((item) => !item.startsWith('食用量参考：'));
+    : (analysis.assumptions ?? []).filter((item) => !isPortionDetail(item));
   // Keep both the leading estimate disclosure and the trailing subtotal
   // disclosure when the model already used the full assumption budget.
   const retained = assumptions.length > 79
     ? options.append
-      ? [...new Set([assumptions[0], assumptions.find((item) => item.startsWith('食用量参考：')),
+      ? [...new Set([assumptions[0], assumptions.find(isPortionDetail),
         ...assumptions.slice(-77)].filter((item): item is string => Boolean(item)))].slice(0, 79)
       : [assumptions[0], ...assumptions.slice(-78)]
     : assumptions;

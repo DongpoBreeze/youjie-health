@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { calculateLegacyMealNutrition } from '../server/legacy-nutrition/calculate.mjs';
 import { calculateMealNutrition as calculateShared, validateFrontendMealRecognition, validateMealRecognition } from '../shared/nutrition.mjs';
 import { BackupError, createBackupArchive, parseBackupArchive } from '../src/backup';
 import { estimateMealPortion } from '../src/meal-portion-reference';
@@ -8,7 +9,6 @@ import {
   applyEstimatedMealQuantities, buildMealReviewAnalysis, createMealReviewRows, mealReviewConfirmationMessage,
   mergeReviewedQuantities, updateMealReviewRow,
 } from '../src/meal-review';
-import { calculateMealNutrition, nutritionDataset } from '../src/nutrition';
 import { mealAnalysisSchema, mealComponentSchema } from '../src/nutrition-schema';
 import { emptyData, type MealAnalysis, type MealComponent, type ModelNutritionEstimate, type NutrientRanges } from '../src/types';
 
@@ -18,16 +18,16 @@ const ranges: NutrientRanges = { calories: { min: 200, max: 200 }, protein: { mi
 const estimate: NonNullable<ModelNutritionEstimate> = { basisGrams: 100, method: 'typical_recipe', per100g: ranges,
   recipeBasis: '通常成品配方，油和酱包含在内。', assumptions: [], confidence: 0.8 };
 const rawDish = (changes: Record<string, unknown> = {}) => ({ foodId: null, label: '鸡肉烩菜', cookingMethod: '炖',
-  confidence: 0.9, recommendedShare: 1, uncertainty: [], nutritionEstimate: estimate, ...changes });
+  confidence: 0.9, category: 'main_dish', uncertainty: [], nutritionEstimate: estimate, ...changes });
 const recognition = (components = [rawDish()]) => ({ foodName: '午餐', components, unresolved: [], assumptions: [], advice: '核实食用量。' });
-const analysis = (components = [rawDish()]): MealAnalysis => calculateShared(recognition(components), nutritionDataset, {
+const analysis = (components = [rawDish()]): MealAnalysis => calculateShared(recognition(components), undefined, {
   mode: 'ai-per100g-v3', provenance: { model: 'configured/vision-model', createdAt: now },
 });
 const draftNutrients = (values: NutrientRanges) => Object.fromEntries(Object.entries(values).map(([key, value]) =>
   [key, { min: String(value.min), max: String(value.max) }])) as ReturnType<typeof createMealReviewRows>[number]['nutrients'];
 const defaultRows = (base: MealAnalysis) => applyEstimatedMealQuantities({}, '午餐', base, createMealReviewRows(base));
 
-test('blank recognized dishes get integer midpoint estimates and all four totals without changing raw AI references', () => {
+test('blank recognized dishes get direct gram estimates and all four totals without changing raw AI references', () => {
   const base = analysis();
   const original = structuredClone(base);
   const rows = createMealReviewRows(base);
@@ -38,49 +38,51 @@ test('blank recognized dishes get integer midpoint estimates and all four totals
   assert.notStrictEqual(defaults, rows);
   assert.deepEqual(rows, rowSnapshot);
   assert.equal(defaults[0].id, rows[0].id);
-  assert.equal(defaults[0].quantity, '315');
+  assert.equal(defaults[0].quantity, '130');
   assert.equal(defaults[0].quantityOrigin, 'estimated');
   assert.equal(defaults[0].quantityEdited, false);
   const result = buildMealReviewAnalysis(base, defaults);
   assert.equal(result.status, 'approximate');
-  assert.deepEqual(result.calories, { min: 630, max: 630 });
-  assert.deepEqual(result.protein, { min: 31.5, max: 31.5 });
-  assert.deepEqual(result.carbs, { min: 63, max: 63 });
-  assert.deepEqual(result.fat, { min: 15.7, max: 15.8 });
-  assert.deepEqual(result.components![0].userQuantity, { amount: 315, unit: 'g', origin: 'estimated' });
+  assert.deepEqual(result.calories, { min: 260, max: 260 });
+  assert.deepEqual(result.protein, { min: 13, max: 13 });
+  assert.deepEqual(result.carbs, { min: 26, max: 26 });
+  assert.deepEqual(result.fat, { min: 6.5, max: 6.5 });
+  assert.deepEqual(result.components![0].userQuantity, { amount: 130, unit: 'g', origin: 'estimated' });
   assert.equal(result.components![0].grams, null);
   assert.equal(result.components![0].quantitySource, 'unknown');
   assert.strictEqual(result.components![0].source, base.components![0].source);
   assert.equal(Object.hasOwn(result.components![0], 'userNutritionPer100g'), false);
-  assert.match(result.assumptions.join(' '), /估计的数量.*未作为称重实测.*未从照片推断重量/);
+  assert.match(result.assumptions.join(' '), /预置的常规份量.*未作为称重实测.*未从照片推断重量/);
   assert.deepEqual(base, original);
   mealAnalysisSchema.parse(result);
 });
 
-test('estimated amounts recalculate for body weight, meal type and a valid daily target', () => {
+test('estimated amounts recalculate for body size and meal type independently of the daily target', () => {
   const base = analysis();
   const rows = defaultRows(base);
   const heavier = applyEstimatedMealQuantities({ weightKg: 90 }, '午餐', base, rows);
-  assert.equal(heavier[0].quantity, '473');
+  assert.equal(heavier[0].quantity, '150');
   assert.equal(heavier[0].id, rows[0].id);
   const breakfast = applyEstimatedMealQuantities({ weightKg: 60 }, '早餐', base, heavier);
-  assert.equal(breakfast[0].quantity, '225');
+  assert.equal(breakfast[0].quantity, '90');
   const target = applyEstimatedMealQuantities({ calorieTarget: 2000, weightKg: 90 }, '午餐', base, breakfast);
-  assert.equal(target[0].quantity, '350');
+  assert.equal(target[0].quantity, heavier[0].quantity);
   assert.equal(target[0].quantityOrigin, 'estimated');
   const reference = estimateMealPortion({}, '午餐', base);
-  assert.equal(rows[0].quantity, String(Math.round((reference.dishes[0].grams.min + reference.dishes[0].grams.max) / 2)));
+  assert.equal(rows[0].quantity, String(reference.dishes[0].grams));
+  assert.equal(target[0].baseEstimatedGrams, 150);
 });
 
-test('AI-recommended dish shares control estimates while existing and edited user quantities retain priority', () => {
-  const base = analysis([rawDish({ recommendedShare: 1 / 3 }), rawDish({ label: '蒸米饭', cookingMethod: '蒸', recommendedShare: 2 / 3 })]);
+test('dish roles control estimates while existing and edited user quantities retain priority', () => {
+  const base = analysis([rawDish({ recommendedShare: 0.9 }), rawDish({ label: '蒸米饭', category: 'staple', cookingMethod: '蒸', recommendedShare: 0.1 })]);
   const rows = defaultRows(base);
-  assert.deepEqual(rows.map((row) => row.quantity), ['105', '210']);
+  assert.deepEqual(rows.map((row) => row.quantity), ['130', '180']);
   const edited = updateMealReviewRow(rows[0], { quantity: '123' });
   assert.equal(edited.quantityEdited, true);
   assert.equal(edited.quantityOrigin, 'user');
   const changed = applyEstimatedMealQuantities({ weightKg: 90 }, '午餐', base, [edited, rows[1]]);
-  assert.deepEqual(changed.map((row) => row.quantity), ['123', '315']);
+  assert.deepEqual(changed.map((row) => row.quantity), ['123', '210']);
+  assert.deepEqual(changed.map((row) => row.baseEstimatedGrams), [150, 210]);
   assert.deepEqual(buildMealReviewAnalysis(base, changed).components!.map((component) => component.userQuantity?.origin), ['user', 'estimated']);
   const legacyUser = analysis([rawDish({ userQuantity: { amount: 127, unit: 'g' } })]);
   const restored = createMealReviewRows(legacyUser)[0];
@@ -103,12 +105,30 @@ test('reopening a saved meal fills eligible blank quantities without changing sa
   assert.equal(reopened[0].quantity, '88');
   assert.ok(Number(reopened[1].quantity) > 0);
   assert.equal(reopened[2].quantity, '65');
+  assert.equal(rows[2].baseEstimatedGrams, 65);
+  assert.equal(reopened[2].baseEstimatedGrams, 65);
   assert.deepEqual(reopened.map((row) => row.quantityOrigin), ['user', 'estimated', 'estimated']);
 
   const cleared = updateMealReviewRow(reopened[1], { quantity: '' });
   const afterClear = applyEstimatedMealQuantities({}, '午餐', base, [reopened[0], cleared, reopened[2]], { preserveExistingEstimates: true });
   assert.equal(afterClear[1].quantity, '');
   assert.equal(afterClear[1].quantityEdited, true);
+});
+
+test('a calorie-density conflict clears only an unconfirmed soup estimate, even when preserving quantities', () => {
+  const soupRanges = { ...ranges, calories: { min: 40, max: 40 } };
+  const base = analysis([rawDish({ label: '清汤', category: 'soup_drink', nutritionEstimate: { ...estimate, per100g: soupRanges } })]);
+  const [row] = defaultRows(base);
+  assert.equal(row.quantity, '250');
+  const denser = updateMealReviewRow(row, { nutrients: draftNutrients({ ...soupRanges, calories: { min: 300, max: 300 } }) });
+  const [cleared] = applyEstimatedMealQuantities({}, '午餐', base, [denser], { preserveExistingEstimates: true });
+  assert.equal(cleared.quantity, '');
+  assert.equal(cleared.quantityOrigin, undefined);
+  assert.equal(cleared.baseEstimatedGrams, null);
+  assert.equal(buildMealReviewAnalysis(base, [cleared]).calories, null);
+
+  const confirmed = updateMealReviewRow(denser, { quantity: '250' });
+  assert.deepEqual(applyEstimatedMealQuantities({}, '午餐', base, [confirmed]), [confirmed]);
 });
 
 test('explicitly cleared quantities and changed units never acquire another default', () => {
@@ -139,7 +159,7 @@ test('a saved explicit clear survives reopening and a later valid entry removes 
   const entered = buildMealReviewAnalysis(cleared, [updateMealReviewRow(reopened[0], { quantity: '75' })]);
   assert.equal(Object.hasOwn(entered.components![0], 'userQuantityCleared'), false);
   assert.deepEqual(entered.components![0].userQuantity, { amount: 75, unit: 'g', origin: 'user' });
-  assert.doesNotMatch(entered.assumptions.join(' '), /估计的数量/);
+  assert.doesNotMatch(entered.assumptions.join(' '), /预置的常规份量/);
 });
 
 test('temporary invalid quantity and nutrient edits remain exactly as typed when estimates cannot be built', () => {
@@ -155,19 +175,20 @@ test('temporary invalid quantity and nutrient edits remain exactly as typed when
   }
 });
 
-test('unknown nutrition, unresolved identity, stale references and omissions cannot produce default grams', () => {
+test('unknown nutrition, unresolved identity and stale references leave their rows blank', () => {
   const variants = [
     analysis([rawDish({ nutritionEstimate: null, uncertainty: ['配方未知。'] })]),
     analysis([rawDish({ uncertainty: ['菜品身份待确认。'] })]),
     analysis([rawDish({ nutritionReferenceStale: true })]),
-    analysis([rawDish(), rawDish({ label: '未知饮料', nutritionEstimate: null, uncertainty: ['营养未知。'] })]),
-    { ...analysis(), unresolved: ['还有一道主食未识别。'] },
   ];
   for (const base of variants) {
     const rows = createMealReviewRows(base);
     assert.deepEqual(applyEstimatedMealQuantities({}, '午餐', base, rows), rows);
     assert.ok(rows.every((row) => row.quantity === ''));
   }
+  const partial = { ...analysis([rawDish(), rawDish({ label: '未知饮料', category: 'soup_drink',
+    nutritionEstimate: null, uncertainty: ['营养未知。'] })]), unresolved: ['还有一道主食未识别。'] };
+  assert.deepEqual(defaultRows(partial).map(({ quantity }) => quantity), ['130', '']);
   const base = analysis();
   const changed = updateMealReviewRow(defaultRows(base)[0], { label: '油炸鸡块', cookingMethod: '炸' });
   const unchanged = applyEstimatedMealQuantities({}, '午餐', base, [changed]);
@@ -178,14 +199,15 @@ test('unknown nutrition, unresolved identity, stale references and omissions can
   assert.strictEqual(stale.components![0].source, base.components![0].source);
 });
 
-test('editing a per-100 g reference recalculates only estimated quantities and preserves the original snapshot', () => {
+test('editing a per-100 g reference recomputes nutrients independently of grams and preserves the original snapshot', () => {
   const base = analysis();
   const oldSource = base.components![0].source;
   const denser = { ...ranges, calories: { min: 400, max: 400 } };
   const edited = updateMealReviewRow(defaultRows(base)[0], { nutrients: draftNutrients(denser) });
   const rows = applyEstimatedMealQuantities({}, '午餐', base, [edited]);
-  assert.equal(rows[0].quantity, '158');
+  assert.equal(rows[0].quantity, '130');
   const result = buildMealReviewAnalysis(base, rows);
+  assert.deepEqual(result.calories, { min: 520, max: 520 });
   assert.deepEqual(result.components![0].userNutritionPer100g, denser);
   assert.strictEqual(result.components![0].source, oldSource);
   assert.deepEqual(oldSource?.per100gRange, ranges);
@@ -218,7 +240,7 @@ test('AI review carries origins by unique identity and subsequent default calcul
   assert.deepEqual(merged.components!.map((component) => component.userQuantity?.origin), ['estimated', 'user']);
   assert.strictEqual(merged.components![0].source, fresh.components![0].source);
   const recomputed = applyEstimatedMealQuantities({}, '午餐', merged, createMealReviewRows(merged));
-  assert.equal(recomputed[0].quantity, '105');
+  assert.equal(recomputed[0].quantity, '90');
   assert.equal(recomputed[0].quantityEdited, false);
   assert.equal(recomputed[1].quantity, '75');
   assert.equal(recomputed[1].quantityEdited, true);
@@ -254,19 +276,21 @@ test('review rows restore in-flight explicit clears only for unique confirmed na
   assert.equal(uncertain[0].quantityEdited, false);
 });
 
-test('previous rows cannot restore rejected household digits after a conversion changes', () => {
+test('previous household quantities use the stored conversion even when re-analysis supplies a different one', () => {
   const rice = { label: '米饭', cookingMethod: '蒸煮', foodId: 'rice_white_long_grain_cooked' };
   const base = analysis([rawDish(rice)]);
+  base.components![0].householdMeasure = { label: '半碗熟米饭', grams: 100, approximate: true };
   const rows = [updateMealReviewRow(createMealReviewRows(base)[0], { quantity: '2', quantityUnit: 'household' })];
   const previous = buildMealReviewAnalysis(base, rows);
   const fresh = analysis([rawDish(rice)]);
   fresh.components![0].householdMeasure = { label: '错误大碗', grams: 999, approximate: false };
   const merged = mergeReviewedQuantities(fresh, previous);
-  assert.equal(merged.components![0].userQuantity, null);
+  assert.deepEqual(merged.components![0].userQuantity, { amount: 200, unit: 'g', origin: 'user' });
   const restored = createMealReviewRows(merged, rows);
-  assert.equal(restored[0].quantity, '');
+  assert.equal(restored[0].quantity, '200');
+  assert.equal(restored[0].quantityUnit, 'g');
   assert.equal(restored[0].quantityEdited, true);
-  assert.equal(applyEstimatedMealQuantities({}, '午餐', merged, restored)[0].quantity, '');
+  assert.equal(applyEstimatedMealQuantities({}, '午餐', merged, restored)[0].quantity, '200');
 });
 
 test('local validators preserve optional quantity origins and clears while strict AI formats reject them', () => {
@@ -298,18 +322,18 @@ test('estimated gram quantities keep local database totals approximate and their
   const component: MealComponent = { foodId: 'rice_white_long_grain_cooked', label: '熟米饭', grams: null,
     uncertainty: [], userQuantity: { amount: 100, unit: 'g', origin: 'estimated' } };
   const input: MealAnalysis = { ...analysis(), components: [component] };
-  const result = calculateMealNutrition(input, nutritionDataset, 'user-quantity-v2');
+  const result = calculateLegacyMealNutrition(input, undefined, { mode: 'user-quantity-v2' });
   assert.equal(result.status, 'approximate');
   assert.deepEqual(result.calories, { min: 130, max: 130 });
   assert.equal(result.components![0].userQuantity!.origin, 'estimated');
   assert.equal(result.components![0].source!.provider, 'usda-fdc');
-  assert.match(result.assumptions.join(' '), /估计的数量/);
+  assert.match(result.assumptions.join(' '), /预置的常规份量/);
   assert.doesNotMatch(result.assumptions.join(' '), /菜品小计/);
   mealAnalysisSchema.parse(result);
   assert.equal(mealAnalysisSchema.safeParse({ ...result, status: 'estimated' }).success, false);
-  const entered = calculateMealNutrition({ ...result, components: [{ ...result.components![0], userQuantity: { amount: 100, unit: 'g', origin: 'user' } }] }, nutritionDataset, 'user-quantity-v2');
+  const entered = calculateLegacyMealNutrition({ ...input, components: [{ ...component, userQuantity: { amount: 100, unit: 'g', origin: 'user' } }] }, undefined, { mode: 'user-quantity-v2' });
   assert.equal(entered.status, 'estimated');
-  assert.doesNotMatch(entered.assumptions.join(' '), /估计的数量/);
+  assert.doesNotMatch(entered.assumptions.join(' '), /预置的常规份量/);
 });
 
 test('new estimated origins cannot make the legacy calculator publish exact status or change its old grams', () => {
@@ -318,7 +342,7 @@ test('new estimated origins cannot make the legacy calculator publish exact stat
     quantitySource: 'user', consumedFraction: { min: 1, max: 1 }, uncertainty: [],
     userQuantity: { amount: 250, unit: 'g', origin: 'estimated' },
   }] };
-  const result = calculateMealNutrition(input, nutritionDataset, 'legacy');
+  const result = calculateLegacyMealNutrition(input);
   assert.equal(result.status, 'approximate');
   assert.deepEqual(result.calories, { min: 130, max: 130 });
   assert.deepEqual(result.components![0].grams, { min: 100, max: 100 });
@@ -332,7 +356,7 @@ test('quantity provenance and subtotal assumptions stay inside saved schema limi
   const rows = defaultRows(base);
   const result = buildMealReviewAnalysis(base, [rows[0], updateMealReviewRow(rows[1], { quantity: '' })]);
   assert.equal(result.assumptions.length, 80);
-  assert.match(result.assumptions.join(' '), /估计的数量/);
+  assert.match(result.assumptions.join(' '), /预置的常规份量/);
   assert.match(result.assumptions.join(' '), /当前仅汇总.*其他菜品未计入/);
   mealAnalysisSchema.parse(result);
 });
@@ -354,7 +378,8 @@ test('quantity origins, explicit clears and old missing-origin values survive ba
   assert.equal(loaded.components![1].userQuantityCleared, true);
   assert.equal(loaded.components![2].userQuantity!.origin, 'user');
   assert.equal(Object.hasOwn(restored.data.meals[0].analyses![2].analysis.components![0].userQuantity!, 'origin'), false);
-  const replayed = buildMealReviewAnalysis(loaded, applyEstimatedMealQuantities({}, '午餐', loaded, createMealReviewRows(loaded)));
+  const replayed = buildMealReviewAnalysis(loaded, applyEstimatedMealQuantities({}, '午餐', loaded, createMealReviewRows(loaded),
+    { preserveExistingEstimates: true }));
   assert.deepEqual(replayed.calories, saved.calories);
   assert.equal(replayed.components![1].userQuantityCleared, true);
   const invalid = structuredClone(data);
@@ -391,8 +416,8 @@ test('confirmation messages distinguish reference estimates, user input, partial
 test('whole-meal manual overrides accept preserved default quantities without weakening calculated intake status', () => {
   const base = analysis();
   const estimated = buildMealReviewAnalysis(base, defaultRows(base));
-  assert.deepEqual(estimated.components![0].userQuantity, { amount: 315, unit: 'g', origin: 'estimated' });
-  assert.deepEqual(estimated.calories, { min: 630, max: 630 });
+  assert.deepEqual(estimated.components![0].userQuantity, { amount: 130, unit: 'g', origin: 'estimated' });
+  assert.deepEqual(estimated.calories, { min: 260, max: 260 });
   const before = structuredClone(estimated);
   const manual = createManualNutritionAnalysis(estimated, parseMealNutritionFields({
     calories: '700', protein: '40', carbs: '80', fat: '20',
@@ -413,7 +438,7 @@ test('whole-meal manual overrides accept preserved default quantities without we
   const recalculated = calculateShared({ ...manual, components: manual.components ?? [], unresolved: manual.unresolved ?? [] },
     undefined, { mode: 'ai-per100g-v3' });
   assert.equal(recalculated.status, 'approximate');
-  assert.deepEqual(recalculated.calories, { min: 630, max: 630 });
+  assert.deepEqual(recalculated.calories, { min: 260, max: 260 });
   mealAnalysisSchema.parse(recalculated);
   assert.throws(() => validateMealRecognition(manual));
   assert.equal(mealAnalysisSchema.safeParse({ ...estimated, status: 'estimated' }).success, false);
@@ -452,7 +477,7 @@ test('manual overrides and cleared whole-meal totals roundtrip without changing 
   });
   assert.deepEqual(nutritionFieldsFromMeal(loaded), emptyMealNutritionFields());
   for (const saved of [restoredManual, restoredCleared]) {
-    assert.deepEqual(saved.components![0].userQuantity, { amount: 315, unit: 'g', origin: 'estimated' });
+    assert.deepEqual(saved.components![0].userQuantity, { amount: 130, unit: 'g', origin: 'estimated' });
     assert.deepEqual(saved.components![0].source, estimated.components![0].source);
     const locallyValidated = validateMealRecognition(saved, { strict: false });
     assert.equal(locallyValidated.components[0].userQuantity!.origin, 'estimated');

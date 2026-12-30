@@ -95,39 +95,53 @@ test('已保存训练仍恢复自身编辑草稿，新训练保持空白', async
   expect(errors).toEqual([]);
 });
 
-test('身高体重改变新餐建议量，显示正确依据且目标优先，用户可覆盖数量', async ({ page }, info) => {
+test('身高与饮食目标改变常规份量，每日热量目标不改变克数，用户可覆盖数量', async ({ page }, info) => {
   const errors = capturePortionErrors(page);
   const provider = await installMockAiProvider(page, {
     onResponse: async (route) => fulfillProviderResponse(route, portionAnswer),
   });
   await page.clock.setFixedTime(new Date('2026-10-27T04:00:00.000Z'));
-  await openPortionMeal(page, { ageYears: 30, heightCm: 170, weightKg: 70 });
+  await openPortionMeal(page, { ageYears: 30, heightCm: 160, weightKg: 90, goal: 'fat-loss', calorieTarget: 1800 });
+  await page.getByRole('button', { name: '午餐', exact: true }).click();
   await uploadPortionPhoto(page);
-  await expect(portionQuantity(page)).toHaveValue('343');
-  await expect(page.getByTestId('meal-portion-estimate')).toContainText('按你的身高与体重 70 kg');
-  await expect(page.getByTestId('meal-portion-estimate')).not.toContainText('60 kg');
+  const fatLossShorter = Number(await portionQuantity(page).inputValue());
+  expect(fatLossShorter).toBeGreaterThan(0);
+  await expect(page.getByTestId('meal-portion-estimate')).toContainText('160 cm · 90 kg · 减脂 · 午餐常规份量预填');
   await expectPortionNoOverflow(page);
   await page.screenshot({ path: info.outputPath('height-weight-portion.png'), fullPage: true });
   await page.getByRole('button', { name: '返回饮食', exact: true }).click();
   await closeForm(page);
 
-  await setPortionProfile(page, { ageYears: 30, heightCm: 190, weightKg: 70 });
+  const profile = { ageYears: 30, heightCm: 190, weightKg: 90, goal: 'fat-loss' as const, calorieTarget: 1800 };
+  await setPortionProfile(page, profile);
   await page.getByRole('button', { name: '记饮食' }).click();
+  await page.getByRole('button', { name: '午餐', exact: true }).click();
   await uploadPortionPhoto(page);
-  await expect(portionQuantity(page)).toHaveValue('368');
+  const fatLossTaller = Number(await portionQuantity(page).inputValue());
+  expect(fatLossTaller).toBeGreaterThan(fatLossShorter);
   await page.getByRole('button', { name: '返回饮食', exact: true }).click();
   await closeForm(page);
 
-  await setPortionProfile(page, { ageYears: 30, heightCm: 170, weightKg: 70, calorieTarget: 2000 });
+  await setPortionProfile(page, { ...profile, calorieTarget: 2700 });
   await page.getByRole('button', { name: '记饮食' }).click();
+  await page.getByRole('button', { name: '午餐', exact: true }).click();
   await uploadPortionPhoto(page);
-  await expect(portionQuantity(page)).toHaveValue('350');
-  await expect(page.getByTestId('meal-portion-estimate')).toContainText('按每日热量目标');
+  await expect(portionQuantity(page)).toHaveValue(String(fatLossTaller));
+  await page.getByRole('button', { name: '返回饮食', exact: true }).click();
+  await closeForm(page);
+
+  await setPortionProfile(page, { ...profile, goal: 'muscle-gain', calorieTarget: 2700 });
+  await page.getByRole('button', { name: '记饮食' }).click();
+  await page.getByRole('button', { name: '午餐', exact: true }).click();
+  await uploadPortionPhoto(page);
+  const muscleGainGrams = Number(await portionQuantity(page).inputValue());
+  expect(muscleGainGrams).toBeGreaterThan(fatLossTaller);
+  await expect(page.getByTestId('meal-portion-estimate')).toContainText('190 cm · 90 kg · 增肌 · 午餐常规份量预填');
   await portionQuantity(page).fill('123');
   await confirmPortionReview(page);
   await expectPortionFormula(page, [{ grams: 123, per100g: pointRanges() }]);
   await savePortionMeal(page);
-  expect(provider.responses()).toHaveLength(3);
+  expect(provider.responses()).toHaveLength(4);
   expect(provider.legacyRequests).toEqual([]);
   expect(errors).toEqual([]);
 });

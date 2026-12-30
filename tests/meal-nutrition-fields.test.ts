@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calculateMealNutrition } from '../shared/nutrition.mjs';
 import { createBackupArchive, parseBackupArchive } from '../src/backup';
-import { localDate, mealCalories, mealNutritionStatus, summaryMarkdown } from '../src/domain';
+import { LEGACY_UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION, localDate, mealCalories, mealNutritionStatus, summaryMarkdown } from '../src/domain';
 import { buildMealReviewAnalysis, createMealReviewRows, updateMealReviewRow } from '../src/meal-review';
 import { createMealAnalysisDraft, prepareMealAnalysisForSave, restoreMealFormDraft } from '../src/meal-analysis-draft';
 import {
@@ -106,7 +106,8 @@ test('AI-verified reuse records its source in the saved analysis even for exact 
 
 test('macro-only edits preserve the suggested calorie marker across saves until calories change or clear', () => {
   const marker = UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION;
-  const suggested = { ...analysisWithQuantityOrigin('estimated'), assumptions: ['原参考', marker, marker] };
+  const suggested = { ...analysisWithQuantityOrigin('estimated'),
+    assumptions: ['原参考', marker, LEGACY_UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION, marker] };
   const initial = meal({ analyses: [version('auto-estimated', suggested)] });
   const edit = (record: MealRecord, patch: Partial<MealNutritionFields>) => {
     const saved = prepareMealAnalysisForSave(createMealAnalysisDraft(record),
@@ -345,11 +346,13 @@ test('confirming all dish quantities strips the suggested-calories marker so sub
     calories: suggestedBase.calories, protein: { min: 30, max: 30 },
     carbs: suggestedBase.carbs, fat: suggestedBase.fat,
   }, suggestedBase.foodName, now, { preserveSuggestedCalories: true });
+  proteinOnly.assumptions.push(LEGACY_UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION);
   assert.equal(mealNutritionStatus(meal({ analyses: [version('manual', proteinOnly)] })).hasUnconfirmedSuggestedQuantity, true);
 
   const rows = createMealReviewRows(proteinOnly).map((row) => updateMealReviewRow(row, { quantity: row.quantity }));
   const confirmed = buildMealReviewAnalysis(proteinOnly, rows);
   assert.equal(confirmed.assumptions.includes(UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION), false);
+  assert.equal(confirmed.assumptions.includes(LEGACY_UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION), false);
   const savedAfterConfirm = meal({ analyses: [version('confirmed', confirmed)] });
   assert.equal(mealNutritionStatus(savedAfterConfirm).hasUnconfirmedSuggestedQuantity, false);
 

@@ -2,7 +2,6 @@ import { adaptFrontendMealRecognition, calculateMealNutrition } from '../shared/
 import { refreshSummaries } from './domain';
 import { applyEstimatedMealQuantities, buildMealReviewAnalysis, createMealReviewRows } from './meal-review';
 import { LOCAL_REVIEW_MODEL, withPortionAssumption } from './meal-review-refresh';
-import { nutritionDataset } from './nutrition';
 import { mealAnalysisSchema } from './nutrition-schema';
 import type { AnalysisVersion, AppData, MealAnalysis, MealRecord, NutrientRanges, Profile, SleepRecord, TrainingRecord, WeightRecord, WorkoutTemplate } from './types';
 
@@ -100,7 +99,7 @@ function buildDemoReviewedMeal(params: {
       })),
       uncertainty: [],
     }),
-    nutritionDataset,
+    undefined,
     { mode: 'ai-per100g-v3', provenance: { model: 'demo/vision-sample', createdAt: occurredAt } },
   ));
   const rows = createMealReviewRows(rawAnalysis).map((row, index) => {

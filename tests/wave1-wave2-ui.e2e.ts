@@ -5,7 +5,6 @@ import { APPEARANCE_KEY, serializeAppearance } from '../src/appearance';
 import { nutritionInput } from './helpers/meal-nutrition';
 import { adaptFrontendMealRecognition, calculateMealNutrition } from '../shared/nutrition.mjs';
 import { buildMealReviewAnalysis, createMealReviewRows } from '../src/meal-review';
-import { nutritionDataset } from '../src/nutrition';
 import { mealAnalysisSchema } from '../src/nutrition-schema';
 import type { MealRecord } from '../src/types';
 import {
@@ -234,10 +233,10 @@ test('再吃一次按时间去重，只复用手填或克数已核对的营养',
   const per100g = pointRanges();
   for (const [meal, origin] of [[records[2], 'user'], [records[4], 'estimated'], [records[7], 'user']] as const) {
     const components = [portionDish(meal.foodName.trim(), per100g)];
-    if (meal === records[7]) components.push(portionDish('配菜', per100g));
+    if (meal === records[7]) components.push(portionDish('配菜', per100g, '蒸煮', 'vegetable'));
     const base = mealAnalysisSchema.parse(calculateMealNutrition(
       adaptFrontendMealRecognition({ components, uncertainty: [] }),
-      nutritionDataset, { mode: 'ai-per100g-v3', provenance: { model: MOCK_AI_MODEL, createdAt: meal.createdAt } },
+      undefined, { mode: 'ai-per100g-v3', provenance: { model: MOCK_AI_MODEL, createdAt: meal.createdAt } },
     ));
     const rows = createMealReviewRows(base).map((row, index) => index === 0 ? { ...row, quantity: '150', quantityOrigin: origin } : row);
     const analysis = buildMealReviewAnalysis(base, rows);
@@ -344,8 +343,8 @@ for (const mode of ['light', 'dark'] as const) {
           await firstGate;
           await fulfillProviderResponse(route, {
             components: [
-              portionDish('熟米饭', pointRanges(130, 2.7, 28.2, 0.3), '蒸煮', 0.5),
-              portionDish('香煎鸡胸肉', pointRanges(165, 31, 0, 3.6), '少油煎', 0.5),
+              portionDish('熟米饭', pointRanges(130, 2.7, 28.2, 0.3), '蒸煮', 'staple'),
+              portionDish('香煎鸡胸肉', pointRanges(165, 31, 0, 3.6), '少油煎', 'main_dish'),
             ],
             uncertainty: [],
           });
@@ -356,7 +355,7 @@ for (const mode of ['light', 'dark'] as const) {
           return;
         }
         await fulfillProviderResponse(route, {
-          components: [portionDish('清炒西兰花', pointRanges(55, 4, 6, 2), '少油炒', 1)],
+          components: [portionDish('清炒西兰花', pointRanges(55, 4, 6, 2), '少油炒', 'vegetable')],
           uncertainty: [],
         });
       },
@@ -402,7 +401,7 @@ for (const mode of ['light', 'dark'] as const) {
     allowFirstResolve?.();
     await expect(page.getByTestId('today-background-meals')).toHaveCount(0, { timeout: 15_000 });
     const completionToast = page.getByTestId('app-toast');
-    await expect(completionToast).toContainText('按目标建议量预填');
+    await expect(completionToast).toContainText('按常规份量预填');
     await expect(completionToast).toContainText('核对实际克数后计入达标判断');
     await expect(completionToast.getByRole('button', { name: '去核对', exact: true })).toBeVisible();
     // Today nutrition card is no longer 未知
@@ -421,7 +420,7 @@ for (const mode of ['light', 'dark'] as const) {
     const review = page.getByTestId('ai-meal-review');
     const preview = review.getByTestId('review-nutrition-preview');
     for (const index of [1, 2]) {
-      await expect(preview).toContainText(`仍有 ${3 - index} 道建议量未核对，保存后继续待核对`);
+      await expect(preview).toContainText(`仍有 ${3 - index} 道估计量未核对，保存后继续待核对`);
       const quantity = review.getByLabel(`菜品 ${index} 食用量`, { exact: true });
       const originalGrams = await quantity.inputValue();
       expect(Number(originalGrams)).toBeGreaterThan(0);
@@ -430,8 +429,9 @@ for (const mode of ['light', 'dark'] as const) {
       await confirm.click();
       await expect(quantity).toHaveValue(originalGrams);
       await expect(confirm).toHaveCount(0);
+      await expect(review.getByTestId(`review-dish-${index}-mult-1`)).toHaveAccessibleName(`恢复 1 倍（${originalGrams} g）`);
     }
-    await expect(preview).not.toContainText('建议量未核对');
+    await expect(preview).not.toContainText('估计量未核对');
     await review.getByRole('button', { name: '确认并保存', exact: true }).click();
     await expect(review).toHaveCount(0);
     await expect(pending).toHaveCount(0);

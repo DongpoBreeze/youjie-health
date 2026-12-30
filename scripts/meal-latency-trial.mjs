@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { requestProvider as actualRequestProvider } from '../src/ai-provider.ts';
 import { offlineEvidence, offlineInputs, verifyOfflineEvidence, verifyOfflineProvider } from './meal-experiment-inputs.mjs';
 import { mealRecognitionInstructions } from '../shared/nutrition.mjs';
+import { legacyMealPromptCatalog, LEGACY_NUTRITION_SOURCE_FILES, readLegacyNutritionDataset } from '../server/legacy-nutrition/dataset.mjs';
 import { readLocalCodexProvider } from '../server/local-codex.mjs';
 import { RealMealTestLedger, REAL_MEAL_LEDGER_PATHS } from './real-meal-test-ledger.mjs';
 import { LATENCY_CONFIG, LATENCY_PROFILES, validRunId, selectPilot, makeLatencySchedule, sha256,
@@ -16,7 +17,7 @@ import { runObservedMealTask, redactSecrets, redactValue, assertArtifactsHaveNoS
 
 export const PROJECT_ROOT = fileURLToPath(new URL('../', import.meta.url));
 export const DEFAULT_SOURCE_PATHS = Object.freeze(['src/ai-provider.ts', 'shared/nutrition.mjs',
-  'data/nutrition/usda-sr-legacy.json', 'data/nutrition/category-ranges.json', 'server/local-codex.mjs',
+  ...LEGACY_NUTRITION_SOURCE_FILES, 'server/legacy-nutrition/dataset.mjs', 'server/local-codex.mjs',
   'scripts/meal-ab-core.mjs', 'scripts/real-meal-test-ledger.mjs',
   'scripts/meal-latency-core.mjs', 'scripts/meal-latency-capture.mjs', 'scripts/meal-latency-trial.mjs',
   'scripts/meal-experiment-inputs.mjs']);
@@ -52,11 +53,13 @@ function providerSummary(provider) {
   return { baseUrl: provider.baseUrl, configuredModel: provider.model, configuredReasoningEffort: provider.reasoningEffort,
     selectedModel: LATENCY_CONFIG.model, selectedProfiles: LATENCY_PROFILES, credentials: 'read at runtime; never stored' };
 }
-async function promptsFor(root) {
-  const catalog = await json(join(root, 'data/nutrition/usda-sr-legacy.json'));
-  const categories = await json(join(root, 'data/nutrition/category-ranges.json'));
+export function benchmarkMealPromptCatalog(root) {
+  return legacyMealPromptCatalog(readLegacyNutritionDataset(join(root, 'server/legacy-nutrition')));
+}
+function promptsFor(root) {
+  const { foods, categoryIds } = benchmarkMealPromptCatalog(root);
   return Object.fromEntries(['current', 'concise'].map((profile) => {
-    const instructions = mealRecognitionInstructions('whole', catalog.foods, Object.keys(categories.categories), profile);
+    const instructions = mealRecognitionInstructions('whole', foods, categoryIds, profile);
     return [profile, { instructions, instructionsSha256: sha256(instructions), userText, userTextSha256: sha256(userText) }];
   }));
 }
@@ -88,7 +91,7 @@ export async function prepareLatencyTrial(input = {}) {
   if (source.meals.some((meal) => meal.prepared?.mime !== 'image/jpeg')) throw new Error('Frozen inputs must be the existing ten JPEGs.');
   const provider = await (opts.providerReader ?? readLocalCodexProvider)();
   verifyOfflineProvider(opts, provider);
-  const prompts = await promptsFor(projectRoot);
+  const prompts = promptsFor(projectRoot);
   if (prompts.current.instructions === prompts.concise.instructions) throw new Error('Current and concise prompt profiles are not distinct.');
   const fingerprints = await Promise.all(sourcePaths.map(async (path) => ({ path, sha256: sha256(await readFile(within(projectRoot, path))) })));
   const photos = await Promise.all(source.meals.map(async (meal) => {
@@ -148,7 +151,7 @@ export async function verifyLatencyFreeze(input = {}) {
   for (const id of Object.keys(LATENCY_PROFILES)) if (!same(manifest.confirmationSchedules[id], makeLatencySchedule(manifest.meals, runId, 'confirm', id))) throw new Error('Frozen confirmation task identities changed.');
   for (const source of manifest.sourceFingerprints) if (sha256(await readFile(within(projectRoot, source.path))) !== source.sha256) throw new Error(`Relevant source changed after preparation: ${source.path}. Prepare a new run before paid calls.`);
   const promptBytes = await readFile(join(outputDir, manifest.prompts.path));
-  if (sha256(promptBytes) !== manifest.prompts.sha256 || !same(JSON.parse(promptBytes.toString('utf8')), await promptsFor(projectRoot))) throw new Error('Frozen prompts changed.');
+  if (sha256(promptBytes) !== manifest.prompts.sha256 || !same(JSON.parse(promptBytes.toString('utf8')), promptsFor(projectRoot))) throw new Error('Frozen prompts changed.');
   for (const meal of manifest.meals) {
     const bytes = await readFile(within(outputDir, meal.prepared.path));
     if (bytes.length !== meal.prepared.bytes || sha256(bytes) !== meal.prepared.sha256) throw new Error(`Frozen image changed: ${meal.mealId}.`);
@@ -271,6 +274,7 @@ export async function runLatencyPhase(input = {}) {
   if (providerConfig.baseUrl !== manifest.provider.baseUrl) throw new Error('Provider address changed after preparation.');
   await assertArtifactsHaveNoSecret(outputDir, providerConfig.key);
   const prompts = await json(join(outputDir, 'prompts.json'));
+  const legacyPromptCatalog = benchmarkMealPromptCatalog(opts.projectRoot);
   const release = await acquireLock(outputDir, resume);
   let ledger;
   try {
@@ -332,7 +336,7 @@ export async function runLatencyPhase(input = {}) {
         };
         record = await runObservedMealTask({ task, ledger, provider, photo: `data:image/jpeg;base64,${bytes.toString('base64')}`,
           artifactDir: outputDir, requestProvider: guardedRequest, progress: appendProgress,
-          providerOptions: { promptProfile: p.promptProfile, timeoutMs: manifest.config.timeoutMs }, write: opts.artifactWrite ?? durableWrite, clock: opts.clock ?? Date.now });
+          providerOptions: { promptProfile: p.promptProfile, legacyPromptCatalog, timeoutMs: manifest.config.timeoutMs }, write: opts.artifactWrite ?? durableWrite, clock: opts.clock ?? Date.now });
         record.configuredProvider = providerSummary(providerConfig);
       }
       results.tasks = [...results.tasks.filter((row) => row.taskId !== task.taskId), record]; results.updatedAt = now();

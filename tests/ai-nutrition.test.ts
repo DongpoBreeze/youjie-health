@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calculateMealNutrition as calculateShared, validateMealRecognition, validateModelNutritionEstimate } from '../shared/nutrition.mjs';
-import { calculateMealNutrition, nutritionDataset } from '../src/nutrition';
+import { calculateMealNutrition } from '../src/nutrition';
 import { mealAnalysisSchema, modelNutritionEstimateSchema } from '../src/nutrition-schema';
 import { mealPhotoAutofill, mealPhotoEstimateText } from '../src/meal-photo-autofill';
 import type { MealAnalysis, ModelNutritionEstimate, ModelNutritionSource, NutrientRanges } from '../src/types';
@@ -17,7 +17,7 @@ const estimate = (changes = {}): NonNullable<ModelNutritionEstimate> => ({
 const component = (changes = {}) => ({ foodId: null, label: '鸡肉烩菜', uncertainty: [], confidence: 0.9,
   nutritionEstimate: estimate(), ...changes });
 const recognition = (components = [component()]) => ({ foodName: '鸡肉烩菜', components, unresolved: [], assumptions: [], advice: '填写实际食用数量。', confidence: 0.9 });
-const calculate = (components = [component()]) => calculateShared(recognition(components), nutritionDataset, { mode: 'ai-per100g-v3', provenance });
+const calculate = (components = [component()]) => calculateShared(recognition(components), undefined, { mode: 'ai-per100g-v3', provenance });
 const parse = (analysis: MealAnalysis) => mealAnalysisSchema.parse(analysis);
 const sourceOf = (analysis: MealAnalysis, index = 0): ModelNutritionSource => {
   const source = analysis.components?.[index].source;
@@ -62,12 +62,11 @@ test('category estimates are supplied by the model and never replaced by local c
   const result = calculate([component({ label: '肉类主菜', category: 'meat', nutritionEstimate: estimate({ method: 'category' }) })]);
   assert.equal(sourceOf(result).method, 'category');
   assert.deepEqual(sourceOf(result).per100gRange, per100g);
-  assert.notDeepEqual(sourceOf(result).per100gRange, nutritionDataset.categories.meat);
 });
 
 test('250 g scales every nutrient by exactly 2.5 and complete AI intake remains approximate', async () => {
   const base = calculate();
-  const result = await calculateMealNutrition({ ...base, components: [{ ...base.components![0], userQuantity: { amount: 250, unit: 'g' } }] }, undefined, 'ai-per100g-v3');
+  const result = await calculateMealNutrition({ ...base, components: [{ ...base.components![0], userQuantity: { amount: 250, unit: 'g' } }] }, 'ai-per100g-v3');
   assert.deepEqual(result.calories, { min: 300, max: 400 });
   assert.deepEqual(result.protein, { min: 25, max: 35 });
   assert.deepEqual(result.carbs, { min: 50, max: 75 });
@@ -79,13 +78,11 @@ test('250 g scales every nutrient by exactly 2.5 and complete AI intake remains 
   parse(result);
 });
 
-test('stored AI reference and provenance stay frozen when the database and calculation settings change', async () => {
+test('stored AI reference and provenance stay frozen when calculation settings change', async () => {
   const base = calculate([component({ foodId: 'rice_white_long_grain_cooked' })]);
   const source = Object.freeze(sourceOf(base));
-  const changedDataset = { ...nutritionDataset, foods: nutritionDataset.foods.map((food) => ({ ...food,
-    per100g: { calories: 899, protein: 99, carbs: 99, fat: 99 } })), categories: {} };
   const result = await calculateMealNutrition({ ...base, components: [{ ...base.components![0], source, userQuantity: { amount: 250, unit: 'g' } }] },
-    changedDataset, 'ai-per100g-v3', { provenance: { model: 'other/model', createdAt: '2026-10-18T00:00:00.000Z' } });
+    'ai-per100g-v3', { provenance: { model: 'other/model', createdAt: '2026-10-18T00:00:00.000Z' } });
   assert.strictEqual(result.components![0].source, source);
   assert.deepEqual(result.calories, { min: 300, max: 400 });
   assert.equal(sourceOf(result).model, provenance.model);
@@ -96,19 +93,19 @@ test('stored AI reference and provenance stay frozen when the database and calcu
 test('subtotal excludes empty and unknown references, supports all filled rows, and removes cleared quantities immediately', async () => {
   const base = calculate([component(), component({ label: '第二道菜' }), component({ label: '未知菜品', nutritionEstimate: null, uncertainty: ['没有可辨识的配方或类别。'] })]);
   const first = await calculateMealNutrition({ ...base, components: base.components!.map((item, index) => ({ ...item,
-    userQuantity: index === 1 ? null : { amount: 100, unit: 'g' as const } })) }, undefined, 'ai-per100g-v3');
+    userQuantity: index === 1 ? null : { amount: 100, unit: 'g' as const } })) }, 'ai-per100g-v3');
   assert.deepEqual(first.calories, per100g.calories);
   assert.equal(first.coverage!.counted, 1);
   assert.equal(first.coverage!.referenceCount, 2);
   assert.deepEqual(first.coverage!.missingQuantityLabels, ['第二道菜']);
   assert.deepEqual(first.coverage!.unknownNutritionLabels, ['未知菜品']);
   parse(first);
-  const allKnown = await calculateMealNutrition({ ...first, components: first.components!.slice(0, 2).map((item) => ({ ...item, userQuantity: { amount: 100, unit: 'g' } })) }, undefined, 'ai-per100g-v3');
+  const allKnown = await calculateMealNutrition({ ...first, components: first.components!.slice(0, 2).map((item) => ({ ...item, userQuantity: { amount: 100, unit: 'g' } })) }, 'ai-per100g-v3');
   assert.deepEqual(allKnown.calories, { min: 240, max: 320 });
   assert.equal(allKnown.status, 'approximate');
   assert.equal(allKnown.nutritionSource!.coverage, 'complete');
   parse(allKnown);
-  const cleared = await calculateMealNutrition({ ...allKnown, components: allKnown.components!.map((item) => ({ ...item, userQuantity: null })) }, undefined, 'ai-per100g-v3');
+  const cleared = await calculateMealNutrition({ ...allKnown, components: allKnown.components!.map((item) => ({ ...item, userQuantity: null })) }, 'ai-per100g-v3');
   assert.equal(cleared.calories, null);
   assert.equal(cleared.status, 'unknown');
   assert.equal(cleared.coverage!.counted, 0);
@@ -117,11 +114,12 @@ test('subtotal excludes empty and unknown references, supports all filled rows, 
   parse(cleared);
 });
 
-test('only curated household measures supply grams and photo grams never become user intake', () => {
+test('fresh recognitions cannot supply household conversions or use old photo grams as intake', () => {
   const rice = calculate([component({ foodId: 'rice_white_long_grain_cooked', userQuantity: { amount: 0.5, unit: 'household' },
     householdMeasure: { label: '模型捏造的大碗', grams: 999, approximate: false }, grams: { min: 900, max: 900 }, quantitySource: 'visual' })]);
-  assert.deepEqual(rice.components![0].householdMeasure, nutritionDataset.householdMeasures!.rice_white_long_grain_cooked);
-  assert.deepEqual(rice.calories, { min: 60, max: 80 });
+  assert.equal(rice.components![0].householdMeasure, null);
+  assert.equal(rice.components![0].userQuantity, null);
+  assert.equal(rice.calories, null);
   assert.equal(rice.components![0].grams, null);
   parse(rice);
   const unknown = calculate([component({ userQuantity: { amount: 1, unit: 'household' }, householdMeasure: { label: '捏造单位', grams: 999, approximate: false } })]);
@@ -138,7 +136,7 @@ test('only curated household measures supply grams and photo grams never become 
 test('changed dish keeps its source for audit but its stale reference is excluded from intake', async () => {
   const base = calculate();
   const result = await calculateMealNutrition({ ...base, components: [{ ...base.components![0], label: '油炸鸡块',
-    cookingMethod: '油炸', nutritionReferenceStale: true, userQuantity: { amount: 250, unit: 'g' } }] }, undefined, 'ai-per100g-v3');
+    cookingMethod: '油炸', nutritionReferenceStale: true, userQuantity: { amount: 250, unit: 'g' } }] }, 'ai-per100g-v3');
   assert.strictEqual(result.components![0].source, base.components![0].source);
   assert.equal(result.components![0].nutritionReferenceStale, true);
   assert.equal(result.coverage!.referenceCount, 0);
@@ -196,7 +194,7 @@ test('invalid reference values fail validation rather than being clipped or conv
 });
 
 test('new estimates require request provenance but a persisted source recalculates offline without it', () => {
-  assert.throws(() => calculateShared(recognition(), nutritionDataset, { mode: 'ai-per100g-v3' }));
+  assert.throws(() => calculateShared(recognition(), undefined, { mode: 'ai-per100g-v3' }));
   const base = calculate();
   const result = calculateShared({ ...recognition(), components: base.components! }, undefined, { mode: 'ai-per100g-v3' });
   assert.deepEqual(sourceOf(result), sourceOf(base));

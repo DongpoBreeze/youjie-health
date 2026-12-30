@@ -233,7 +233,7 @@ test('minor and older-adult meals keep new quantities empty, allow manual nutrit
     await uploadPortionPhoto(page);
     await expect(portionQuantity(page)).toHaveValue('');
     await expect(page.getByTestId('meal-portion-estimate')).toContainText(reason);
-    await expect(page.getByTestId('meal-portion-estimate')).toContainText('逐菜填写食用量');
+    await expect(page.getByTestId('meal-portion-estimate')).toContainText('逐菜填写实际食用量');
     await portionQuantity(page).fill(String(grams));
     await confirmPortionReview(page);
     await expectPortionFormula(page, [{ grams, per100g: pointRanges() }]);

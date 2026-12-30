@@ -2,15 +2,13 @@ import React, { useEffect, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import type { AnalysisVersion, MealAnalysis, MealComponent, MealRecord, NutritionSource, NutrientRange } from "../types";
-import { calculateMealNutrition, catalogFoods, correctionComponent, nutritionDataset, searchCatalogFoods, type CatalogFood } from "../nutrition";
-import { resolveAiHouseholdMeasure } from "../../shared/nutrition.mjs";
+import type { AnalysisVersion, MealComponent, MealRecord, NutritionSource, NutrientRange } from "../types";
+import { resolveStoredHouseholdMeasure } from "../../shared/nutrition.mjs";
 import { createCorrectionSaveGate, fractionToPercent } from "../nutrition-correction";
-import { buildMealReviewAnalysis, createMealReviewRows, updateMealReviewRow } from "../meal-review";
+import { buildMealReviewAnalysis, createEmptyMealReviewRow, createMealReviewRows, updateMealReviewRow, type MealReviewRow } from "../meal-review";
 import { nutritionEstimateText, nutritionRows } from "../meal-review-refresh";
 import type { MealNutritionRanges } from "../meal-nutrition-fields";
-import { uid } from "../domain";
-import { Banner, Card, CheckRow, Choice, Field, SectionHeader, SmallButton, useBaseStyles } from "./components";
+import { Banner, Card, Field, SectionHeader, SmallButton, useBaseStyles } from "./components";
 import { errorText, localDateTime, nutritionRangeLabel } from "./format";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
@@ -85,10 +83,6 @@ function componentSourceLabel(component: MealComponent) {
   return "营养参考未知";
 }
 
-function reliableHouseholdMeasure(component: MealComponent) {
-  return resolveAiHouseholdMeasure(nutritionDataset, component);
-}
-
 export function MealRecipeBasis({ component, outdated = false }: { component: MealComponent; outdated?: boolean }) {
   const base = useBaseStyles();
   const source = component.source;
@@ -113,7 +107,7 @@ export function MealNutritionReference({ component, compact = false, showRecipeB
   const per100 = component.userNutritionPer100g !== undefined ? component.userNutritionPer100g
     : component.nutritionReferenceStale ? null
       : source?.per100gRange ?? (source?.provider !== "model" ? source?.per100g : undefined);
-  const measure = reliableHouseholdMeasure(component);
+  const measure = component.nutritionReferenceStale ? null : resolveStoredHouseholdMeasure(component);
   if (compact) {
     const label = source || component.userNutritionPer100g ? component.label : "待确认菜品";
     const cooking = cookingLabel(component);
@@ -123,6 +117,8 @@ export function MealNutritionReference({ component, compact = false, showRecipeB
       {per100 ? <Text style={base.helper}>
         每 100 g：热量 {nutritionRangeLabel(referenceRange(per100.calories), "calories", " kcal")} · 蛋白质 {nutritionRangeLabel(referenceRange(per100.protein), "protein", " g")} · 碳水 {nutritionRangeLabel(referenceRange(per100.carbs), "carbs", " g")} · 脂肪 {nutritionRangeLabel(referenceRange(per100.fat), "fat", " g")}
       </Text> : <Text style={base.helper}>每 100 g：—</Text>}
+      {(source?.provider === "usda-fdc" || source?.provider === "local-category")
+        && <Text style={base.helper}>来源：{componentSourceLabel(component)}</Text>}
       {measure ? <Text style={base.helper}>参考份数：{measure.label} ≈ {measure.grams} g</Text> : null}
       {component.userQuantity ? <Text style={base.helper}>{component.userQuantity.origin === 'estimated' ? '估计食用量' : '已填数量'}：{component.userQuantity.amount} {component.userQuantity.unit === "g" ? "g" : `× ${measure?.label ?? "家用单位"}`}</Text> : null}
       {showRecipeBasis && <MealRecipeBasis component={component} />}
@@ -135,7 +131,7 @@ export function MealNutritionReference({ component, compact = false, showRecipeB
     {per100 ? <Text style={base.helper}>
       {source?.provider === "model" ? "每 100 g 可食用成品" : "每 100 g"}：热量 {nutritionRangeLabel(referenceRange(per100.calories), "calories", " kcal")} · 蛋白质 {nutritionRangeLabel(referenceRange(per100.protein), "protein", " g")} · 碳水 {nutritionRangeLabel(referenceRange(per100.carbs), "carbs", " g")} · 脂肪 {nutritionRangeLabel(referenceRange(per100.fat), "fat", " g")}
     </Text> : <Text style={base.helper}>营养参考未知，当前不计入小计。</Text>}
-    {measure && <Text style={base.helper}>本地家用换算：{measure.label} ≈ {measure.grams} g</Text>}
+    {measure && <Text style={base.helper}>原记录换算：{measure.label} ≈ {measure.grams} g</Text>}
     {component.userQuantity && <Text style={base.helper}>{component.userQuantity.origin === 'estimated' ? '估计食用量' : '用户食用量'}：{component.userQuantity.amount} {component.userQuantity.unit === "g" ? "g" : `× ${measure?.label ?? "家用单位"}`}</Text>}
     {component.nutritionReferenceStale && component.userNutritionPer100g == null && <Text style={st.warn}>旧参考已失效：菜名或做法已修改，请补充新的每 100 g 参考。</Text>}
   </View>;
@@ -147,7 +143,7 @@ export function MealNutritionBasis({ component }: { component: MealComponent }) 
   const source = component.source;
   return <View style={st.component}>
     <Text style={st.componentText}>
-      菜品：{component.label}{component.userQuantity ? ` · ${component.userQuantity.origin === 'estimated' ? '参考估计' : '用户填写'} ${component.userQuantity.amount} ${component.userQuantity.unit === "g" ? "g" : `× ${reliableHouseholdMeasure(component)?.label ?? "家用单位"}`}` : " · 尚未填写数量"}
+      菜品：{component.label}{component.userQuantity ? ` · ${component.userQuantity.origin === 'estimated' ? '参考估计' : '用户填写'} ${component.userQuantity.amount} ${component.userQuantity.unit === "g" ? "g" : `× ${resolveStoredHouseholdMeasure(component)?.label ?? "家用单位"}`}` : " · 尚未填写数量"}
       {cookingLabel(component) ? ` · 烹调：${cookingLabel(component)}` : ""}
       {` · 识别置信度：${confidenceLabel(component.confidence)}`}
     </Text>
@@ -247,75 +243,11 @@ export function MealAnalysisList({ meal, onSaveCorrection }: {
     </View>
   );
 }
-type CorrectionRow = {
-  id: string;
-  component: MealComponent;
-  quantity: string;
-  quantityUnit: 'g' | 'household';
-  quantityEdited: boolean;
-  cookingMethod: string;
-  originalLabel: string;
-  originalCookingMethod: string;
-  uncertaintyReviewed: boolean;
-};
-
-function correctionRow(component: MealComponent): CorrectionRow {
-  return {
-    id: uid(), component: { ...component },
-    quantity: component.userQuantity ? String(component.userQuantity.amount) : "",
-    quantityUnit: component.userQuantity?.unit ?? "g",
-    quantityEdited: false,
-    cookingMethod: cookingLabel(component) ?? "",
-    originalLabel: component.label,
-    originalCookingMethod: cookingLabel(component) ?? "",
-    uncertaintyReviewed: false,
-  };
+function applyCorrectionIdentity(row: MealReviewRow): MealReviewRow {
+  const original = { ...row, label: row.component.label, cookingMethod: row.component.cookingMethod ?? row.component.preparation ?? "" };
+  return updateMealReviewRow(original, { label: row.label, cookingMethod: row.cookingMethod });
 }
 
-function dishChanged(row: CorrectionRow) {
-  return row.component.label.trim() !== row.originalLabel.trim()
-    || row.cookingMethod.trim() !== row.originalCookingMethod.trim();
-}
-
-function CatalogFoodPicker({ value, onChange, disabled = false }: {
-  value: string | null;
-  onChange: (food: CatalogFood | null) => void;
-  disabled?: boolean;
-}) {
-  const { color, type } = useTheme();
-  const base = useBaseStyles();
-  const st = useThemedStyles(createStyles);
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const foods = catalogFoods();
-  const selected = foods.find((food) => food.id === value);
-  const matches = searchCatalogFoods(query);
-  return (
-    <View style={{ marginBottom: space.md }}>
-      <Text style={base.fieldLabel}>USDA 食材与烹调状态</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="选择 USDA 食材"
-        style={st.picker} onPress={() => setOpen(!open)} disabled={disabled}>
-        <Ionicons name="search-outline" size={17} color={color.inkSoft} />
-        <Text style={[st.pickerText, !selected && { color: color.inkFaint }]}>{selected?.label ?? "未匹配/未知食材"}</Text>
-        <Ionicons name={open ? "chevron-up" : "chevron-down"} size={16} color={color.inkFaint} />
-      </Pressable>
-      {open && (
-        <View style={st.pickerPanel}>
-          <Field label="搜索食材" value={query} onChangeText={setQuery} disabled={disabled} />
-          <SmallButton icon="help-circle-outline" label="未匹配/未知食材" disabled={disabled} onPress={() => { onChange(null); setOpen(false); }} />
-          {matches.map((food) => (
-            <Pressable key={food.id} accessibilityRole="button" style={st.pickerRow}
-              accessibilityLabel={`选择食材 ${food.label}`}
-              onPress={() => { onChange(food); setOpen(false); }} disabled={disabled}>
-              <Text style={type.label}>{food.label}</Text>
-              <Text style={base.helper}>{food.preparation} · USDA {food.fdcId}{food.aliases?.length ? ` · ${food.aliases.slice(0, 3).join("、")}` : ""}</Text>
-            </Pressable>
-          ))}
-        </View>
-      )}
-    </View>
-  );
-}
 function NutritionCorrection({ meal, base: baseVersion, onSave, onClose }: {
   meal: MealRecord;
   base: AnalysisVersion;
@@ -325,15 +257,10 @@ function NutritionCorrection({ meal, base: baseVersion, onSave, onClose }: {
   const { color } = useTheme();
   const base = useBaseStyles();
   const st = useThemedStyles(createStyles);
-  const snapshotReferences = baseVersion.analysis.nutritionSource?.method === "ai-per100g-v3"
-    || baseVersion.analysis.nutritionSource?.method === "reference-quantity-v1"
-    || (baseVersion.analysis.nutritionSource?.method === "manual-total-v1"
-      && Boolean(baseVersion.analysis.components?.length));
-  const [rows, setRows] = useState<CorrectionRow[]>(() =>
-    (baseVersion.analysis.components ?? []).map(correctionRow));
+  const [rows, setRows] = useState(() => createMealReviewRows(baseVersion.analysis).map((row) =>
+    row.quantityUnit === "household" ? { ...row, quantity: "", quantityUnit: "g" as const } : row,
+  ));
   const rowsRef = useRef(rows);
-  const [coverage, setCoverage] = useState(false);
-  const [resolvedIssues, setResolvedIssues] = useState<Set<number>>(() => new Set());
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -343,17 +270,17 @@ function NutritionCorrection({ meal, base: baseVersion, onSave, onClose }: {
     mountedRef.current = false;
     saveGate.invalidate();
   }, [saveGate]);
-  const update = (id: string, patch: Partial<CorrectionRow>) => {
-    if (savingRef.current) return;
-    const next = rowsRef.current.map((item) => item.id === id ? { ...item, ...patch,
-      ...(('quantity' in patch || 'quantityUnit' in patch) ? { quantityEdited: true } : {}) } : item);
+  const replaceRows = (next: MealReviewRow[]) => {
     rowsRef.current = next;
     setRows(next);
   };
-  const updateDish = (row: CorrectionRow, patch: Partial<CorrectionRow>) => update(row.id, {
-    ...patch,
-    ...(snapshotReferences && row.quantityUnit === "household" ? { quantity: "", quantityUnit: "g" } : {}),
-  });
+  const update = (id: string, patch: Partial<Pick<MealReviewRow, "label" | "cookingMethod" | "quantity">>) => {
+    if (savingRef.current) return;
+    replaceRows(rowsRef.current.map((row) => {
+      if (row.id !== id) return row;
+      return patch.quantity === undefined ? { ...row, ...patch } : updateMealReviewRow(row, patch);
+    }));
+  };
   const save = async () => {
     const token = saveGate.begin();
     if (token === null) return;
@@ -361,56 +288,7 @@ function NutritionCorrection({ meal, base: baseVersion, onSave, onClose }: {
     setSaving(true);
     setError("");
     try {
-      let analysis: MealAnalysis;
-      if (snapshotReferences) {
-        const reviewRows = rowsRef.current.map((row) => {
-          const original = createMealReviewRows({ ...baseVersion.analysis, components: [{ ...row.component,
-            label: row.originalLabel, cookingMethod: row.originalCookingMethod || undefined }] })[0];
-          const edited = updateMealReviewRow(original, { label: row.component.label, cookingMethod: row.cookingMethod });
-          return row.quantityEdited
-            ? updateMealReviewRow(edited, { quantity: row.quantity, quantityUnit: row.quantityUnit })
-            : { ...edited, quantity: row.quantity, quantityUnit: row.quantityUnit };
-        });
-        analysis = buildMealReviewAnalysis(baseVersion.analysis, reviewRows);
-      } else {
-        const components = rowsRef.current.map((row) => {
-          const label = row.component.label.trim();
-          if (!label) throw new Error("食材标签不能为空。");
-          const quantityText = row.quantity.trim();
-          const quantity = quantityText ? Number(quantityText) : null;
-          if (quantityText && (!Number.isFinite(quantity) || quantity! <= 0 || quantity! > 100_000)) throw new Error(`${label}数量必须大于 0 且不超过 100000。`);
-          const cookingMethod = row.cookingMethod.trim();
-          const selectedFood = catalogFoods().find((food) => food.id === row.component.foodId);
-          const preparationMismatch = Boolean(selectedFood && cookingMethod
-            && selectedFood.preparation.trim().toLocaleLowerCase() !== cookingMethod.toLocaleLowerCase());
-          const { userQuantityCleared: wasCleared, ...original } = row.component;
-          return {
-            ...original, label, grams: null, cookingMethod: cookingMethod || undefined,
-            userQuantity: quantity === null ? null : { amount: quantity, unit: row.quantityUnit,
-              origin: row.quantityEdited ? 'user' as const : row.component.userQuantity?.origin ?? 'user' as const },
-            ...(quantity === null && (row.quantityEdited || wasCleared) ? { userQuantityCleared: true } : {}),
-            foodId: preparationMismatch ? null : row.component.foodId,
-            quantitySource: "unknown" as const,
-            consumedFraction: null,
-            uncertainty: [
-              ...(row.uncertaintyReviewed && coverage ? [] : row.component.uncertainty),
-              ...(preparationMismatch ? ["所填烹调方式与所选 USDA 条目不符，已停止使用该精确食材数据。"] : []),
-            ],
-          };
-        });
-        const unresolved = [
-          ...(coverage ? (baseVersion.analysis.unresolved ?? []).filter((_, index) => !resolvedIssues.has(index)) : (baseVersion.analysis.unresolved ?? [])),
-          ...components.flatMap((item) => item.uncertainty.map((issue) => `${item.label}：${issue}`)),
-          ...(!coverage ? ["食物、油和酱料覆盖未确认。"] : []),
-        ];
-        analysis = calculateMealNutrition({
-          ...baseVersion.analysis, foodName: meal.foodName, components,
-          estimateScope: undefined,
-          unresolved: [...new Set(unresolved)],
-          assumptions: ["食材、重量和食用比例按用户本次校正；未确认项保持未知。"],
-          advice: "依据已确认食材和份量查看营养参考。",
-        }, undefined, "user-quantity-v2");
-      }
+      const analysis = buildMealReviewAnalysis(baseVersion.analysis, rowsRef.current.map(applyCorrectionIdentity));
       if (!saveGate.isCurrent(token)) throw new Error("校正表单已过期，请重新打开。");
       await onSave(meal.id, meal.revision ?? 1, baseVersion.id, analysis);
       // A successful onSave has already committed the new version. Do not
@@ -436,7 +314,7 @@ function NutritionCorrection({ meal, base: baseVersion, onSave, onClose }: {
           <Pressable accessibilityLabel="关闭校正" disabled={saving} onPress={close} style={base.sheetIcon}>
             <Ionicons name="close" size={24} color={color.ink} />
           </Pressable>
-          <Text accessibilityRole="header" style={st.correctionTitle} numberOfLines={1}>{snapshotReferences ? "填写数量与修正菜品" : "填写菜品数量"}</Text>
+          <Text accessibilityRole="header" style={st.correctionTitle} numberOfLines={1}>填写数量与修正菜品</Text>
           <Pressable accessibilityRole="button" accessibilityLabel="保存营养校正"
             disabled={saving} onPress={() => void save()} style={[base.saveButton, saving && base.saveButtonOff]}>
             <Text style={[st.correctionSaveText, saving && base.saveTextOff]}>{saving ? "保存中" : "保存"}</Text>
@@ -444,85 +322,33 @@ function NutritionCorrection({ meal, base: baseVersion, onSave, onClose }: {
         </View>
         <ScrollView contentContainerStyle={base.form} keyboardShouldPersistTaps="handled">
           {error ? <Banner text={error} danger onClose={() => setError("")} /> : null}
-          <Text style={st.intro}>修改每道菜的食用克数，或选择已有本地换算的家用份数。估计量可按实际情况调整；留空不计入小计，数量在本机换算。</Text>
-          {snapshotReferences && <Text style={st.intro}>可修正菜名和做法；修改后旧参考会失效。保存后点击“重新分析已修正菜品”，生成新的营养参考。</Text>}
+          <Text style={st.intro}>按克数填写实际食用量。留空的菜品不计入小计。</Text>
+          <Text style={st.intro}>修正菜名或做法会使旧参考失效。保存后可点击“重新分析已修正菜品”，生成新的营养参考。</Text>
           {rows.map((row, index) => {
-            const component = snapshotReferences && dishChanged(row)
-              ? { ...row.component, foodId: null, nutritionReferenceStale: true, userNutritionPer100g: null } : row.component;
-            const measure = reliableHouseholdMeasure(component);
+            const reviewed = applyCorrectionIdentity(row);
+            const component = reviewed.nutritionEdited
+              ? { ...row.component, label: row.label, cookingMethod: row.cookingMethod, nutritionReferenceStale: true, userNutritionPer100g: null }
+              : row.component;
             return <Card key={row.id} style={st.card}>
-              <Text accessibilityRole="header" style={st.dishHeading}>{snapshotReferences ? "菜品" : "食材"} {index + 1}</Text>
-              {!snapshotReferences && <CatalogFoodPicker value={row.component.foodId} disabled={saving} onChange={(food) => update(row.id, {
-                quantity: "", quantityUnit: "g",
-                cookingMethod: food?.preparation ?? "",
-                component: {
-                  ...correctionComponent(food, food?.label ?? row.component.label),
-                  candidates: row.component.candidates,
-                  evidence: row.component.evidence,
-                  region: row.component.region,
-                  confidence: row.component.confidence,
-                  category: row.component.category,
-                  uncertainty: row.component.uncertainty,
-                },
-              })} />}
-              <Field label={snapshotReferences ? `菜品 ${index + 1} 名称` : `食材 ${index + 1} 标签`} value={row.component.label}
-                onChangeText={(label) => updateDish(row, { component: { ...row.component, label } })} disabled={saving} />
-              <Field label={snapshotReferences ? `菜品 ${index + 1} 做法` : `食材 ${index + 1} 烹调方式`} value={row.cookingMethod}
-                onChangeText={(cookingMethod) => updateDish(row, { cookingMethod })}
+              <Text accessibilityRole="header" style={st.dishHeading}>菜品 {index + 1}</Text>
+              <Field label={`菜品 ${index + 1} 名称`} value={row.label}
+                onChangeText={(label) => update(row.id, { label })} disabled={saving} />
+              <Field label={`菜品 ${index + 1} 做法`} value={row.cookingMethod}
+                onChangeText={(cookingMethod) => update(row.id, { cookingMethod })}
                 placeholder="例如：水煮、清炒、油炸" disabled={saving} />
-              {snapshotReferences && <MealNutritionReference component={component} compact />}
-              <View style={st.two}>
-                <Field label={snapshotReferences ? `菜品 ${index + 1} ${row.quantityUnit === 'g' ? '食用量' : '食用份数'}` : `食材 ${index + 1} 数量`} value={row.quantity}
-                  onChangeText={(quantity) => update(row.id, { quantity })} keyboardType="numeric" placeholder={measure ? "填写实际数量" : "填写克数（g）"} disabled={saving} />
-                {measure
-                  ? <View style={st.unitChoice}><Choice label="单位" value={row.quantityUnit} tone="meal" choices={[["g", "克（g）"], ["household", "家用份数"]]} onChange={(quantityUnit) => {
-                      if (!savingRef.current) update(row.id, { quantityUnit, quantity: "" });
-                    }} /><Text style={base.helper}>1 份 {measure.label} ≈ {measure.grams} g</Text></View>
-                  : <Text style={base.helper}>无可靠家用换算，请用克数填写。</Text>}
-               </View>
-              {!snapshotReferences && row.component.uncertainty.length > 0 && (
-                <>
-                  {row.component.uncertainty.map((issue, issueIndex) =>
-                    <Text key={issueIndex} style={st.warn}>待核实：{issue}</Text>)}
-                  <CheckRow checked={row.uncertaintyReviewed}
-                    label={`已核实食材 ${index + 1} 的上述疑问`}
-                    onPress={() => update(row.id, { uncertaintyReviewed: !row.uncertaintyReviewed })}
-                    disabled={saving} />
-                </>
-              )}
-              <SmallButton icon="trash-outline" label={`移除${snapshotReferences ? "菜品" : "食材"} ${index + 1}`} danger
-                disabled={saving}
+              <MealNutritionReference component={component} compact />
+              <Field label={`菜品 ${index + 1} 食用量`} value={reviewed.quantity}
+                onChangeText={(quantity) => update(row.id, { quantity })} keyboardType="numeric" placeholder="填写克数（g）" disabled={saving} />
+              <SmallButton icon="trash-outline" label={`移除菜品 ${index + 1}`} danger disabled={saving}
                 onPress={() => {
-                  if (savingRef.current) return;
-                  rowsRef.current = rowsRef.current.filter((item) => item.id !== row.id);
-                  setRows(rowsRef.current);
+                  if (!savingRef.current) replaceRows(rowsRef.current.filter((item) => item.id !== row.id));
                 }} />
             </Card>;
           })}
-          {rows.length < 20 && <SmallButton icon="add-outline" label={snapshotReferences ? "添加菜品" : "添加食材"}
-            disabled={saving}
+          {rows.length < 20 && <SmallButton icon="add-outline" label="添加菜品" disabled={saving}
             onPress={() => {
-              if (savingRef.current) return;
-              rowsRef.current = [...rowsRef.current, correctionRow(snapshotReferences
-                ? { ...correctionComponent(null, ""), label: "", uncertainty: [], nutritionReferenceStale: true }
-                : correctionComponent(null, ""))];
-              setRows(rowsRef.current);
+              if (!savingRef.current) replaceRows([...rowsRef.current, createEmptyMealReviewRow()]);
             }} />}
-          {!snapshotReferences && (baseVersion.analysis.unresolved ?? []).map((issue, index) => (
-            <View key={index} style={st.issue}>
-              <Text style={st.warn}>待解决：{issue}</Text>
-              <CheckRow checked={resolvedIssues.has(index)} label={`已核实疑问 ${index + 1}`}
-                disabled={saving}
-                onPress={() => { if (savingRef.current) return; setResolvedIssues((current) => {
-                  const next = new Set(current);
-                  if (next.has(index)) next.delete(index); else next.add(index);
-                  return next;
-                }); }} />
-            </View>
-          ))}
-          {!snapshotReferences && <CheckRow checked={coverage} label="我已确认所有食物、油和酱料均已列出"
-            disabled={saving}
-            onPress={() => { if (!savingRef.current) setCoverage((current) => !current); }} />}
         </ScrollView>
       </SafeAreaView>
     </Modal>
@@ -562,14 +388,4 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   componentText: { ...type.small, color: color.ink },
   warn: { ...type.small, color: color.mealText, marginTop: 2, marginBottom: 4 },
   actions: { flexDirection: "row", flexWrap: "wrap", columnGap: space.sm },
-  two: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.md, marginTop: space.sm },
-  unitChoice: { flex: 1, minWidth: 170 },
-  picker: {
-    minHeight: 48, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: 14,
-    borderRadius: radius.input, borderWidth: 1, borderColor: color.inputBorder, backgroundColor: color.surface,
-  },
-  pickerText: { flex: 1, ...type.body },
-  pickerPanel: { marginTop: space.sm, padding: space.md, borderRadius: 10, backgroundColor: color.sunken },
-  pickerRow: { paddingVertical: 10, borderTopWidth: 1, borderColor: color.line },
-  issue: { marginBottom: space.sm },
 });

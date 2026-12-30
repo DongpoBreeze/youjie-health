@@ -4,7 +4,6 @@ import { APPEARANCE_KEY, serializeAppearance } from '../src/appearance';
 import { createBackupArchive } from '../src/backup';
 import { createMealAnalysisDraft } from '../src/meal-analysis-draft';
 import { createMealReviewRows, updateMealReviewRow } from '../src/meal-review';
-import { nutritionDataset } from '../src/nutrition';
 import { mealAnalysisSchema } from '../src/nutrition-schema';
 import { emptyData, type MealRecord } from '../src/types';
 import { mealFormHarness } from './helpers/meal-form-harness';
@@ -38,7 +37,7 @@ async function stored(page: Page): Promise<any> {
 
 const source = () => mealAnalysisSchema.parse(calculateMealNutrition(
   adaptFrontendMealRecognition({ components: [portionDish('熟米饭')], uncertainty: [] }),
-  nutritionDataset,
+  undefined,
   { mode: 'ai-per100g-v3', provenance: { model: 'fixture/model', createdAt: '2026-11-30T04:00:00.000Z' } },
 ));
 
@@ -85,11 +84,11 @@ test('确认并保存直接使用同一事件内最新数量和备注，不依�
 });
 
 for (const mode of ['light', 'dark'] as const) {
-  test(`${mode} 逐菜先填数量，快捷克数和可靠一份实时预览并一次保存`, async ({ page }, info) => {
+  test(`${mode} 逐菜先填克数，快捷倍率实时预览并一次保存`, async ({ page }, info) => {
     const errors = capturePortionErrors(page);
     await page.addInitScript(({ key, value }) => localStorage.setItem(key, value), { key: APPEARANCE_KEY, value: serializeAppearance(mode) });
     const provider = await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route, {
-      components: [portionDish('熟米饭'), portionDish('鸡肉西兰花', pointRanges(100, 20, 5, 3), '炒')], uncertainty: [],
+      components: [portionDish('熟米饭'), portionDish('鸡肉西兰花', pointRanges(100, 20, 5, 3), '炒', 'main_dish')], uncertainty: [],
     }) });
     await openPortionMeal(page);
     await uploadPortionPhoto(page);
@@ -110,18 +109,16 @@ for (const mode of ['light', 'dark'] as const) {
     expect(await quantity.evaluate((node, target) => Boolean(node.compareDocumentPosition(target as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await reference.elementHandle())).toBe(true);
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    for (const grams of [50, 100, 150, 200, 300]) {
-      await rice.getByRole('button', { name: `${grams} g`, exact: true }).click();
-      await expect(quantity).toHaveValue(String(grams));
-      await expect(page.getByTestId('review-dish-1-preview')).toContainText(`${grams * 2} kcal`);
-    }
-    await rice.getByRole('button', { name: '1 份', exact: true }).click();
-    await expect(rice.getByLabel('菜品 1 食用份数', { exact: true })).toHaveValue('1');
-    await expect(page.getByTestId('review-dish-1-preview')).toContainText('200 kcal');
+    const baseline = Number(await quantity.inputValue());
+    expect(baseline).toBeGreaterThan(0);
+    const doubled = Math.round(baseline * 2 / 10) * 10;
+    await rice.getByTestId('review-dish-1-mult-2').click();
+    await expect(quantity).toHaveValue(String(doubled));
+    await expect(page.getByTestId('review-dish-1-preview')).toContainText(`${doubled * 2} kcal`);
     await expect(other.getByRole('button', { name: '1 份', exact: true })).toHaveCount(0);
     await expect(other.getByRole('button', { name: '家用份数', exact: true })).toHaveCount(0);
-    await rice.getByRole('button', { name: '150 g', exact: true }).click();
-    await other.getByRole('button', { name: '50 g', exact: true }).click();
+    await quantity.fill('150');
+    await portionQuantity(page, 2).fill('50');
     const total = page.getByTestId('review-nutrition-preview');
     await expect(total).toContainText('热量 约 350 kcal');
     await expect(total).toContainText('碳水 约 32.5 g');
@@ -159,7 +156,7 @@ test('暂不能计算时说明缺项，返回主表单展示琥珀待确认预�
   await expect(page.getByTestId('review-nutrition-preview')).toContainText('暂无法计算本餐营养，请检查菜品预览。');
   await portionQuantity(page).fill('');
   await expect(page.getByTestId('review-dish-1-preview')).toContainText('填写食用量后预览');
-  await page.getByTestId('review-dish-1').getByRole('button', { name: '150 g', exact: true }).click();
+  await portionQuantity(page).fill('150');
   await portionReview(page).getByRole('button', { name: '返回饮食', exact: true }).click();
   await expect(page.getByTestId('meal-pending-names')).toHaveText('熟米饭');
   await expect(page.getByTestId('meal-pending-nutrition')).toContainText('300 kcal');

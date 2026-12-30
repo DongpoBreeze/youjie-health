@@ -6,7 +6,6 @@ import { createManualNutritionAnalysis } from '../src/meal-nutrition-fields';
 import { applyBackgroundMealAnalysis, buildBackgroundMealPlaceholderName, isBackgroundPlaceholderName,
   revertBackgroundMealPlaceholderName, revertOrphanedBackgroundMealPlaceholders,
   BACKGROUND_MEAL_PENDING_SUFFIX, BACKGROUND_MEAL_PLACEHOLDER_SUFFIX } from '../src/meal-background';
-import { nutritionDataset } from '../src/nutrition';
 import type { MealAnalysis, MealRecord, ModelNutritionEstimate, NutrientRanges, Profile } from '../src/types';
 import { emptyData } from '../src/types';
 import type { PhotoAnalysisResult } from '../src/ui/app-types';
@@ -19,13 +18,14 @@ const ranges: NutrientRanges = {
 const nutritionEstimate: NonNullable<ModelNutritionEstimate> = {
   basisGrams: 100, method: 'typical_recipe', per100g: ranges, recipeBasis: '常见熟制配方参考。', assumptions: [], confidence: 0.8,
 };
-function analysis(options: { recommendedShare?: boolean } = {}): MealAnalysis {
+function analysis(options: { roles?: boolean } = {}): MealAnalysis {
   const components = ['熟米饭', '清蒸鸡肉'].map((label, index) => ({
     foodId: null, label, cookingMethod: index ? '蒸' : '煮',
-    ...(options.recommendedShare === false ? {} : { recommendedShare: index ? 0.35 : 0.65 }),
+    ...(options.roles === false ? { recommendedShare: index ? 0.35 : 0.65 }
+      : { category: index ? 'main_dish' : 'staple' }),
     uncertainty: [], nutritionEstimate,
   }));
-  return calculateShared({ foodName: '熟米饭、清蒸鸡肉', components, unresolved: [], assumptions: [], advice: '按实际食用量调整。' }, nutritionDataset, {
+  return calculateShared({ foodName: '熟米饭、清蒸鸡肉', components, unresolved: [], assumptions: [], advice: '按实际食用量调整。' }, undefined, {
     mode: 'ai-per100g-v3', provenance: { model: 'fixture/meal-vision', createdAt },
   }) as MealAnalysis;
 }
@@ -134,12 +134,24 @@ test('inapplicable age keeps only the raw AI version and invents no portion or n
   assert.equal(mealCalories(result.updated), null);
 });
 
-test('missing recommended shares keep raw model results without fabricating grams', () => {
-  const result = applyBackgroundMealAnalysis(meal(), rawResult(analysis({ recommendedShare: false })), adult, 3);
+test('missing roles keep raw model results without fabricating grams from legacy shares', () => {
+  const result = applyBackgroundMealAnalysis(meal(), rawResult(analysis({ roles: false })), adult, 3);
   assert.equal(result.autoEstimated, false);
   assert.equal(result.estimatedCalories, null);
   assert.deepEqual(result.updated.analyses?.map((version) => version.model), ['fixture/meal-vision']);
   assert.ok(result.updated.analyses?.[0].analysis.components?.every((component) => !component.userQuantity));
+});
+
+test('background analysis saves the eligible dish subtotal when one reference is unknown', () => {
+  const base = analysis();
+  base.components![1] = { ...base.components![1], source: null, uncertainty: ['配方未知。'] };
+  const result = applyBackgroundMealAnalysis(meal(), rawResult(base), adult, 3);
+  assert.equal(result.autoEstimated, true);
+  const estimated = result.updated.analyses!.at(-1)!.analysis;
+  assert.equal(estimated.components![0].userQuantity?.origin, 'estimated');
+  assert.equal(estimated.components![1].userQuantity, null);
+  assert.deepEqual(estimated.coverage?.unknownNutritionLabels, ['清蒸鸡肉']);
+  assert.ok(estimated.assumptions.some((item) => /^常规份量参考：.*熟米饭（主食）\d+ g/.test(item)));
 });
 
 test('placeholder names revert to pending while custom names are untouched', () => {

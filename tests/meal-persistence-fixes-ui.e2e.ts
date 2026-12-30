@@ -3,7 +3,6 @@ import { ensureDishReferenceExpanded } from './helpers/meal-review-expand';
 import { adaptFrontendMealRecognition, calculateMealNutrition as calculateShared } from '../shared/nutrition.mjs';
 import { mealCalories } from '../src/domain';
 import { buildMealReviewAnalysis, createMealReviewRows, updateMealReviewRow } from '../src/meal-review';
-import { nutritionDataset } from '../src/nutrition';
 import { mealAnalysisSchema } from '../src/nutrition-schema';
 import type { LocalSnapshot } from '../src/local-store';
 import type { MealRecord } from '../src/types';
@@ -37,8 +36,8 @@ async function stored(page: Page): Promise<LocalSnapshot> {
 
 function savedMeal(twoDishes = false): MealRecord {
   const dishes = [portionDish('熟米饭', pointRanges(200))];
-  if (twoDishes) dishes.push(portionDish('蒸蛋', pointRanges(100), '蒸'));
-  const source = mealAnalysisSchema.parse(calculateShared(adaptFrontendMealRecognition({ components: dishes, uncertainty: [] }), nutritionDataset,
+  if (twoDishes) dishes.push(portionDish('蒸蛋', pointRanges(100), '蒸', 'main_dish'));
+  const source = mealAnalysisSchema.parse(calculateShared(adaptFrontendMealRecognition({ components: dishes, uncertainty: [] }), undefined,
     { mode: 'ai-per100g-v3', provenance: { model: 'previous/model', reasoningEffort: 'max', createdAt: now } }));
   const rows = createMealReviewRows(source).map((row, index) => updateMealReviewRow(row, { quantity: index === 0 ? '250' : '100' }));
   const confirmed = buildMealReviewAnalysis(source, rows);
@@ -76,7 +75,7 @@ test('确认识别后主表单显示新菜名和营养范围，保存后记录�
     carbs: { min: 25, max: 30 }, fat: { min: 5, max: 7 },
   };
   await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route,
-    { components: [portionDish('鸡肉饭', ranges)], uncertainty: [] }) });
+    { components: [portionDish('鸡肉饭', ranges, '蒸煮', 'bowl_meal')], uncertainty: [] }) });
   await openPortionMeal(page);
   await uploadPortionPhoto(page);
   await portionQuantity(page).fill('150');
@@ -106,7 +105,7 @@ test('未保存的新餐关闭、刷新及从备份恢复后再次打开均为�
   test.setTimeout(120_000);
   const errors = capturePortionErrors(page);
   page.on('dialog', (dialog) => { void dialog.accept(); });
-  const answer = { components: [portionDish('熟米饭', pointRanges(200)), portionDish('蒸蛋', pointRanges(100), '蒸')], uncertainty: [] };
+  const answer = { components: [portionDish('熟米饭', pointRanges(200)), portionDish('蒸蛋', pointRanges(100), '蒸', 'main_dish')], uncertainty: [] };
   await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route, answer) });
   await openPortionMeal(page);
   await uploadPortionPhoto(page);
@@ -183,7 +182,7 @@ test('新餐食未确认直接保存时只保留原始识别为当前版本，�
 test('已保存餐食重分析按菜名做法重排保留数量，确认和保存前正式餐食及日摘要保持原值', async ({ page }) => {
   const errors = capturePortionErrors(page);
   page.on('dialog', (dialog) => { void dialog.accept(); });
-  const answer = { components: [portionDish('蒸蛋', pointRanges(130), '蒸'), portionDish('熟米饭', pointRanges(300))], uncertainty: [] };
+  const answer = { components: [portionDish('蒸蛋', pointRanges(130), '蒸', 'main_dish'), portionDish('熟米饭', pointRanges(300))], uncertainty: [] };
   const provider = await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route, answer) });
   const initial = await restoreSaved(page, true);
   const before = await stored(page);
@@ -231,12 +230,14 @@ for (const [label, components] of [
     const initial = await restoreSaved(page);
     await requestSaved(page);
     await expect(portionReview(page)).toBeVisible();
-    const hasNewEstimate = label === '改名' || label === '改做法';
+    const hasNewEstimate = label === '改名' || label === '改做法' || label === '重复菜品';
     const quantities = await Promise.all(components.map((_, index) => portionQuantity(page, index + 1).inputValue()));
     if (hasNewEstimate) {
-      expect(Number(quantities[0])).toBeGreaterThan(0);
-      expect(quantities[0]).not.toBe('250');
-      await expect(portionReview(page).getByTestId('review-dish-1')).toContainText('估计食用量');
+      for (let index = 0; index < quantities.length; index += 1) {
+        expect(Number(quantities[index])).toBeGreaterThan(0);
+        expect(quantities[index]).not.toBe('250');
+        await expect(portionReview(page).getByTestId(`review-dish-${index + 1}`)).toContainText('估计食用量');
+      }
     } else expect(quantities.every((quantity) => quantity === '')).toBe(true);
     await portionReview(page).getByRole('button', { name: '返回饮食', exact: true }).click();
     await editPortionNutrition(page);
@@ -246,7 +247,7 @@ for (const [label, components] of [
     const pending = (await stored(page)).drafts['meal-persisted-meal'] as any;
     expect(pending.analysisDraft.review.pending).toBe(true);
     expect(pending.analysisDraft.review.rows.map((row: any) => row.quantity)).toEqual(quantities);
-    if (hasNewEstimate) expect(pending.analysisDraft.review.rows[0].quantityOrigin).toBe('estimated');
+    if (hasNewEstimate) expect(pending.analysisDraft.review.rows.every((row: any) => row.quantityOrigin === 'estimated')).toBe(true);
   });
 }
 

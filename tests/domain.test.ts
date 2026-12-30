@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dailySleepHours, localDate, mealCalories, mealNutritionStatus, parseSleepTimes, recordLocalDate, refreshSummaries, removeRecord,
+import { dailySleepHours, hasSuggestedMealCalories, localDate, mealCalories, mealNutritionStatus, parseSleepTimes, recordLocalDate, refreshSummaries, removeRecord,
   sleepStats, sumConfirmedMealMinCalories, summaryInputSnapshot, summaryMarkdown, todayFocusMessage, trainingAdvice,
-  UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION } from '../src/domain';
+  UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION, UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTIONS } from '../src/domain';
 import { emptyData, type MealRecord, type SleepRecord, type TrainingRecord } from '../src/types';
 import { calculateMealNutrition } from '../shared/nutrition.mjs';
 
@@ -74,6 +74,12 @@ test('the confirmed calorie subtotal excludes suggested and unknown meals and dr
     analysis: { status: 'estimated', foodName: '建议餐', calories: { min: 450, max: 450 }, protein: null, carbs: null, fat: null,
       nutritionSource: { provider: 'manual', method: 'manual-total-v1' }, assumptions: [UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION], advice: '' },
   }] };
+  for (const marker of UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTIONS) {
+    const [version] = suggested.analyses!;
+    const analysis = { ...version.analysis, assumptions: [marker] };
+    assert.equal(hasSuggestedMealCalories(analysis), true);
+    assert.equal(mealNutritionStatus({ ...suggested, analyses: [{ ...version, analysis }] }).hasUnconfirmedSuggestedQuantity, true);
+  }
   const zero = { ...manual, id: 'zero', estimate: { ...manual.estimate!, calories: 0 } };
   assert.equal(sumConfirmedMealMinCalories([suggested, unknown].map(mealNutritionStatus)), null);
   assert.equal(sumConfirmedMealMinCalories([zero].map(mealNutritionStatus)), 0);

@@ -117,12 +117,12 @@ export function HistoryMealCard({ record, backgroundJob, onRetryBackground, onCa
           <View style={[st.badge, { backgroundColor: color.mealTint }]}>
             <Ionicons name="alert-circle-outline" size={12} color={color.mealText} />
             <Text style={[st.badgeText, { color: color.mealText }]}>
-              {nutrition.hasUnconfirmedSuggestedQuantity ? '按目标建议量 · 待核对'
+              {nutrition.hasUnconfirmedSuggestedQuantity ? '按常规份量 · 待核对'
                 : nutrition.isIncomplete && nutrition.hasAnyNutrient ? '部分计入' : nutrition.hasAnyNutrient ? '营养不完整' : '待补营养'}
             </Text>
           </View>
         </View>}
-        {(analyzing || failed) && nutrition.hasUnconfirmedSuggestedQuantity && <Text style={st.missing}>按目标建议量 · 待核对</Text>}
+        {(analyzing || failed) && nutrition.hasUnconfirmedSuggestedQuantity && <Text style={st.missing}>按常规份量 · 待核对</Text>}
       </View>
       <Ionicons name="chevron-forward" size={16} color={color.inkFaint} style={st.editChevron} />
     </View>

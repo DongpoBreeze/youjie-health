@@ -18,8 +18,6 @@ export const IOS_SOURCE_FILES = Object.freeze([
   'assets/favicon.png',
   'assets/icon-dark.png',
   'assets/icon.png',
-  'data/nutrition/category-ranges.json',
-  'data/nutrition/usda-sr-legacy.json',
   'eas.json',
   'index.ts',
   'package-lock.json',

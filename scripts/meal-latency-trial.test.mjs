@@ -64,8 +64,8 @@ test('live guard verifies actual output limit, stream, exact photo bytes, prompt
 test('freeze rejects changed prompt, image and relevant source without any supplier calls', async () => {
   await withTemporaryDirectory(async (directory) => {
     const root = join(directory, 'project');
-    await mkdir(join(root, 'data/nutrition'), { recursive: true });
-    for (const path of ['usda-sr-legacy.json', 'category-ranges.json']) await copyFile(join(PROJECT_ROOT, 'data/nutrition', path), join(root, 'data/nutrition', path));
+    await mkdir(join(root, 'server/legacy-nutrition'), { recursive: true });
+    for (const path of ['usda-sr-legacy.json', 'category-ranges.json']) await copyFile(join(PROJECT_ROOT, 'server/legacy-nutrition', path), join(root, 'server/legacy-nutrition', path));
     await writeFile(join(root, 'relevant-source.mjs'), 'export const frozen = 1;\n');
     const options = await opts(directory, { projectRoot: root, sourcePaths: ['relevant-source.mjs'] });
     const { outputDir, manifest } = await prepareLatencyTrial(options);

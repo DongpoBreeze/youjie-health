@@ -8,11 +8,11 @@ import { configureMockAi, fulfillProviderResponse, installMockAiProvider } from 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a90sAAAAASUVORK5CYII=', 'base64');
 const wire = {
   components: [
-    { label: '米饭', cookingMethod: '蒸煮', confidence: 0.95, recommendedShare: 0.5, nutritionEstimate: {
+    { label: '米饭', cookingMethod: '蒸煮', confidence: 0.95, role: 'staple', nutritionEstimate: {
       method: 'typical_recipe', per100g: { calories: { min: 130, max: 150 }, protein: { min: 2, max: 3 }, carbs: { min: 28, max: 33 }, fat: { min: 0.3, max: 1 } },
       recipeBasis: '按熟米饭的典型含水量估计可食用成品。', assumptions: ['未额外加油。'], confidence: 0.8,
     }, uncertainty: [] },
-    { label: '红色饮品', cookingMethod: null, confidence: 0.4, recommendedShare: 0.5, nutritionEstimate: null, uncertainty: ['饮品种类和糖量无法确认。'] },
+    { label: '红色饮品', cookingMethod: null, confidence: 0.4, role: 'soup_drink', nutritionEstimate: null, uncertainty: ['饮品种类和糖量无法确认。'] },
   ], uncertainty: ['照片边缘部分遮挡。'],
 };
 
@@ -122,7 +122,7 @@ test('生产餐食入口在识别页本地计算数量，确认后回填精简�
   expect(errors).toEqual([]);
 });
 
-test('新餐食估计数量可清空并切换家用份数，多道菜连续输入后保存完整小计', async ({ page }, testInfo) => {
+test('新餐食预填克数可清空，多道菜连续输入后保存完整小计', async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('dialog', (dialog) => { void dialog.accept(); });
@@ -151,14 +151,12 @@ test('新餐食估计数量可清空并切换家用份数，多道菜连续输�
   await page.getByTestId('meal-analyze-now').click();
   await expect(page.getByText('照片识别完成，请核对。', { exact: true })).toBeVisible();
   await expect(page.getByTestId('ai-meal-review')).toBeVisible();
-  await page.getByLabel('菜品 2 食用量', { exact: true }).fill('');
-  await page.getByRole('button', { name: '家用份数', exact: true }).click();
-  await expect(page.getByLabel('菜品 1 食用份数', { exact: true })).toHaveValue('');
-  await page.getByLabel('菜品 1 食用份数', { exact: true }).fill('0.5');
-  await expect(page.getByTestId('review-nutrition-preview')).toContainText('热量 约 62～73 kcal');
-  await page.getByRole('button', { name: '克（g）', exact: true }).click();
   const firstQuantity = page.getByLabel('菜品 1 食用量', { exact: true });
   const secondQuantity = page.getByLabel('菜品 2 食用量', { exact: true });
+  await secondQuantity.fill('');
+  await firstQuantity.fill('50');
+  await expect(page.getByTestId('review-nutrition-preview')).toContainText('热量 约 62～73 kcal');
+  await firstQuantity.fill('');
   await expect(firstQuantity).toHaveValue('');
   const total = page.getByTestId('review-nutrition-preview');
   await expect(total).toBeInViewport();

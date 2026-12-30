@@ -4,6 +4,7 @@ import { access, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LEGACY_NUTRITION_SOURCE_FILES } from '../server/legacy-nutrition/dataset.mjs';
 import { AiProviderError, requestProvider } from '../src/ai-provider.ts';
 import { offlineInputs, offlineEvidence, verifyOfflineProvider, verifyOfflineEvidence } from './meal-experiment-inputs.mjs';
 import { readLocalCodexProvider } from '../server/local-codex.mjs';
@@ -76,8 +77,9 @@ async function historicalInputs(opts) {
   const promptsBytes = await readFile(within(opts.sourceOutputDir, manifest.prompts.path)), concise = JSON.parse(promptsBytes).concise;
   if (sha256(promptsBytes) !== manifest.prompts.sha256 || sha256(concise.instructions) !== conciseSha
     || concise.instructionsSha256 !== conciseSha || sha256(concise.userText) !== concise.userTextSha256) throw new Error('Historical concise prompt changed.');
-  for (const path of ['data/nutrition/usda-sr-legacy.json', 'data/nutrition/category-ranges.json']) {
-    const historicalSha = manifest.sourceFingerprints.find((row) => row.path === path)?.sha256;
+  for (const path of LEGACY_NUTRITION_SOURCE_FILES) {
+    const originalPath = path.replace('server/legacy-nutrition/', 'data/nutrition/');
+    const historicalSha = manifest.sourceFingerprints.find((row) => row.path === path || row.path === originalPath)?.sha256;
     if (!historicalSha || sha256(await readFile(join(opts.projectRoot, path))) !== historicalSha) throw new Error('Historical nutrition data changed.');
   }
   const resultsBytes = await readFile(join(opts.sourceOutputDir, 'results.json')), result = JSON.parse(resultsBytes);

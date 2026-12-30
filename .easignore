@@ -6,8 +6,6 @@
 /.github/*
 !/assets/
 /assets/*
-!/data/
-/data/*
 !/scripts/
 /scripts/*
 !/shared/
@@ -16,8 +14,6 @@
 /src/*
 !/.github/workflows/
 /.github/workflows/*
-!/data/nutrition/
-/data/nutrition/*
 !/src/ui/
 /src/ui/*
 !/.easignore
@@ -30,8 +26,6 @@
 !/assets/favicon.png
 !/assets/icon-dark.png
 !/assets/icon.png
-!/data/nutrition/category-ranges.json
-!/data/nutrition/usda-sr-legacy.json
 !/eas.json
 !/index.ts
 !/package-lock.json

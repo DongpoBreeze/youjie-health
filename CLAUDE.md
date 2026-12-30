@@ -37,6 +37,13 @@
 2. **核心体验与趋势统计**：新增新建饮食「再吃一次」快捷复用（保留当前餐次与用户手写备注）与 `DateTimeField` 进食时间选择；新建餐食跳转「去配置 AI」前持久化草稿并在设置关闭后回到原草稿；日均热量/蛋白质排除尚未结束的今天（仅今天有值时回退）；体重趋势与保存 Toast 统一按日取最后一次测量的 7 日滚动均值（超 6 天未称重改为「截至 MM-DD 的 7 日均值」）；称重不再暗改热量目标或使早期 AI 总结失效；训练恢复提示与当日睡眠采用当日有效睡眠总时长，避免午睡误报。
 3. **UI 细节与原生底栏修复**：全面清除 `src/ui/` 残留的 `fontWeight: "800"`（避免 Windows Segoe UI 跳变 Black 900），加深浅色训练主按钮对比度至 `#1F6F62`；饮食核对底栏改为两行布局并避免四位数折行；移动 Web 底部渐隐遮罩缩至 `48 + insets.bottom`，Android/iOS 原生端底栏改用不透明表面 + 边框并补齐零依赖三段遮罩，消除悬浮底栏穿透与下缘漏字。
 
+### E. 直接预置食物克重与客户端下线本地食物库
+
+1. **常规份量**由 `src/meal-portion-reference.ts` 直接按克数估算，支持主食、面点、荤菜、蔬菜、一碗成餐、干式成餐、汤饮、水果和坚果零食 9 种份量类型。相关类型的克数随体格、目标与餐次调整，再按同类菜品分配份量并限制整餐固体总量。整颗蛋的默认参考为 50 g。每 100 g 热量用于检查份量类型与能量密度是否冲突，计入营养时按当前克数换算。
+2. **餐食核对**保留已显示和已保存的克数，只有可估算的空白项才会在确认时补填。单菜「克数无误」将当前克数标为用户已核对，角色切换重估所选菜品。旧家用份数按保存的换算快照转为克数。
+3. **旧食物库**已迁移到 `server/legacy-nutrition/`，供服务端历史计算和离线测试使用。客户端复用旧记录保存的快照。iOS 源码白名单现为 97 个文件。
+4. **验证入口**包括 `npm run ios:check`、`npm run typecheck`、`npm test`、`npm run test:server`、`npm run test:scripts` 和 `npm run test:ios`。更新后的用例覆盖直接克重、旧营养快照、确认与重开，以及移动端和桌面端的餐食审核流程。
+
 ## 3. 代码结构与重点文件
 
 - **核心业务与存储**：`src/domain.ts`、`src/calorie-status.ts`、`src/backup.ts`、`src/storage.ts`、`src/storage-native.ts`、`src/storage-web.ts`、`src/local-store.ts`、`src/ai-provider.ts`、`src/meal-background.ts`、`src/demo-data.ts`。
@@ -46,7 +53,7 @@
 
 ## 4. 验证边界与待办事项
 
-- **离线与 Web 自动化验证已覆盖**：`npm run ios:check`（含 `index.ts` 导入图遍历，99 文件）、`npm run typecheck`、`npm test`（含 P0 数据可靠性/生命周期/原生 A/B 双文件存储与热量三态单测）、`npm run test:scripts`、`npm run build:web:pages`，以及移动（390px）+ 桌面（1440px）Playwright E2E 回归（涵盖首页、趋势、历史、饮食核对、训练/睡眠/体重表单、设置、多标签页与桌面布局）。
+- **离线与 Web 自动化验证已覆盖**：`npm run ios:check`（含 `index.ts` 导入图遍历，97 个白名单文件）、`npm run typecheck`、`npm test`（含 P0 数据可靠性/生命周期/原生 A/B 双文件存储与热量三态单测）、`npm run test:scripts`、`npm run build:web:pages`，以及移动（390px）+ 桌面（1440px）Playwright E2E 回归（涵盖首页、趋势、历史、饮食核对、训练/睡眠/体重表单、设置、多标签页与桌面布局）。
 - **尚未验证（发布前需人工/真机确认）**：
   - Android / iOS 实体真机（深色启动、系统栏、键盘遮挡、相机/视频、减弱动效、平板横屏分屏与接近 2 MB 快照的旧包覆盖升级迁移）；
   - iOS 当前版本云端/Xcode 原生编译与安装；

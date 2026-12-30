@@ -1,9 +1,9 @@
-import { hasMealIdentityConflict, resolveAiHouseholdMeasure, resolveStoredNutritionReference } from '../shared/nutrition.mjs';
-import { uid, UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION } from './domain';
+import { hasMealIdentityConflict, isPortionRole, resolveStoredHouseholdMeasure, resolveStoredNutritionReference, type PortionRole } from '../shared/nutrition.mjs';
+import { uid, UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTIONS } from './domain';
 import { estimateMealPortion } from './meal-portion-reference';
-import { calculateMealNutrition, nutritionDataset } from './nutrition';
+import { calculateMealNutrition } from './nutrition';
 import { parseCorrectionRange } from './nutrition-correction';
-import type { MealAnalysis, MealComponent, MealHouseholdMeasure, MealRecord, NutrientRanges, Profile } from './types';
+import type { MealAnalysis, MealComponent, MealRecord, NutrientRanges, Profile } from './types';
 
 const nutrientKeys = ['calories', 'protein', 'carbs', 'fat'] as const;
 const nutrientLabels = { calories: '热量', protein: '蛋白质', carbs: '碳水', fat: '脂肪' };
@@ -18,11 +18,13 @@ export type MealReviewRow = {
   quantityUnit: 'g' | 'household';
   quantityOrigin?: 'estimated' | 'user';
   quantityEdited?: boolean;
+  portionRole?: PortionRole | null;
+  baseEstimatedGrams?: number | null;
   nutrients: Record<'calories' | 'protein' | 'carbs' | 'fat', { min: string; max: string }>;
   nutritionEdited: boolean;
 };
 
-type ReviewPatch = Partial<Pick<MealReviewRow, 'label' | 'cookingMethod' | 'quantity' | 'quantityUnit' | 'nutrients'>>;
+type ReviewPatch = Partial<Pick<MealReviewRow, 'label' | 'cookingMethod' | 'quantity' | 'quantityUnit' | 'nutrients' | 'portionRole'>>;
 
 function emptyNutrients(): MealReviewRow['nutrients'] {
   return { calories: { min: '', max: '' }, protein: { min: '', max: '' }, carbs: { min: '', max: '' }, fat: { min: '', max: '' } };
@@ -45,11 +47,16 @@ export function createMealReviewRows(analysis: MealAnalysis, previousRows?: Meal
     const reference = resolveStoredNutritionReference(component);
     const nutrients = reference === null ? emptyNutrients()
       : Object.fromEntries(nutrientKeys.map((key) => [key, { min: String(reference[key].min), max: String(reference[key].max) }])) as MealReviewRow['nutrients'];
-    const quantityOrigin = component.userQuantity ? component.userQuantity.origin ?? 'user' : undefined;
+    const savedQuantity = component.userQuantity;
+    const savedMeasure = savedQuantity?.unit === 'household' ? resolveStoredHouseholdMeasure(component) : null;
+    const quantityOrigin = savedQuantity ? savedQuantity.origin ?? 'user' : undefined;
     const row: MealReviewRow = {
       id: uid(), component: { ...component }, label: component.label, cookingMethod: cookingMethod(component),
-      quantity: component.userQuantity ? String(component.userQuantity.amount) : '',
-      quantityUnit: component.userQuantity?.unit ?? 'g', quantityOrigin,
+      quantity: savedQuantity ? String(savedMeasure
+        ? Number((savedQuantity.amount * savedMeasure.grams).toFixed(2)) : savedQuantity.amount) : '',
+      quantityUnit: savedMeasure ? 'g' : savedQuantity?.unit ?? 'g', quantityOrigin,
+      portionRole: isPortionRole(component.category) ? component.category : null,
+      baseEstimatedGrams: savedQuantity?.origin === 'estimated' && savedQuantity.unit === 'g' ? savedQuantity.amount : null,
       quantityEdited: component.userQuantityCleared === true || quantityOrigin === 'user', nutrients, nutritionEdited: false,
     };
     const key = identityKey(component);
@@ -77,11 +84,12 @@ export function createEmptyMealReviewRow(): MealReviewRow {
 export function updateMealReviewRow(row: MealReviewRow, patch: ReviewPatch): MealReviewRow {
   const next = { ...row, ...patch };
   const changedIdentity = next.label.trim() !== row.label.trim() || next.cookingMethod.trim() !== row.cookingMethod.trim();
+  const changedRole = patch.portionRole !== undefined && patch.portionRole !== row.portionRole;
   if (changedIdentity) {
     next.nutrients = emptyNutrients();
     next.nutritionEdited = true;
-    // A new dish or cooking method needs a fresh whole-meal share from AI.
-    // Keep an estimate only when it was explicitly adopted by the user.
+    next.portionRole = patch.portionRole ?? null;
+    next.baseEstimatedGrams = null;
     if (row.quantityOrigin === 'estimated' && !row.quantityEdited) {
       next.quantity = '';
       next.quantityOrigin = undefined;
@@ -93,6 +101,12 @@ export function updateMealReviewRow(row: MealReviewRow, patch: ReviewPatch): Mea
     }
   } else if (patch.nutrients !== undefined) {
     next.nutritionEdited = true;
+  }
+  if (changedRole && row.quantityOrigin !== 'user' && !(row.quantityEdited && !row.quantity.trim())) {
+    next.quantity = patch.quantity ?? '';
+    next.quantityOrigin = undefined;
+    next.quantityEdited = false;
+    next.baseEstimatedGrams = null;
   }
   if (next.quantityUnit !== row.quantityUnit && patch.quantity === undefined) next.quantity = '';
   if (patch.quantity !== undefined || patch.quantityUnit !== undefined) {
@@ -175,6 +189,8 @@ function remainingReviewIssues(base: MealAnalysis, confirmedNames: string[]): st
 
 function referenceCalculationMode(analysis: MealAnalysis): 'ai-per100g-v3' | 'reference-quantity-v1' {
   return analysis.nutritionSource?.method === 'reference-quantity-v1'
+    || analysis.nutritionSource?.method === 'ingredient-weight-v1'
+    || analysis.nutritionSource?.method === 'user-quantity-v2'
     || analysis.components?.some((component) => component.source && component.source.provider !== 'model')
     ? 'reference-quantity-v1' : 'ai-per100g-v3';
 }
@@ -197,6 +213,8 @@ export function buildMealReviewAnalysis(base: MealAnalysis, rows: MealReviewRow[
     const { userQuantityCleared: _cleared, ...currentComponent } = changedIdentity ? withoutOldIdentity(row.component, confirmedName) : row.component;
     const component: MealComponent = {
       ...currentComponent, label,
+      category: row.portionRole ?? (changedIdentity || (row.portionRole === null && isPortionRole(currentComponent.category))
+        ? null : currentComponent.category),
       cookingMethod: method || undefined,
       ...(row.nutritionEdited ? { userNutritionPer100g: nutrients }
         : changedIdentity ? { userNutritionPer100g: null } : {}),
@@ -206,15 +224,16 @@ export function buildMealReviewAnalysis(base: MealAnalysis, rows: MealReviewRow[
     if (placeholderLabel(label) && !hasMealIdentityConflict(component)) {
       component.uncertainty = [...component.uncertainty.slice(0, 39), '菜品身份待确认。'];
     }
-    if (quantity !== null && row.quantityUnit === 'household' && !resolveAiHouseholdMeasure(nutritionDataset, component))
+    if (quantity !== null && row.quantityUnit === 'household' && (component.nutritionReferenceStale || !resolveStoredHouseholdMeasure(component)))
       throw new Error(`${label}没有可靠的本地份数换算，请填写克数。`);
     return component;
   });
   const reviewed = { ...base,
-    assumptions: (base.assumptions ?? []).filter((item) => item !== UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION),
+    assumptions: (base.assumptions ?? []).filter((item) =>
+      !UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTIONS.some((marker) => item === marker)),
     components, unresolved: remainingReviewIssues(base, confirmedNames),
     foodName: components.map((component) => component.label).join('、').slice(0, 500) };
-  return calculateMealNutrition(reviewed, undefined, referenceCalculationMode(reviewed));
+  return calculateMealNutrition(reviewed, referenceCalculationMode(reviewed));
 }
 
 /** Recompute only default quantities; incomplete drafts and explicit user edits remain intact. */
@@ -225,24 +244,38 @@ export function applyEstimatedMealQuantities(
   rows: MealReviewRow[],
   options: { preserveExistingEstimates?: boolean } = {},
 ): MealReviewRow[] {
+  const namedRows = rows.flatMap((row, index) => row.label.trim() ? [{ row, index }] : []);
+  if (!namedRows.length) return [...rows];
   let reference;
   try {
-    reference = estimateMealPortion(profile, mealType, buildMealReviewAnalysis(base, rows));
+    reference = estimateMealPortion(profile, mealType, buildMealReviewAnalysis(base, namedRows.map(({ row }) => row)));
   } catch {
     // Live fields can be temporarily invalid while typing. Confirmation still
     // validates them; a failed estimate must never replace that original draft.
     return [...rows];
   }
-  if (reference.status !== 'ready') return [...rows];
-  return rows.map((row, index): MealReviewRow => {
+  const nextRows = [...rows];
+  for (const dish of reference.dishes) {
+    const { row, index } = namedRows[dish.index];
+    const { grams } = dish;
+    if (row.quantityOrigin === 'estimated' && dish.skipReason === 'calorie-role-conflict') {
+      nextRows[index] = { ...row, quantity: '', quantityOrigin: undefined, baseEstimatedGrams: null };
+      continue;
+    }
+    if (options.preserveExistingEstimates && row.quantityOrigin === 'estimated' && row.quantity.trim()) {
+      nextRows[index] = { ...row, baseEstimatedGrams: Number(row.quantity) };
+      continue;
+    }
+    if (grams == null) continue;
     if (row.quantityEdited || row.quantityOrigin === 'user' || row.component.userQuantityCleared
-      || (options.preserveExistingEstimates && row.quantityOrigin === 'estimated' && row.quantity.trim())
-      || (row.quantity.trim() && row.quantityOrigin !== 'estimated')) return row;
-    const grams = reference.dishes[index]?.grams;
-    if (!grams) return row;
-    return { ...row, quantity: String(Math.round((grams.min + grams.max) / 2)),
-      quantityUnit: 'g', quantityOrigin: 'estimated', quantityEdited: false };
-  });
+      || (row.quantity.trim() && row.quantityOrigin !== 'estimated')) {
+      nextRows[index] = { ...row, baseEstimatedGrams: grams };
+      continue;
+    }
+    nextRows[index] = { ...row, quantity: String(grams),
+      quantityUnit: 'g', quantityOrigin: 'estimated', quantityEdited: false, baseEstimatedGrams: grams };
+  }
+  return nextRows;
 }
 
 /** A saved per-100 g reference is useful even when no intake can be calculated. */
@@ -288,10 +321,6 @@ function groupIdentities(components: MealComponent[]): Map<string, MealComponent
   return groups;
 }
 
-function sameMeasure(left: MealHouseholdMeasure | null | undefined, right: MealHouseholdMeasure | null | undefined): boolean {
-  return Boolean(left && right && left.label === right.label && left.grams === right.grams && left.approximate === right.approximate);
-}
-
 /** A new AI result owns its references; only unambiguous local quantities and exclusions carry over. */
 export function mergeReviewedQuantities(reviewed: MealAnalysis, previous: MealAnalysis): MealAnalysis {
   const previousGroups = groupIdentities(previous.components ?? []);
@@ -306,15 +335,20 @@ export function mergeReviewedQuantities(reviewed: MealAnalysis, previous: MealAn
       return quantity ? component : { ...component, userQuantity: null, userQuantityCleared: true };
     if (!quantity || !Number.isFinite(quantity.amount) || quantity.amount <= 0 || quantity.amount > 100_000
       || (quantity.origin !== undefined && quantity.origin !== 'user' && quantity.origin !== 'estimated')) return component;
+    let userQuantity = quantity;
     if (quantity.unit === 'household') {
-      const oldMeasure = resolveAiHouseholdMeasure(nutritionDataset, old);
-      const nextMeasure = resolveAiHouseholdMeasure(nutritionDataset, component);
-      if (!sameMeasure(old.householdMeasure, oldMeasure) || !sameMeasure(component.householdMeasure, nextMeasure)
-        || !sameMeasure(oldMeasure, nextMeasure)) return component;
+      const measure = resolveStoredHouseholdMeasure({
+        householdMeasure: old.householdMeasure,
+        source: old.source?.provider === 'model' ? null : old.source,
+      });
+      if (!measure) return component;
+      const amount = Number((quantity.amount * measure.grams).toFixed(2));
+      if (amount <= 0 || amount > 100_000) return component;
+      userQuantity = { amount, unit: 'g', origin: quantity.origin ?? 'user' };
     } else if (quantity.unit !== 'g') return component;
     const { userQuantityCleared: _cleared, ...currentComponent } = component;
-    return { ...currentComponent, userQuantity: { ...quantity } };
+    return { ...currentComponent, userQuantity: { ...userQuantity } };
   });
   const merged = { ...reviewed, components };
-  return calculateMealNutrition(merged, undefined, referenceCalculationMode(merged));
+  return calculateMealNutrition(merged, referenceCalculationMode(merged));
 }

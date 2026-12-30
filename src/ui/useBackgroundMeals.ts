@@ -120,7 +120,7 @@ export function useBackgroundMeals({
           tone: "info", durationMs: 5500, actionLabel: "去查看", onAction,
         });
       } else if (autoEstimated && estimatedCalories !== null) {
-        showToast(`「${updated.foodName}」已识别菜品并按目标建议量预填（约 ${Math.round(estimatedCalories)} kcal），核对实际克数后计入达标判断`, {
+        showToast(`「${updated.foodName}」已识别菜品并按常规份量预填（约 ${Math.round(estimatedCalories)} kcal），核对实际克数后计入达标判断`, {
           tone: "success", durationMs: 5500, actionLabel: "去核对", onAction,
         });
       } else {

@@ -199,8 +199,8 @@ test('focus prioritizes checking suggested grams on both pure and mixed days aft
   const suggested = analysedMeal(analysis({ components: suggestedComponents }), 'suggested');
   const confirmed = analysedMeal(analysis({ calories: range(440) }));
   const data = { ...emptyData(), profile: { calorieTarget: 400 }, meals: [suggested] };
-  assert.match(todayFocusMessage(data, date), /有 1 餐目前按目标建议量预填，核对实际克数/);
-  assert.match(todayFocusMessage({ ...data, meals: [suggested, confirmed] }, date), /有 1 餐目前按目标建议量预填，核对实际克数/);
+  assert.match(todayFocusMessage(data, date), /有 1 餐目前按常规份量预填，核对实际克数/);
+  assert.match(todayFocusMessage({ ...data, meals: [suggested, confirmed] }, date), /有 1 餐目前按常规份量预填，核对实际克数/);
   assert.match(todayFocusMessage({ ...data, meals: [suggested, analysedMeal()] }, date), /已核对部分已至少超出 80 kcal/);
   assert.match(todayFocusMessage({ ...data, sleeps: [sleep('short', { awakeMinutes: 150 })] }, date), /睡眠偏短/);
   assert.match(todayFocusMessage({ ...data, trainings: [{ ...legacyTraining('pain'), pain: 'yes' }] }, date), /暂停增加负荷/);
@@ -231,10 +231,10 @@ test('daily Markdown includes known macro ranges and labels suggested meals even
   const data = { ...emptyData(), meals: [suggested, confirmed] };
   const defaultMarkdown = summaryMarkdown(data, date);
   const noFocus = summaryMarkdown(data, date, { includeFocus: false });
-  assert.match(noFocus, /## 饮食\n2 餐，已填写菜品小计 460～480 kcal，蛋白质 33～36 g，碳水 55\.5～60 g，脂肪 14～15 g（含 1 餐按目标建议量预填、尚未核对克数）/);
+  assert.match(noFocus, /## 饮食\n2 餐，已填写菜品小计 460～480 kcal，蛋白质 33～36 g，碳水 55\.5～60 g，脂肪 14～15 g（含 1 餐按常规份量预填、尚未核对克数）/);
   assert.match(noFocus, /1 餐未记录热量/);
-  assert.match(defaultMarkdown, /## 今日关注\n有 1 餐目前按目标建议量预填/);
-  assert.doesNotMatch(noFocus, /今日关注|目前按目标建议量预填/);
+  assert.match(defaultMarkdown, /## 今日关注\n有 1 餐目前按常规份量预填/);
+  assert.doesNotMatch(noFocus, /今日关注|目前按常规份量预填/);
   assert.match(noFocus, /来源：本地记录与规则整理。/);
   assert.equal(defaultMarkdown, summaryMarkdown(data, date, { includeFocus: true }));
 });

@@ -261,14 +261,17 @@ test('background estimates ask users to verify actual grams before counting towa
   const hook = session.background();
   session.dataRef.current = { ...session.dataRef.current, meals: [meal] };
   const result = demo.meals.flatMap((entry) => entry.analyses ?? []).find((version) => version.model === 'demo/vision-sample')!;
+  const recognition = { ...result, analysis: { ...result.analysis, components: result.analysis.components!.map((component) => ({
+    ...component, category: /饭|面/.test(component.label) ? 'staple' : 'main_dish',
+  })) } };
   const analyzing = hook.startBackgroundMealAnalysis(meal);
-  session.requests[0].result.resolve(result);
+  session.requests[0].result.resolve(recognition);
   await analyzing;
 
   const saved = session.dataRef.current.meals[0];
   const calories = domain.mealCalories(saved);
   assert.ok(calories);
-  assert.equal(session.toasts.at(-1), `「${saved.foodName}」已识别菜品并按目标建议量预填（约 ${Math.round((calories.min + calories.max) / 2)} kcal），核对实际克数后计入达标判断`);
+  assert.equal(session.toasts.at(-1), `「${saved.foodName}」已识别菜品并按常规份量预填（约 ${Math.round((calories.min + calories.max) / 2)} kcal），核对实际克数后计入达标判断`);
   assert.equal(session.toastOptions.at(-1)?.actionLabel, '去核对');
   session.toastOptions.at(-1)?.onAction?.();
   assert.deepEqual(session.openedMeals, [meal.id]);

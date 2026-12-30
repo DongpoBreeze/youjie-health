@@ -338,7 +338,11 @@ export type MealNutritionStatus = Record<MealNutrient, NutrientRange | null> & {
 };
 
 const quantityNutritionMethods = new Set(['user-quantity-v2', 'ai-per100g-v3', 'reference-quantity-v1']);
-export const UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION = '热量仍沿用按目标建议量预填，尚未核对实际克数。';
+export const LEGACY_UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION = '热量仍沿用按目标建议量预填，尚未核对实际克数。';
+export const UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION = '热量仍沿用按常规份量预填，尚未核对实际克数。';
+export const UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTIONS = [
+  UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION, LEGACY_UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION,
+] as const;
 
 export function isQuantityBasedMealAnalysis(analysis?: MealAnalysis): boolean {
   return quantityNutritionMethods.has(analysis?.nutritionSource?.method ?? '');
@@ -346,7 +350,7 @@ export function isQuantityBasedMealAnalysis(analysis?: MealAnalysis): boolean {
 
 export function hasSuggestedMealCalories(analysis?: MealAnalysis): boolean {
   return (analysis?.nutritionSource?.method === 'manual-total-v1'
-    && (analysis.assumptions?.includes(UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION) ?? false))
+    && UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTIONS.some((marker) => analysis.assumptions?.includes(marker)))
     || (isQuantityBasedMealAnalysis(analysis)
       && (analysis?.components?.some(({ userQuantity }) => userQuantity?.origin === 'estimated') ?? false));
 }
@@ -460,7 +464,7 @@ export function todayFocusMessage(data: AppData, date = localDate()): string {
   }
   if (hours !== null && hours < 6) return `本次估算睡眠偏短（${hours.toFixed(1)} 小时），今晚尽量提前安排休息。`;
   if (unconfirmedMeals) {
-    return `有 ${unconfirmedMeals} 餐目前按目标建议量预填，核对实际克数后热量与达标判断会更准确。`;
+    return `有 ${unconfirmedMeals} 餐目前按常规份量预填，核对实际克数后热量与达标判断会更准确。`;
   }
   if (knownMeals >= 2 && !calorieStatus.incomplete && range && target !== null && range.max < Math.min(900, target * 0.45)) {
     return '今日已记录热量偏低，请确认是否漏记餐食或摄入过少。';
@@ -506,7 +510,7 @@ export function summaryMarkdown(data: AppData, date = localDate(), { includeFocu
   const lines = [
     `# ${date} 健康摘要`, '', '## 饮食',
     meals.length ? [
-      `${mealSummary}${unconfirmedMeals ? `（含 ${unconfirmedMeals} 餐按目标建议量预填、尚未核对克数）` : ''}。`,
+      `${mealSummary}${unconfirmedMeals ? `（含 ${unconfirmedMeals} 餐按常规份量预填、尚未核对克数）` : ''}。`,
       ...(missingCalories ? [`${missingCalories} 餐未记录热量或可计算的食用量。`] : []),
       ...(partialMeals ? [`${partialMeals} 餐数据不完整，有菜品缺少实际食用数量或有效营养参考。`] : []),
     ].join(' ') : '未记录',

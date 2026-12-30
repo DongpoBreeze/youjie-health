@@ -358,7 +358,7 @@ export function Today({
         {mealToConfirm && (
           <PressScale accessibilityRole="button" accessibilityLabel={`核对${mealToConfirm.foodName}的食用量`} onPress={() => onCompleteMeal(mealToConfirm.id)}
             style={[st.suggestedNotice, { backgroundColor: color.mealTint }]}>
-            <Text style={[st.small, st.flex, { color: color.mealText }]}>含按目标建议量预填 · 核对克数后判定达标</Text>
+            <Text style={[st.small, st.flex, { color: color.mealText }]}>含按常规份量预填 · 核对克数后判定达标</Text>
             <Ionicons name="chevron-forward" size={14} color={color.mealText} />
           </PressScale>
         )}
@@ -411,7 +411,7 @@ export function Today({
             <View style={[st.bgDot, { backgroundColor: color.meal }]} />
             <View style={st.pendingCopy}>
               <Text style={st.pendingName} numberOfLines={1}>{record.foodName}</Text>
-              <Text style={st.pendingNote}>{record.mealType} · {timeLabel(record.occurredAt)} · AI 识别中，完成后按建议量预填待核对</Text>
+              <Text style={st.pendingNote}>{record.mealType} · {timeLabel(record.occurredAt)} · AI 识别中，完成后按常规份量预填待核对</Text>
             </View>
             {onCancelBackgroundMeal && <Pressable
               testID={"today-meal-cancel-" + record.id}
@@ -454,7 +454,7 @@ export function Today({
             <View style={st.pendingCopy}>
               <Text style={st.pendingName} numberOfLines={1}>{record.foodName}</Text>
               <Text style={st.pendingNote} numberOfLines={2}>{record.mealType} · {timeLabel(record.occurredAt)}{suggested ? "" : ` · ${status.missingLabels.length ? status.missingLabels.join("、") + "未计入" : "营养信息待补充"}`}</Text>
-              {suggested && <Text style={st.pendingNote}>按目标建议量预填 · 待核对克数</Text>}
+              {suggested && <Text style={st.pendingNote}>按常规份量预填 · 待核对克数</Text>}
             </View>
             <Text style={st.pendingAction}>{suggested ? "去核对克数 ›" : "去补录食用量 ›"}</Text>
           </PressScale>;

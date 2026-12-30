@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import type { PortionRole } from '../../shared/nutrition.mjs';
 import { nutritionInput } from './meal-nutrition';
 import { readFile } from 'node:fs/promises';
 import { createBackupArchive, parseBackupArchive } from '../../src/backup';
@@ -18,9 +19,9 @@ export function pointRanges(calories = 200, protein = 10, carbs = 20, fat = 5): 
   };
 }
 
-export function portionDish(label: string, per100g: NutrientRanges | null = pointRanges(), cookingMethod = '蒸煮', recommendedShare = 1) {
+export function portionDish(label: string, per100g: NutrientRanges | null = pointRanges(), cookingMethod = '蒸煮', role: PortionRole = 'staple') {
   return {
-    label, cookingMethod, confidence: 0.97, recommendedShare,
+    label, cookingMethod, confidence: 0.97, role,
     nutritionEstimate: per100g ? {
       method: 'typical_recipe', per100g, recipeBasis: '按每 100 g 可食用成品的典型配方估算。',
       assumptions: ['食用量为可调整的成人估值。'], confidence: 0.95,
@@ -46,6 +47,10 @@ export async function setPortionProfile(page: Page, profile: Profile) {
   await page.getByRole('tab', { name: '我的', exact: true }).click();
   await page.getByText('修改目标与资料', { exact: true }).click();
   const dialog = page.getByRole('dialog');
+  if (profile.goal) {
+    const goalLabel = { 'fat-loss': '减脂', 'muscle-gain': '增肌', health: '保持健康' }[profile.goal];
+    await dialog.getByRole('button', { name: goalLabel, exact: true }).click();
+  }
   for (const [key, label] of [
     ['ageYears', '年龄（岁，可选）'],
     ['heightCm', '身高（cm，可选）'], ['weightKg', '体重（kg，可选）'],

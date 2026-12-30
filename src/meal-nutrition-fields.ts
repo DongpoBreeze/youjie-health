@@ -1,4 +1,7 @@
-import { isQuantityBasedMealAnalysis, mealNutritionStatus, UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION } from './domain';
+import {
+  isQuantityBasedMealAnalysis, mealNutritionStatus, UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION,
+  UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTIONS,
+} from './domain';
 import { mealAnalysisSchema } from './nutrition-schema';
 import type { MealAnalysis, MealRecord, NutrientRange } from './types';
 
@@ -106,7 +109,8 @@ export function createManualNutritionAnalysis(
   { reusedFrom, preserveSuggestedCalories = false }: { reusedFrom?: MealNutritionReuseSource; preserveSuggestedCalories?: boolean } = {},
 ): MealAnalysis {
   const hasValues = ranges !== null && nutrientKeys.some((key) => ranges[key] !== null);
-  const assumptions = (base?.assumptions ?? []).filter((assumption) => assumption !== UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION);
+  const assumptions = (base?.assumptions ?? []).filter((assumption) =>
+    !UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTIONS.some((marker) => assumption === marker));
   // Keep room for the marker within the analysis schema's 80-assumption limit.
   if (preserveSuggestedCalories && ranges?.calories) {
     if (assumptions.length === 80) assumptions.pop();

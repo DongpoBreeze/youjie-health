@@ -1,8 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { createBackupArchive, parseBackupArchive } from '../src/backup';
-import { calculateMealNutrition } from '../src/nutrition';
-import { emptyData, type MealRecord } from '../src/types';
+import { emptyData, type MealAnalysis, type MealRecord } from '../src/types';
 import {
   configureMockAi, fulfillProviderResponse, installMockAiProvider,
   mockNutritionEstimate, MOCK_AI_KEY, MOCK_AI_MODEL,
@@ -24,7 +23,7 @@ const correctedFoodName = '去皮清蒸鸡腿、蔬菜配菜';
 
 async function openQuantities(page: Page) {
   await page.getByRole('button', { name: '填写菜品数量', exact: true }).click();
-  const quantity = page.getByLabel(/^菜品 1 食用(?:量|份数)$/);
+  const quantity = page.getByLabel('菜品 1 食用量', { exact: true });
   await quantity.click();
   await expect(quantity).toBeFocused();
 }
@@ -63,7 +62,7 @@ test('AI 每100g参考、数量小计、菜品修正与备份恢复保留独立�
         foodName: '鸡腿蔬菜餐盘', confidence: 0.94,
         components: [
           {
-            foodId: null, label: corrected ? '去皮清蒸鸡腿' : '红烧鸡腿', category: 'meat',
+            foodId: null, label: corrected ? '去皮清蒸鸡腿' : '红烧鸡腿', role: 'main_dish',
             cookingMethod: corrected ? '清蒸' : '红烧', confidence: 0.94,
             candidates: [{ foodId: null, label: corrected ? '去皮清蒸鸡腿' : '红烧鸡腿', category: 'meat', confidence: 0.94 }],
             evidence: [{ kind: corrected ? 'user' : 'visual', text: corrected ? '采用用户修正的菜名与做法。' : '可见带酱色的熟鸡腿。' }],
@@ -75,7 +74,7 @@ test('AI 每100g参考、数量小计、菜品修正与备份恢复保留独立�
             }),
           },
           {
-            foodId: null, label: '蔬菜配菜', category: 'vegetable', cookingMethod: '清炒', confidence: 0.91,
+            foodId: null, label: '蔬菜配菜', role: 'vegetable', cookingMethod: '清炒', confidence: 0.91,
             candidates: [{ foodId: null, label: '蔬菜配菜', category: 'vegetable', confidence: 0.91 }],
             evidence: [{ kind: 'visual', text: '右侧为熟蔬菜配菜。' }],
             region: { x: 0.6, y: 0.2, width: 0.3, height: 0.5 }, uncertainty: ['具体蔬菜和用油量不确定'],
@@ -130,7 +129,7 @@ test('AI 每100g参考、数量小计、菜品修正与备份恢复保留独立�
   await expect(page.getByRole('button', { name: '选择 USDA 食材', exact: true })).toHaveCount(0);
   await expect(page.getByLabel('菜品 1 食用量', { exact: true })).toHaveValue('');
   await expect(page.getByLabel('菜品 2 食用量', { exact: true })).toHaveValue('');
-  await expect(page.getByText('无可靠家用换算，请用克数填写。', { exact: true })).toHaveCount(2);
+  await expect(page.getByText('按克数填写实际食用量。留空的菜品不计入小计。', { exact: true })).toBeVisible();
   await page.getByLabel('菜品 1 食用量', { exact: true }).fill('250');
   await saveQuantities(page);
   await expect(current.getByText(/已填写菜品小计 · 热量 约 400～550 kcal/)).toBeVisible();
@@ -268,16 +267,16 @@ test('AI 每100g参考、数量小计、菜品修正与备份恢复保留独立�
   await expectNoOverflow(page);
 });
 
-test('可靠本地家用单位按 AI 参考换算，单独修改做法会使旧参考失效', async ({ page }, testInfo) => {
+test('校正使用保存的 AI 每100g参考，修改做法后保留克数并停用旧参考', async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('dialog', (dialog) => { void dialog.accept(); });
   const provider = await installMockAiProvider(page, {
     onResponse: async (route) => fulfillProviderResponse(route, {
-      foodName: '家用单位米饭', confidence: 0.94,
+      foodName: '克数校正米饭', confidence: 0.94,
       components: [{
-        foodId: 'rice_white_long_grain_cooked', label: '熟米饭', cookingMethod: '水煮',
-        confidence: 0.94, category: 'grain', uncertainty: [],
+        label: '熟米饭', cookingMethod: '水煮',
+        confidence: 0.94, role: 'staple', uncertainty: [],
         nutritionEstimate: mockNutritionEstimate({ per100g: {
           calories: { min: 125, max: 145 }, protein: { min: 2, max: 3 },
           carbs: { min: 21, max: 28 }, fat: { min: 0.2, max: 0.8 },
@@ -289,30 +288,28 @@ test('可靠本地家用单位按 AI 参考换算，单独修改做法会使旧�
   await page.goto('/');
   await configureMockAi(page);
   await page.getByText('记饮食', { exact: true }).click();
-  await page.getByLabel('食物名称', { exact: true }).fill('家用单位米饭');
+  await page.getByLabel('食物名称', { exact: true }).fill('克数校正米饭');
   await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('tab', { name: '我的', exact: true }).click();
   await page.getByRole('button', { name: '全部记录', exact: true }).click();
   await page.getByLabel('请求饮食分析', { exact: true }).click();
-  await confirmAndSaveMealReview(page, { clearQuantities: true, foodName: '家用单位米饭' });
-  await page.getByText('家用单位米饭', { exact: true }).click();
+  await confirmAndSaveMealReview(page, { clearQuantities: true, foodName: '克数校正米饭' });
+  await page.getByText('克数校正米饭', { exact: true }).click();
   await openQuantities(page);
-  await page.getByRole('button', { name: '家用份数', exact: true }).click();
-  await expect(page.getByLabel('菜品 1 食用份数', { exact: true })).toHaveValue('');
-  await page.getByLabel('菜品 1 食用份数', { exact: true }).fill('0.5');
-  await expect(page.getByText('1 份 半碗熟米饭 ≈ 100 g', { exact: true })).toBeVisible();
+  const quantity = page.getByLabel('菜品 1 食用量', { exact: true });
+  await expect(quantity).toHaveValue('');
+  await quantity.fill('50');
   await expectNoOverflow(page);
-  await page.screenshot({ path: testInfo.outputPath('ai-per100g-household.png'), fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('ai-per100g-grams.png'), fullPage: true });
   await saveQuantities(page);
   const current = page.getByTestId('current-meal-analysis');
   await expect(current.getByText(/已填写菜品小计 · 热量 约 62～73 kcal/)).toBeVisible();
-  await expect(current.getByText('已填数量：0.5 × 半碗熟米饭', { exact: true })).toBeVisible();
+  await expect(current.getByText('已填数量：50 g', { exact: true })).toBeVisible();
   expect(provider.responses()).toHaveLength(1);
   await openQuantities(page);
   await page.getByLabel('菜品 1 做法', { exact: true }).fill('蛋炒');
-  await expect(page.getByLabel('菜品 1 食用量', { exact: true })).toHaveValue('');
-  await expect(page.getByText('无可靠家用换算，请用克数填写。', { exact: true })).toBeVisible();
+  await expect(quantity).toHaveValue('50');
   await expect(page.getByRole('button', { name: '家用份数', exact: true })).toHaveCount(0);
   await saveQuantities(page);
   await expect(current.getByText('每 100 g：—', { exact: true })).toBeVisible();
@@ -324,9 +321,10 @@ test('可靠本地家用单位按 AI 参考换算，单独修改做法会使旧�
   const { backup } = await exportBackup(page);
   const analyses = backup.data.meals[0].analyses!;
   expect(analyses).toHaveLength(4);
-  expect(analyses[2].analysis.components?.[0]).toMatchObject({ userQuantity: { amount: 0.5, unit: 'household' } });
+  expect(analyses[2].analysis.components?.[0]).toMatchObject({ userQuantity: { amount: 50, unit: 'g', origin: 'user' } });
   expect(analyses[3].analysis.components?.[0]).toMatchObject({
-    label: '熟米饭', cookingMethod: '蛋炒', foodId: null, userQuantity: null, nutritionReferenceStale: true,
+    label: '熟米饭', cookingMethod: '蛋炒', foodId: null,
+    userQuantity: { amount: 50, unit: 'g', origin: 'user' }, nutritionReferenceStale: true,
   });
   expect(analyses[1].analysis.components?.[0].source).toEqual(analyses[0].analysis.components?.[0].source);
   expect(analyses[2].analysis.components?.[0].source).toEqual(analyses[0].analysis.components?.[0].source);
@@ -335,14 +333,18 @@ test('可靠本地家用单位按 AI 参考换算，单独修改做法会使旧�
   await expectNoOverflow(page);
 });
 
-test('已有 USDA 历史可恢复、填写数量并继续保留原版本', async ({ page }) => {
+test('恢复 USDA 营养快照后以克数校正旧家用数量，原版本仍可查看', async ({ page }) => {
   page.on('dialog', (dialog) => { void dialog.accept(); });
   const now = new Date().toISOString();
-  const legacyAnalysis = await calculateMealNutrition({
+  const legacyAnalysis: MealAnalysis = {
     status: 'unknown', foodName: '历史熟米饭', calories: null, protein: null, carbs: null, fat: null,
     assumptions: ['既有本地数据库参考'], advice: '填写数量。', unresolved: [],
-    components: [{ foodId: 'rice_white_long_grain_cooked', label: '熟白米饭', grams: null, userQuantity: null, uncertainty: [] }],
-  }, undefined, 'user-quantity-v2');
+    components: [{ foodId: 'rice_white_long_grain_cooked', label: '熟白米饭', grams: null, uncertainty: [],
+      householdMeasure: { label: '半碗熟米饭', grams: 100, approximate: true },
+      userQuantity: { amount: 0.5, unit: 'household', origin: 'user' },
+      source: { provider: 'usda-fdc', dataset: 'Saved USDA snapshot', fdcId: '168878',
+        per100g: { calories: 130, protein: 2.7, carbs: 28.2, fat: 0.3 } } }],
+  };
   const meal: MealRecord = {
     id: 'legacy-rice', type: 'meal', createdAt: now, occurredAt: now, mealType: '午餐',
     foodName: '历史熟米饭', portion: '', note: '', source: 'manual', estimateStatus: 'unknown', revision: 1,
@@ -356,13 +358,23 @@ test('已有 USDA 历史可恢复、填写数量并继续保留原版本', async
   await page.getByRole('button', { name: '全部记录', exact: true }).click();
   await page.getByText('历史熟米饭', { exact: true }).click();
   await expect(page.getByTestId('current-meal-analysis').getByText(/每 100 g：热量 130 kcal/)).toBeVisible();
-  await page.getByRole('button', { name: '填写菜品数量', exact: true }).click();
-  await expect(page.getByRole('button', { name: '选择 USDA 食材', exact: true })).toBeVisible();
-  await page.getByLabel('食材 1 数量', { exact: true }).fill('200');
-  await page.getByLabel('我已确认所有食物、油和酱料均已列出', { exact: true }).click();
+  await openQuantities(page);
+  await expect(page.getByRole('button', { name: '选择 USDA 食材', exact: true })).toHaveCount(0);
+  const quantity = page.getByLabel('菜品 1 食用量', { exact: true });
+  await expect(quantity).toHaveValue('50');
+  await quantity.fill('200');
   await saveQuantities(page);
   await expect(page.getByTestId('current-meal-analysis').getByText(/热量 约 260 kcal/)).toBeVisible();
   await page.getByRole('button', { name: '查看 1 个历史分析', exact: true }).click();
   await expect(page.getByText('历史营养 · 输入版本 1', { exact: true })).toBeVisible();
   await expectNoOverflow(page);
+  await page.getByRole('dialog').getByLabel('关闭', { exact: true }).click();
+  await page.getByRole('tab', { name: '设置', exact: true }).click();
+  const { backup } = await exportBackup(page);
+  const analyses = backup.data.meals[0].analyses!;
+  expect(analyses[0].analysis.components?.[0]).toMatchObject(legacyAnalysis.components![0]);
+  expect(analyses.at(-1)?.analysis.components?.[0]).toMatchObject({
+    source: legacyAnalysis.components![0].source,
+    userQuantity: { amount: 200, unit: 'g', origin: 'user' },
+  });
 });

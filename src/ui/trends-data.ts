@@ -68,7 +68,7 @@ export function buildMealTrend(
       knownAny: nutrition.some((status) => status.hasAnyNutrient),
       partial,
       calorieTargetState: calorieEvaluation?.state,
-      calorieTargetLabel: hasSuggestedOnly ? "含按目标建议量预填，待核对克数"
+      calorieTargetLabel: hasSuggestedOnly ? "含按常规份量预填，待核对克数"
         : calorieEvaluation?.state === "crossing" ? calorieEvaluation.deltaLabel ?? undefined : undefined,
     };
   });

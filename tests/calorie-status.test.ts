@@ -111,7 +111,7 @@ test('all unconfirmed suggested portions defer comparison for every valid interv
     assert.equal(result.hasSuggestedOnly, false);
     assert.equal(result.remaining, null);
     assert.equal(result.overBy, null);
-    assert.equal(result.deltaLabel, '按目标建议量估算 · 核对克数后判定达标');
+    assert.equal(result.deltaLabel, '按常规份量估算 · 核对克数后判定达标');
     assert.equal(result.percent, ((min + max) / 2 / 1000) * 100);
   }
   assert.equal(evaluateCalorieTarget({ min: 1000, max: 1000 }, 0, false, options).state, 'no-target');
@@ -127,12 +127,12 @@ test('mixed suggested portions mark incomplete and suppress definite overage or 
   assert.equal(over.state, 'crossing');
   assert.equal(over.overBy, null);
   assert.equal(over.remaining, null);
-  assert.equal(over.deltaLabel, '含未核对建议量 · 请核对克数');
+  assert.equal(over.deltaLabel, '含未核对常规份量 · 请核对克数');
   for (const max of [900, 1000]) {
     const within = evaluateCalorieTarget({ min: max, max }, 1000, false, options);
     assert.equal(within.incomplete, true);
     assert.equal(within.state, 'within');
-    assert.equal(within.deltaLabel, '含未核对建议量 · 暂未超标');
+    assert.equal(within.deltaLabel, '含未核对常规份量 · 暂未超标');
   }
   const crossing = evaluateCalorieTarget({ min: 950, max: 1050 }, 1000, false, options);
   assert.equal(crossing.incomplete, true);
@@ -140,7 +140,7 @@ test('mixed suggested portions mark incomplete and suppress definite overage or 
   assert.equal(evaluateCalorieTarget(null, 1000, false, options).incomplete, true);
   assert.equal(evaluateCalorieTarget({ min: 1100, max: 1100 }, 1000, false, {
     ...options, unconfirmedOnly: true,
-  }).deltaLabel, '按目标建议量估算 · 核对克数后判定达标');
+  }).deltaLabel, '按常规份量估算 · 核对克数后判定达标');
 });
 
 test('a confirmed lower bound over 105% stays over after suggested portions are added', () => {
@@ -173,7 +173,7 @@ test('mixed suggestions within the 5% tolerance prompt a quantity check', () => 
     assert.equal(result.state, 'crossing');
     assert.equal(result.incomplete, true);
     assert.equal(result.overBy, Math.round(min - 1000));
-    assert.equal(result.deltaLabel, '含未核对建议量 · 请核对克数');
+    assert.equal(result.deltaLabel, '含未核对常规份量 · 请核对克数');
   }
 });
 

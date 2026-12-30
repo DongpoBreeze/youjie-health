@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
+import { resolveStoredHouseholdMeasure } from "../../shared/nutrition.mjs";
 import type { MealRecord, Profile } from "../types";
 import { recordLocalDate } from "../domain";
 import { BACKGROUND_MEAL_PENDING_SUFFIX, BACKGROUND_MEAL_PLACEHOLDER_SUFFIX, buildBackgroundMealPlaceholderName } from "../meal-background";
@@ -263,10 +264,38 @@ export function MealForm({
       setRepeatHint("");
     } else update({ [key]: value });
   };
-  const estimatedRows = (analysis: ReturnType<typeof buildMealReviewAnalysis>, rows: MealReviewRow[]) =>
-    applyEstimatedMealQuantities(profile, formRef.current.mealType, analysis, rows, {
-      preserveExistingEstimates: formRef.current.analysisDraft.preserveEstimatedQuantities,
+  const estimatedRows = (analysis: ReturnType<typeof buildMealReviewAnalysis>, rows: MealReviewRow[],
+    preserveExistingEstimates = formRef.current.analysisDraft.preserveEstimatedQuantities,
+    mealType: MealRecord["mealType"] = formRef.current.mealType) => {
+    const gramRows = rows.map((row): MealReviewRow => {
+      if (row.quantityUnit === "g") return row;
+      const measure = resolveStoredHouseholdMeasure(row.component);
+      const grams = measure ? Number((Number(row.quantity) * measure.grams).toFixed(2)) : 0;
+      return grams > 0 && grams <= 100_000
+        ? { ...row, quantity: String(grams), quantityUnit: "g" }
+        : { ...row, quantity: "", quantityUnit: "g", quantityOrigin: undefined, quantityEdited: true };
     });
+    return applyEstimatedMealQuantities(profile, mealType, analysis, gramRows, { preserveExistingEstimates });
+  };
+  const changeReviewRow: React.ComponentProps<typeof MealReviewPage>["onChange"] = (id, patch) => {
+    if (!reviewResult || photoBusy || !lifecycle.isIdle()) return;
+    setReviewError("");
+    const rows = currentRows();
+    const nextRows = rows.map((row) => row.id === id ? updateMealReviewRow(row, patch) : row);
+    if (patch.portionRole !== undefined) {
+      const recalculated = applyEstimatedMealQuantities(profile, formRef.current.mealType, reviewResult.analysis, nextRows, { preserveExistingEstimates: true });
+      setRows(nextRows.map((row, index) => row.id === id ? recalculated[index] : row));
+    } else {
+      setRows(patch.quantity !== undefined ? nextRows : estimatedRows(reviewResult.analysis, nextRows));
+    }
+  };
+  const confirmAllReviewQuantities = () => {
+    if (photoBusy || !lifecycle.isIdle()) return;
+    setReviewError("");
+    setRows(currentRows().map((row) => row.quantityOrigin === "estimated" && row.quantity.trim()
+      ? updateMealReviewRow(row, { quantity: row.quantity })
+      : row));
+  };
   const confirmReviewedAnalysis = (analysis: ReturnType<typeof buildMealReviewAnalysis>, note: string, rows = currentRows(), keepReviewOpen = false) => {
     if (!formRef.current.analysisDraft.preserveEstimatedQuantities) {
       analysis = withPortionAssumption(analysis, profile, formRef.current.mealType);
@@ -411,7 +440,7 @@ export function MealForm({
     const currentReview = formRef.current.analysisDraft.review;
     if (!currentReview || !lifecycle.isIdle() || photoController.current) return;
     try {
-      const rows = estimatedRows(currentReview.result.analysis, currentReview.rows);
+      const rows = estimatedRows(currentReview.result.analysis, currentReview.rows, true);
       const analysis = buildMealReviewAnalysis(currentReview.result.analysis, rows);
       if (analysis.components?.some((component) => component.nutritionReferenceStale && component.userNutritionPer100g == null)) {
         appendPhotoSnapshot({ model: LOCAL_REVIEW_MODEL, createdAt: new Date().toISOString(), analysis });
@@ -437,7 +466,7 @@ export function MealForm({
   };
   const openReview = () => {
     if (reviewResult) {
-      setRows(estimatedRows(reviewResult.analysis, currentRows()));
+      setRows(estimatedRows(reviewResult.analysis, currentRows(), true));
       if (formRef.current.note !== formRef.current.analysisDraft.review?.mainNote) setReviewNote(formRef.current.note);
       updateReviewDraft({ mainNote: formRef.current.note });
       setReviewError("");
@@ -593,7 +622,7 @@ export function MealForm({
     const hasFilledNutrition = Boolean(estimate || result?.analysis.calories || result?.analysis.protein || result?.analysis.carbs || result?.analysis.fat);
     const guidance = hasFilledNutrition ? "已填写的营养数据会保留，AI 识别结果将保存为参考。"
       : "不适用时会保留待识别状态，之后可自行核对或补录。";
-    const message = `照片和必要餐食信息将发送到你选择的 AI 服务，用于识别菜品并按目标建议量预填食用量与营养（识别后请核对实际克数）。${guidance}服务可能收费，数据按供应商政策处理。`;
+    const message = `照片和必要餐食信息将发送到你选择的 AI 服务，用于识别菜品并按常规份量预填食用量与营养（识别后请核对实际克数）。${guidance}服务可能收费，数据按供应商政策处理。`;
     const confirmed = () => {
       if (generation !== photoGeneration.current || settingsVersion !== getAiSettingsVersion() || formRef.current !== snapshot) return;
       void (async () => {
@@ -723,7 +752,7 @@ export function MealForm({
   const quickAiPanel = showQuickAiPanel ? <View testID="meal-quick-ai-panel" style={st.section}>
     <Card style={st.warmCard}>
       <Text style={st.pendingTitle}>拍完就走 · 一句话描述（选填）</Text>
-      <Text style={st.quickAiHint}>{quickAiReady ? "补充烹调方式或少油去皮等信息后，点下方按钮保存并后台识别菜品；默认先按目标建议量预填，识别后请核对实际克数。" : "配置 AI 后支持拍照自动后台估算，目前可直接点击右上角保存。"}</Text>
+      <Text style={st.quickAiHint}>{quickAiReady ? "补充烹调方式或少油去皮等信息后，点下方按钮保存并后台识别菜品；默认先按常规份量预填，识别后请核对实际克数。" : "配置 AI 后支持拍照自动后台估算，目前可直接点击右上角保存。"}</Text>
       {noteField}
       <View style={st.quickAiActions}>
         {!quickAiReady && !aiSettingsIssue && onOpenAiSettings && <Pressable testID="meal-open-ai-settings"
@@ -782,22 +811,12 @@ export function MealForm({
   if (reviewOpen && reviewResult) return <MealReviewPage
     rows={reviewRows} note={reviewNote} status={reviewStatus} error={reviewError} busy={photoBusy || lifecycle.saving || lifecycle.closing}
     saving={lifecycle.saving} startedAt={photoStartedAt} preview={reviewPreview} previewHint={reviewPreviewHint}
-    portionReference={portionReference}
-    preservePortions={analysisDraft.preserveEstimatedQuantities}
-    onChange={(id, patch) => { if (!photoBusy && lifecycle.isIdle()) {
-      setReviewError("");
-      const current = currentRows().find((row) => row.id === id);
-      if (current && ((patch.label !== undefined && patch.label.trim() !== current.label.trim())
-        || (patch.cookingMethod !== undefined && patch.cookingMethod.trim() !== current.cookingMethod.trim())
-        || patch.nutrients !== undefined)) setPreserveQuantities(false);
-      setRows(estimatedRows(reviewResult.analysis, currentRows().map((row) => row.id === id ? updateMealReviewRow(row, patch) : row)));
-    } }}
+    portionReference={portionReference} preservePortions={analysisDraft.preserveEstimatedQuantities}
+    onChange={changeReviewRow} onConfirmAllQuantities={confirmAllReviewQuantities}
     onNote={setReviewNote} onAdd={() => {
-      setPreserveQuantities(false);
       setRows(estimatedRows(reviewResult.analysis, [...currentRows(), createEmptyMealReviewRow()]));
     }}
     onRemove={(id) => {
-      setPreserveQuantities(false);
       setRows(estimatedRows(reviewResult.analysis, currentRows().filter((row) => row.id !== id)));
     }}
     onBack={returnToMeal} onReview={reviewWithAi} onConfirm={() => acceptReview()}
@@ -946,7 +965,16 @@ export function MealForm({
           choices={(
             ["早餐", "午餐", "晚餐", "加餐"] as MealRecord["mealType"][]
           ).map((value) => [value, value])}
-          onChange={(value) => update({ mealType: value })}
+          onChange={(value) => {
+            const current = formRef.current;
+            const review = current.analysisDraft.review;
+            if (value !== current.mealType && review && !current.analysisDraft.preserveEstimatedQuantities) {
+              const rows = estimatedRows(review.result.analysis, review.rows, false, value);
+              update({ mealType: value, analysisDraft: { ...current.analysisDraft, review: { ...review, rows } } });
+            } else {
+              update({ mealType: value });
+            }
+          }}
         />
         {repeatMeals.length > 0 && <View testID="meal-repeat-strip" style={st.repeatStrip}>
           <Text style={st.repeatLabel}>再吃一次</Text>
@@ -1017,7 +1045,7 @@ function renderBeforePhotos(st: MealFormStyles, photos: readonly string[], onRem
 
 function renderNutritionSummary(st: MealFormStyles, ranges: MealNutritionRanges | null, incomplete: boolean, autoEstimated: boolean) {
   return <>
-    {autoEstimated && <Text testID="meal-auto-estimated-hint" style={st.nutritionHelp}>当前食用量按目标或身体资料建议预填，点「修改本餐食用量」核对实际克数。</Text>}
+    {autoEstimated && <Text testID="meal-auto-estimated-hint" style={st.nutritionHelp}>按身高、体重与目标常规份量预填，点「修改本餐食用量」核对实际克数。</Text>}
     <Text style={st.nutritionHelp}>按当前菜品营养参考和食用量估算；范围反映营养参考的不确定性。</Text>
     {incomplete && <Text style={st.nutritionIncomplete}>营养值格式无效，请点击“修改营养值”检查已填写的项目。</Text>}
     <View testID="meal-nutrition-summary">

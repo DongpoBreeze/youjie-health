@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { requestProvider } from '../src/ai-provider.ts';
 import { mealRecognitionInstructions } from '../shared/nutrition.mjs';
+import { legacyMealPromptCatalog } from '../server/legacy-nutrition/dataset.mjs';
 import { readLocalCodexProvider } from '../server/local-codex.mjs';
 import { RealMealTestLedger } from './real-meal-test-ledger.mjs';
 import { runObservedMealTask } from './meal-latency-capture.mjs';
@@ -59,6 +60,9 @@ async function preprocessPhotos(meals) {
   } finally { await browser.close(); }
 }
 
+const legacyPromptCatalog = legacyMealPromptCatalog();
+const projectPrompt = mealRecognitionInstructions('whole', legacyPromptCatalog.foods, legacyPromptCatalog.categoryIds, 'current');
+
 async function frozenManifest() {
   const observations = await json(join(outputDir, 'observations.json'));
   const protocol = await json(join(outputDir, 'evaluation-protocol.json'));
@@ -68,9 +72,6 @@ async function frozenManifest() {
   if (meals.length !== 10 || meals.some((meal) => !observationIds.has(meal.mealId))) throw new Error('Frozen observation list does not match the ten selected meals.');
   const prepared = await preprocessPhotos(meals);
   const schedule = makeSchedule(meals);
-  const nutritionCatalog = await json(join(root, 'data/nutrition/usda-sr-legacy.json'));
-  const categoryCatalog = await json(join(root, 'data/nutrition/category-ranges.json'));
-  const projectPrompt = mealRecognitionInstructions('whole', nutritionCatalog.foods, Object.keys(categoryCatalog.categories));
   const source = { observations: { path: 'observations.json', sha256: sha256(await readFile(join(outputDir, 'observations.json'))), frozenAt: observations.frozenAt },
     evaluationProtocol: { path: 'evaluation-protocol.json', sha256: sha256(await readFile(join(outputDir, 'evaluation-protocol.json'))) } };
   const manifest = { schemaVersion: 'meal-ab-manifest.v1', runId: RUN_ID, createdAt: now(), source, config: FROZEN_CONFIG,
@@ -90,6 +91,7 @@ export async function runTask(task, manifest, ledger, provider, _existing, {
   const photo = 'data:image/jpeg;base64,' + image.toString('base64');
   const options = {
     contract: task.group === 'direct' ? 'direct' : 'app',
+    legacyPromptCatalog,
       createCrops: async ({ componentIndices, regions }) => {
         const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined, args: ['--no-proxy-server'] });
         try { const page = await browser.newPage(); const crops = await page.evaluate(async ({ source, regions: sourceRegions }) => {
@@ -116,8 +118,7 @@ async function prepare() {
   if (await exists(manifestPath)) {
     const existing = await json(manifestPath);
     if (!existing.prompt?.projectPromptSha256 || !existing.prompt?.directInstructionsSha256) {
-      const nutritionCatalog = await json(join(root, 'data/nutrition/usda-sr-legacy.json')); const categoryCatalog = await json(join(root, 'data/nutrition/category-ranges.json'));
-      existing.prompt = { ...existing.prompt, directInstructionsSha256: sha256(DIRECT_INSTRUCTIONS), projectPromptSha256: sha256(mealRecognitionInstructions('whole', nutritionCatalog.foods, Object.keys(categoryCatalog.categories))) };
+      existing.prompt = { ...existing.prompt, directInstructionsSha256: sha256(DIRECT_INSTRUCTIONS), projectPromptSha256: sha256(projectPrompt) };
       existing.manifestSha256 = sha256(JSON.stringify({ ...existing, manifestSha256: undefined }));
       await writeJson(manifestPath, existing);
     }

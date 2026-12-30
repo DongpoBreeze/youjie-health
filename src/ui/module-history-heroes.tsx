@@ -69,7 +69,7 @@ export function MealHistoryHero({ stats, calorieTarget }: { stats: ReturnType<ty
       </View>
       <RangeCalorieBar evaluation={{ ...evaluation, deltaLabel }} testID="history-meal-target-bar" />
       {deltaLabel && <Text style={[st.metricLabel, { color: targetColor }]}>{deltaLabel}</Text>}
-      {stats.hasSuggestedOnly && <Text style={st.metricLabel}>含按目标建议量预填 · 待核对克数</Text>}
+      {stats.hasSuggestedOnly && <Text style={st.metricLabel}>含按常规份量预填 · 待核对克数</Text>}
       {evaluation.state === 'unknown' && <Text style={st.metricLabel}>暂无可对比的热量数据</Text>}
     </View>
     <View style={st.metrics}>
@@ -82,7 +82,7 @@ export function MealHistoryHero({ stats, calorieTarget }: { stats: ReturnType<ty
     </View>
     <InfoDisclosure label="口径说明" testID="history-meal-method">
       <Text style={st.footnote}>各项日均只计算有值日期。近 7 天和近 30 天优先汇总已完结日期，仅今日有值时计入今日。缺项时统计已知小计。</Text>
-      <Text style={st.footnote}>热量占比取日均区间中点。超标以区间下界高于目标 5% 以上为准，含未核对建议量时暂缓判定。</Text>
+      <Text style={st.footnote}>热量占比取日均区间中点。超标以区间下界高于目标 5% 以上为准，含未核对常规份量时暂缓判定。</Text>
     </InfoDisclosure>
   </Card>;
 }

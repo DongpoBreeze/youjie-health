@@ -22,7 +22,7 @@ import { DATA_KEY, LocalRepository, parseLocalSnapshot } from '../src/local-stor
 import { mealAnalysisSchema } from '../src/nutrition-schema';
 import { emptyData, type AppData, type DailySummary, type MealRecord, type WeightRecord } from '../src/types';
 import { calculateMealNutrition as calculateShared } from '../shared/nutrition.mjs';
-import { calculateMealNutrition, nutritionDataset } from '../src/nutrition';
+import { calculateMealNutrition } from '../src/nutrition';
 import { removeRecord, summaryInputSnapshot } from '../src/domain';
 
 const now = '2026-10-10T03:00:00.000Z';
@@ -154,11 +154,11 @@ test('AI source recipe, model provenance, quantities and stale markers survive a
     nutritionEstimate: { basisGrams: 100, method: 'typical_recipe', per100g: {
       calories: { min: 120, max: 180 }, protein: { min: 8, max: 12 }, carbs: { min: 10, max: 18 }, fat: { min: 5, max: 10 },
     }, recipeBasis: '按肉、蔬菜与酱汁的通常成品配方估计，油和酱已包含。', assumptions: ['油量可能较多。'], confidence: 0.65 },
-  }], unresolved: [], assumptions: [], advice: '按实际食用量填写。' }, nutritionDataset, {
+  }], unresolved: [], assumptions: [], advice: '按实际食用量填写。' }, undefined, {
     mode: 'ai-per100g-v3', provenance: { model: 'configured/vision-model', reasoningEffort: 'max', createdAt: now },
   });
-  const counted = await calculateMealNutrition({ ...reference, components: [{ ...reference.components![0], userQuantity: { amount: 250, unit: 'g' } }] }, undefined, 'ai-per100g-v3');
-  const stale = await calculateMealNutrition({ ...counted, components: [{ ...counted.components![0], label: '油炸烩菜', cookingMethod: '油炸', nutritionReferenceStale: true }] }, undefined, 'ai-per100g-v3');
+  const counted = await calculateMealNutrition({ ...reference, components: [{ ...reference.components![0], userQuantity: { amount: 250, unit: 'g' } }] }, 'ai-per100g-v3');
+  const stale = await calculateMealNutrition({ ...counted, components: [{ ...counted.components![0], label: '油炸烩菜', cookingMethod: '油炸', nutritionReferenceStale: true }] }, 'ai-per100g-v3');
   const data = fixture();
   data.meals[0].analyses!.push(
     { id: 'ai-reference', model: 'configured/vision-model', sourceVersion: 2, createdAt: now, stageCount: 1, analysis: reference },

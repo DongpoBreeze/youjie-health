@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appendNutritionCorrection, createCorrectionSaveGate, fractionToPercent, parseCorrectionRange } from '../src/nutrition-correction';
-import { calculateMealNutrition, catalogFoods, nutritionDataset, searchCatalogFoods } from '../src/nutrition';
+import { calculateLegacyMealNutrition } from '../server/legacy-nutrition/calculate.mjs';
+import { buildMealReviewAnalysis, createMealReviewRows, updateMealReviewRow } from '../src/meal-review';
 import { createBackupArchive, parseBackupArchive } from '../src/backup';
-import { emptyData, type AnalysisVersion, type MealRecord } from '../src/types';
+import { emptyData, type AnalysisVersion, type MealAnalysis, type MealRecord } from '../src/types';
 import { migrateMealAnalysis } from '../src/nutrition-schema';
 
 test('correction bounds require complete, ordered decimal pairs', () => {
@@ -18,12 +19,6 @@ test('correction bounds require complete, ordered decimal pairs', () => {
 test('fraction display preserves decimal percentage bounds', () => {
   assert.equal(fractionToPercent({ min: 0.3333, max: 0.6666 }), '33.33～66.66%');
   assert.equal(fractionToPercent({ min: 0, max: 0 }), '0%');
-});
-
-test('expanded USDA aliases are searchable for local corrections', () => {
-  const matches = searchCatalogFoods('烤红薯');
-  assert.equal(matches.some((food) => food.id === 'sweet_potato_baked'), true);
-  assert.equal(searchCatalogFoods('  烤红薯  ').length > 0, true);
 });
 
 test('correction save gate rejects synchronous duplicates and can retry after failure', () => {
@@ -44,27 +39,25 @@ test('correction save gate rejects synchronous duplicates and can retry after fa
 });
 
 test('local correction computes known ingredients and keeps incomplete intake unknown', async () => {
-  const rice = catalogFoods().find((food) => food.id === 'rice_white_long_grain_cooked');
-  assert.ok(rice);
   const component = {
-    foodId: rice.id, label: rice.label, grams: { min: 200, max: 200 },
+    foodId: 'rice_white_long_grain_cooked', label: '熟米饭', grams: { min: 200, max: 200 },
     quantitySource: 'user' as const, consumedFraction: { min: 0.5, max: 0.5 }, uncertainty: [],
   };
   const base = { status: 'unknown' as const, foodName: '米饭', calories: null, protein: null,
     carbs: null, fat: null, components: [component], unresolved: [], assumptions: [], advice: '营养参考。' };
-  const complete = await calculateMealNutrition(base);
+  const complete = await calculateLegacyMealNutrition(base);
   assert.equal(complete.status, 'estimated');
   assert.deepEqual(complete.calories, { min: 130, max: 130 });
   const source = complete.components?.[0].source;
-  assert.equal(source?.provider === 'usda-fdc' ? source.fdcId : undefined, rice.fdcId);
-  const incomplete = await calculateMealNutrition({ ...base, unresolved: ['酱料未核实'] });
+  assert.equal(source?.provider, 'usda-fdc');
+  const incomplete = await calculateLegacyMealNutrition({ ...base, unresolved: ['酱料未核实'] });
   assert.equal(incomplete.status, 'unknown');
   for (const key of ['calories', 'protein', 'carbs', 'fat'] as const) assert.equal(incomplete[key], null);
   assert.deepEqual(incomplete.components?.[0].source, complete.components?.[0].source);
 });
 
 test('local category ranges produce approximate nutrients and preserve component evidence', async () => {
-  const result = await calculateMealNutrition({
+  const result = await calculateLegacyMealNutrition({
     status: 'unknown', foodName: '米饭', calories: null, protein: null, carbs: null, fat: null,
     estimateScope: 'consumed_intake', assumptions: [], advice: '补充重量。', unresolved: [],
     components: [{ foodId: null, label: '米饭', category: null, grams: { min: 100, max: 120 },
@@ -83,23 +76,24 @@ test('local category ranges produce approximate nutrients and preserve component
 });
 
 test('new photo analysis exposes per-100g references but ignores legacy visual grams until user input', async () => {
-  const result = await calculateMealNutrition({
+  const result = await calculateLegacyMealNutrition({
     status: 'unknown', foodName: '米饭和鸡肉', calories: null, protein: null, carbs: null, fat: null,
     assumptions: [], advice: '填写各道菜数量后计算。', unresolved: [],
     components: [{ foodId: 'rice_white_long_grain_cooked', label: '熟米饭', grams: { min: 180, max: 220 },
       quantitySource: 'visual', consumedFraction: null, userQuantity: null, uncertainty: [] }],
-  }, nutritionDataset, 'user-quantity-v2');
+  }, undefined, { mode: 'user-quantity-v2' });
   assert.equal(result.status, 'unknown');
   assert.equal(result.components?.[0].grams, null);
   assert.equal(result.components?.[0].source?.provider, 'usda-fdc');
-  assert.deepEqual(result.components?.[0].source?.per100g, { calories: 130, protein: 2.69, carbs: 28.2, fat: 0.28 });
+  const source = result.components?.[0].source;
+  assert.deepEqual(source?.provider === 'usda-fdc' ? source.per100g : undefined, { calories: 130, protein: 2.69, carbs: 28.2, fat: 0.28 });
   assert.deepEqual(result.components?.[0].householdMeasure, { label: '半碗熟米饭', grams: 100, approximate: true });
   assert.deepEqual(result.coverage?.missingQuantityLabels, ['熟米饭']);
   assert.equal(result.calories, null);
 });
 
 test('user grams and household portions produce local subtotals while unknown portions stay excluded', async () => {
-  const result = await calculateMealNutrition({
+  const result = await calculateLegacyMealNutrition({
     status: 'unknown', foodName: '米饭和配菜', calories: null, protein: null, carbs: null, fat: null,
     assumptions: [], advice: '按填写数量计算。', unresolved: [],
     components: [
@@ -108,7 +102,7 @@ test('user grams and household portions produce local subtotals while unknown po
       { foodId: 'chicken_roasted', label: '烤鸡肉', grams: null, quantitySource: 'unknown',
         userQuantity: null, uncertainty: [] },
     ],
-  }, nutritionDataset, 'user-quantity-v2');
+  }, undefined, { mode: 'user-quantity-v2' });
   assert.equal(result.status, 'approximate');
   assert.deepEqual(result.calories, { min: 65, max: 65 });
   assert.deepEqual(result.coverage?.missingQuantityLabels, ['烤鸡肉']);
@@ -119,12 +113,12 @@ test('user grams and household portions produce local subtotals while unknown po
 });
 
 test('known dish categories keep broad reference ranges despite preparation uncertainty', async () => {
-  const result = await calculateMealNutrition({
+  const result = await calculateLegacyMealNutrition({
     status: 'unknown', foodName: '肉类主菜', calories: null, protein: null, carbs: null, fat: null,
     assumptions: [], advice: '近似参考。', unresolved: [],
     components: [{ foodId: null, label: '肉类主菜', category: 'meat', grams: null, quantitySource: 'unknown',
       userQuantity: { amount: 100, unit: 'g' }, uncertainty: ['烹调方式不确定'] }],
-  }, nutritionDataset, 'user-quantity-v2');
+  }, undefined, { mode: 'user-quantity-v2' });
   assert.equal(result.status, 'approximate');
   assert.deepEqual(result.components?.[0].source?.per100gRange?.calories, { min: 100, max: 250 });
   assert.deepEqual(result.calories, { min: 100, max: 250 });
@@ -132,12 +126,12 @@ test('known dish categories keep broad reference ranges despite preparation unce
 
 test('user quantity analysis round-trips through backup while legacy data remains readable', async () => {
   const now = '2026-10-11T04:00:00.000Z';
-  const analysis = await calculateMealNutrition({
+  const analysis = await calculateLegacyMealNutrition({
     status: 'unknown', foodName: '熟米饭', calories: null, protein: null, carbs: null, fat: null,
     assumptions: [], advice: '按用户填写数量计算。', unresolved: [],
     components: [{ foodId: 'rice_white_long_grain_cooked', label: '熟米饭', grams: null, quantitySource: 'unknown',
       userQuantity: { amount: 100, unit: 'g' }, uncertainty: [] }],
-  }, nutritionDataset, 'user-quantity-v2');
+  }, undefined, { mode: 'user-quantity-v2' });
   const normalized = migrateMealAnalysis(analysis);
   assert.equal(normalized.estimateScope, undefined);
   const version: AnalysisVersion = { id: 'v2', sourceVersion: 1, createdAt: now, model: 'local/usda', analysis: normalized };
@@ -155,18 +149,18 @@ test('photo-serving scope uses the whole photographed plate; consumed intake req
     components: [{ foodId: null, label: '米饭', grams: { min: 100, max: 100 }, quantitySource: 'user' as const,
       consumedFraction: null, uncertainty: [] }],
   };
-  const fullPlate = await calculateMealNutrition({ ...base, estimateScope: 'photo_serving' });
+  const fullPlate = await calculateLegacyMealNutrition({ ...base, estimateScope: 'photo_serving' });
   assert.equal(fullPlate.status, 'approximate');
   assert.deepEqual(fullPlate.calories, { min: 100, max: 150 });
   assert.equal(fullPlate.estimateScope, 'photo_serving');
-  const unknownIntake = await calculateMealNutrition({ ...base, estimateScope: 'consumed_intake' });
+  const unknownIntake = await calculateLegacyMealNutrition({ ...base, estimateScope: 'consumed_intake' });
   assert.equal(unknownIntake.status, 'unknown');
   for (const key of ['calories', 'protein', 'carbs', 'fat'] as const) assert.equal(unknownIntake[key], null);
   assert.ok(unknownIntake.unresolved?.some((item) => item.includes('实际食用比例未知')));
 });
 
 test('partial estimates exclude unknown components and disclose the omitted coverage', async () => {
-  const result = await calculateMealNutrition({
+  const result = await calculateLegacyMealNutrition({
     status: 'unknown', foodName: '混合餐食', calories: null, protein: null, carbs: null, fat: null,
     estimateScope: 'photo_serving', assumptions: [], advice: '仅供参考。', unresolved: [],
     components: [
@@ -189,7 +183,7 @@ test('unresolved category conflicts stay unknown while known components publish 
     status: 'unknown' as const, foodName: '混合餐食', calories: null, protein: null, carbs: null, fat: null,
     estimateScope: 'consumed_intake' as const, assumptions: [], advice: '核实食材。', unresolved: [],
   };
-  const candidatesConflict = await calculateMealNutrition({ ...base, components: [{
+  const candidatesConflict = await calculateLegacyMealNutrition({ ...base, components: [{
     foodId: null, label: '豆腐', grams: { min: 100, max: 100 }, quantitySource: 'user' as const,
     consumedFraction: { min: 1, max: 1 }, uncertainty: [],
     candidates: [{ foodId: null, label: '鸡蛋', category: 'egg' }, { foodId: null, label: '豆腐', category: 'tofu' }],
@@ -199,7 +193,7 @@ test('unresolved category conflicts stay unknown while known components publish 
   assert.equal(candidatesConflict.components?.[0].source, undefined);
   for (const key of ['calories', 'protein', 'carbs', 'fat'] as const) assert.equal(candidatesConflict[key], null);
 
-  const incomplete = await calculateMealNutrition({ ...base, components: [
+  const incomplete = await calculateLegacyMealNutrition({ ...base, components: [
     { foodId: null, label: '米饭', grams: { min: 100, max: 100 }, quantitySource: 'user' as const,
       consumedFraction: { min: 1, max: 1 }, uncertainty: [] },
     { foodId: null, label: '未识别菜品', grams: { min: 60, max: 60 }, quantitySource: 'user' as const,
@@ -220,11 +214,11 @@ test('correction rejects deleted, edited, or superseded bases and retains portab
       components: [], unresolved: ['重量未知'], assumptions: [], advice: '补充重量。' } };
   const meal: MealRecord = { id: 'meal', revision: 1, type: 'meal', createdAt: now, occurredAt: now,
     mealType: '午餐', foodName: '米饭', portion: '', note: '', source: 'manual', estimateStatus: 'unknown', analyses: [original] };
-  const analysis = await calculateMealNutrition({ ...original.analysis, unresolved: [], components: [{
+  const analysis = await calculateLegacyMealNutrition({ ...original.analysis, unresolved: [], components: [{
     foodId: 'rice_white_long_grain_cooked', label: '熟米饭', grams: { min: 200, max: 200 },
     consumedFraction: { min: 0.5, max: 0.5 }, quantitySource: 'user', uncertainty: [],
   }] });
-  const version = { ...original, id: 'corrected', model: 'local/usda-ingredient-weight-v1', analysis };
+  const version = { ...original, id: 'corrected', model: 'local/usda-ingredient-weight-v1', analysis: migrateMealAnalysis(analysis) };
   assert.throws(() => appendNutritionCorrection(undefined, 1, 'base', version));
   assert.throws(() => appendNutritionCorrection({ ...meal, revision: 2 }, 1, 'base', version));
   const corrected = appendNutritionCorrection(meal, 1, 'base', version);
@@ -233,4 +227,39 @@ test('correction rejects deleted, edited, or superseded bases and retains portab
   const data = { ...emptyData(), meals: [corrected] };
   const parsed = await parseBackupArchive(await createBackupArchive(data, [], now));
   assert.deepEqual(parsed.data.meals[0].analyses, [{ ...original, analysis: migrateMealAnalysis(original.analysis) }, version]);
+});
+
+test('gram correction replays legacy household portions and category snapshots with their original attribution', () => {
+  const usda = {
+    provider: 'usda-fdc' as const, dataset: 'Saved USDA references', fdcId: '123',
+    per100g: { calories: 130, protein: 2.7, carbs: 28.2, fat: 0.3 },
+    householdMeasure: { label: '半碗熟米饭', grams: 100, approximate: true },
+  };
+  const category = {
+    provider: 'local-category' as const, dataset: 'Saved category references', categoryId: 'vegetable',
+    per100gRange: { calories: { min: 40, max: 60 }, protein: { min: 1, max: 2 },
+      carbs: { min: 8, max: 11 }, fat: { min: 0, max: 1 } },
+  };
+  const base: MealAnalysis = {
+    status: 'approximate', foodName: '熟米饭、青菜', calories: { min: 215, max: 225 },
+    protein: { min: 4.5, max: 5.1 }, carbs: { min: 46.3, max: 47.8 }, fat: { min: 0.4, max: 1 },
+    advice: '按实际克数修改。', assumptions: [], unresolved: [],
+    nutritionSource: { provider: 'mixed', method: 'user-quantity-v2', coverage: 'complete' },
+    components: [
+      { label: '熟米饭', foodId: 'rice_white_long_grain_cooked', grams: null, uncertainty: [],
+        source: usda, userQuantity: { amount: 1.5, unit: 'household' } },
+      { label: '青菜', foodId: null, grams: null, uncertainty: [],
+        source: category, userQuantity: { amount: 50, unit: 'g' } },
+    ],
+  };
+  const rows = createMealReviewRows(base);
+  assert.deepEqual(rows.map(({ quantity, quantityUnit }) => [quantity, quantityUnit]), [['150', 'g'], ['50', 'g']]);
+  const corrected = buildMealReviewAnalysis(base, [updateMealReviewRow(rows[0], { quantity: '200' }), rows[1]]);
+  assert.deepEqual(corrected.calories, { min: 280, max: 290 });
+  assert.equal(corrected.coverage?.counted, 2);
+  assert.equal(corrected.nutritionSource?.method, 'reference-quantity-v1');
+  assert.equal(corrected.nutritionSource?.provider, 'mixed');
+  assert.strictEqual(corrected.components![0].source, usda);
+  assert.strictEqual(corrected.components![1].source, category);
+  assert.deepEqual(base.components![0].userQuantity, { amount: 1.5, unit: 'household' });
 });

@@ -3,6 +3,7 @@ import { ensureDishReferenceExpanded } from './helpers/meal-review-expand';
 import { readFile } from 'node:fs/promises';
 import { createBackupArchive, parseBackupArchive } from '../src/backup';
 import { emptyData, type DatabaseNutritionSource, type MealRecord, type NutrientRange, type NutrientRanges, type Profile } from '../src/types';
+import type { PortionRole } from '../shared/nutrition.mjs';
 import {
   configureMockAi, fulfillProviderResponse, installMockAiProvider, MOCK_AI_MODEL,
 } from './helpers/mock-ai-provider';
@@ -21,9 +22,9 @@ const manualRanges: NutrientRanges = {
   carbs: { min: 20, max: 30 }, fat: { min: 4, max: 6 },
 };
 
-function dish(label: string, per100g: NutrientRanges | null, cookingMethod = '蒸煮') {
+function dish(label: string, per100g: NutrientRanges | null, cookingMethod = '蒸煮', role: PortionRole = 'staple') {
   return {
-    label, cookingMethod, confidence: 0.95,
+    label, cookingMethod, confidence: 0.95, role,
     nutritionEstimate: per100g ? {
       method: 'typical_recipe', per100g, recipeBasis: '按可食用成品的典型配方估算。',
       assumptions: ['实际食用量由用户填写。'], confidence: 0.9,
@@ -412,7 +413,7 @@ for (const providerName of ['usda-fdc', 'local-category'] as const) {
     await expectRanges(page, 1, ranges);
     await expect(page.getByLabel('菜品 1 食用量', { exact: true })).toHaveValue('');
     const reference = page.getByTestId('meal-portion-estimate');
-    await expect(reference).toContainText('已保留本餐保存的食用量');
+    await expect(reference).toContainText('暂无可预填菜品');
     await expectNoOverflow(page);
     await reference.scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath(`${providerName}-legacy-reference-ready.png`), fullPage: true });
@@ -452,12 +453,12 @@ test('待确认菜品仅改做法仍不估填，明确菜名并补完整营养�
   const reference = page.getByTestId('meal-portion-estimate');
   await page.getByLabel('菜品 1 做法', { exact: true }).fill('蒸煮');
   await setRanges(page, 1, originalRanges);
-  await expect(reference).toContainText(/身份.*未确认|身份.*待确认/);
+  await expect(reference).toContainText('暂无可预填菜品');
   await expect(page.getByLabel('菜品 1 食用量', { exact: true })).toHaveValue('');
   await page.getByLabel('菜品 1 名称', { exact: true }).fill('熟米饭');
   await setRanges(page, 1, originalRanges);
   await expect(page.getByLabel('菜品 1 名称', { exact: true })).toHaveValue('熟米饭');
-  await expect(reference).toContainText('菜品份额建议');
+  await expect(page.getByTestId('review-dish-1-role-toggle')).toHaveText('份量类型：未识别');
   const quantity = page.getByLabel('菜品 1 食用量', { exact: true });
   await expect(quantity).toHaveValue('');
   const grams = 150;
@@ -484,11 +485,11 @@ test('本餐自动估填克数，已有用户数量优先并保存独立的每10
   const chicken: NutrientRanges = { calories: { min: 100, max: 100 }, protein: { min: 10, max: 10 },
     carbs: { min: 10, max: 10 }, fat: { min: 10, max: 10 } };
   const provider = await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route,
-    { components: [dish('熟米饭', rice), dish('清蒸鸡肉', chicken, '清蒸')], uncertainty: [] }) });
+    { components: [dish('熟米饭', rice), dish('清蒸鸡肉', chicken, '清蒸', 'main_dish')], uncertainty: [] }) });
   await openMeal(page, { calorieTarget: 2000 });
   await uploadPhoto(page);
   const reference = page.getByTestId('meal-portion-estimate');
-  await expect(reference).toContainText(/目标|2000/);
+  await expect(reference).toContainText('常规份量预填');
   const riceQuantity = page.getByLabel('菜品 1 食用量', { exact: true });
   const chickenQuantity = page.getByLabel('菜品 2 食用量', { exact: true });
   expect(Number(await riceQuantity.inputValue())).toBeGreaterThan(0);
@@ -497,11 +498,7 @@ test('本餐自动估填克数，已有用户数量优先并保存独立的每10
   await expectNoOverflow(page);
   await reference.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('portion-estimated-automatically.png'), fullPage: true });
-  await page.getByTestId('review-dish-1-quantity-unit').getByRole('button', { name: '家用份数', exact: true }).click();
-  await expect(page.getByLabel('菜品 1 食用份数', { exact: true })).toHaveValue('');
-  await page.getByTestId('review-dish-1-quantity-unit').getByRole('button', { name: '克（g）', exact: true }).click();
-  await expect(riceQuantity).toBeVisible();
-  await expect(page.getByLabel('菜品 1 食用份数', { exact: true })).toHaveCount(0);
+  await riceQuantity.fill('');
   await expect(riceQuantity).toHaveValue('');
   expect(Number(await chickenQuantity.inputValue())).toBeGreaterThan(0);
   await riceQuantity.fill('120');
@@ -567,7 +564,7 @@ test('无体重按成人默认估填，每100g营养未知仍不给数量或生�
   await setProfile(page, { heightCm: 170, weightKg: 65, calorieTarget: 2000 });
   await page.getByText('记饮食', { exact: true }).click();
   await uploadPhoto(page);
-  await expect(reference).toContainText(/未知|缺少|不足|无法/);
+  await expect(reference).toContainText('暂无可预填菜品');
   await expect(reference).toContainText(/营养|热量|每\s*100\s*g/);
   await expect(page.getByLabel('菜品 1 食用量', { exact: true })).toHaveValue('');
   await expect(page.getByTestId('ai-meal-review').getByText(/^热量 —/)).toBeVisible();
@@ -591,17 +588,31 @@ test('无体重按成人默认估填，每100g营养未知仍不给数量或生�
   expect(errors).toEqual([]);
 });
 
-test('食用量标签右侧同排单位在手机和桌面均无溢出，家用半份仍按本地参考换算', async ({ page }, info) => {
+test('旧备份中的半份按保存的换算显示为克数，单位与标签同排并保留原始快照', async ({ page }, info) => {
   const errors = captureErrors(page);
-  const provider = await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route, originalResponse) });
-  await openMeal(page);
-  await uploadPhoto(page);
+  const provider = await installMockAiProvider(page);
+  const now = new Date().toISOString();
+  const title = '旧备份熟米饭';
+  const meal: MealRecord = {
+    id: 'legacy-household-review', type: 'meal', mealType: '午餐', createdAt: now, occurredAt: now,
+    revision: 1, foodName: title, portion: '', note: '', source: 'ai', estimateStatus: 'unknown',
+    analyses: [{ id: 'old-household-analysis', sourceVersion: 1, createdAt: now, model: 'local/legacy-database', analysis: {
+      status: 'unknown', foodName: '熟米饭', calories: null, protein: null, carbs: null, fat: null,
+      assumptions: [], advice: '核对食用量。', unresolved: [],
+      components: [{ foodId: null, label: '熟米饭', cookingMethod: '蒸煮', grams: null, uncertainty: [],
+        source: { provider: 'local-category', dataset: 'Saved category snapshot', per100gRange: originalRanges },
+        householdMeasure: { label: '半碗熟米饭', grams: 100, approximate: true },
+        userQuantity: { amount: 0.5, unit: 'household', origin: 'user' } }],
+    } }],
+  };
+  await restoreMeals(page, [meal], {});
+  await reopenMeal(page, title);
+  await page.getByTestId('meal-edit-portions').click();
   const control = page.getByTestId('review-dish-1-quantity-control');
-  const unit = page.getByTestId('review-dish-1-quantity-unit');
+  const unit = control.getByText('克（g）', { exact: true });
   await expect(control).toBeVisible();
-  await expect(unit.getByRole('button', { name: '克（g）', exact: true })).toBeVisible();
-  await expect(unit.getByRole('button', { name: '家用份数', exact: true })).toBeVisible();
-  await expect(page.getByTestId('ai-meal-review').getByText('单位', { exact: true })).toHaveCount(0);
+  await expect(unit).toBeVisible();
+  await expect(control.getByRole('button', { name: '家用份数', exact: true })).toHaveCount(0);
   await control.scrollIntoViewIfNeeded();
   const label = control.getByText(/食用量$/);
   const labelBounds = await label.boundingBox();
@@ -613,8 +624,7 @@ test('食用量标签右侧同排单位在手机和桌面均无溢出，家用�
     - Math.max(labelBounds!.y, unitBounds!.y)).toBeGreaterThan(0);
   await expectNoOverflow(page);
   await page.screenshot({ path: info.outputPath('quantity-label-and-unit-same-row.png'), fullPage: true });
-  await unit.getByRole('button', { name: '家用份数', exact: true }).click();
-  await page.getByLabel('菜品 1 食用份数', { exact: true }).fill('0.5');
+  await expect(control.getByLabel('菜品 1 食用量', { exact: true })).toHaveValue('50');
   await expect(page.getByTestId('review-nutrition-preview')).toContainText('热量 约 65～75 kcal');
   await expectNoOverflow(page);
   await confirmReview(page);
@@ -625,9 +635,12 @@ test('食用量标签右侧同排单位在手机和桌面均无溢出，家用�
   await expectNoOverflow(page);
   await saveMeal(page);
   const archive = await exportBackup(page);
-  expect(latestAnalysis(archive.data.meals[0]).analysis.components![0]).toMatchObject({
-    userQuantity: { amount: 0.5, unit: 'household' }, source: { per100gRange: originalRanges },
+  const exported = archive.data.meals[0];
+  expect(latestAnalysis(exported).analysis.components![0]).toMatchObject({
+    userQuantity: { amount: 50, unit: 'g', origin: 'user' }, source: { per100gRange: originalRanges },
   });
-  expect(provider.responses()).toHaveLength(1);
+  expect(exported.analyses?.find((version) => version.id === 'old-household-analysis')?.analysis.components?.[0].userQuantity)
+    .toMatchObject({ amount: 0.5, unit: 'household' });
+  expect(provider.responses()).toHaveLength(0);
   expect(errors).toEqual([]);
 });

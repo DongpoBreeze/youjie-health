@@ -90,11 +90,11 @@ export function applyBackgroundMealAnalysis(
     const estimatedRows = applyEstimatedMealQuantities(profile, meal.mealType, rawResult.analysis, rows, {
       preserveExistingEstimates: false,
     });
-    const reviewed = withPortionAssumption(
-      buildMealReviewAnalysis(rawResult.analysis, estimatedRows), profile, meal.mealType,
-    );
     const hasEstimatedQuantity = estimatedRows.some((row) => row.quantityOrigin === 'estimated' && row.quantity.trim());
-    if (hasEstimatedQuantity && reviewed.calories !== null) {
+    const reviewed = hasEstimatedQuantity ? withPortionAssumption(
+      buildMealReviewAnalysis(rawResult.analysis, estimatedRows), profile, meal.mealType,
+    ) : null;
+    if (reviewed && reviewed.calories !== null) {
       estimatedVersion = {
         id: uid(),
         model: LOCAL_REVIEW_MODEL,

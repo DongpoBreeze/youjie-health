@@ -4,6 +4,7 @@ import { ensureDishReferenceExpanded } from './helpers/meal-review-expand';
 import { readFile } from 'node:fs/promises';
 import { createBackupArchive, parseBackupArchive } from '../src/backup';
 import { emptyData, type MealRecord } from '../src/types';
+import { pointRanges, portionDish, setPortionProfile } from './helpers/meal-estimated-portion';
 import {
   configureMockAi, fulfillProviderJson, fulfillProviderResponse, installMockAiProvider,
   MOCK_AI_MODEL,
@@ -15,7 +16,7 @@ const originalRanges = {
   carbs: { min: 28, max: 33 }, fat: { min: 0.3, max: 1 },
 };
 const original = {
-  components: [{ label: '熟米饭', cookingMethod: '蒸煮', confidence: 0.96,
+  components: [{ label: '熟米饭', cookingMethod: '蒸煮', confidence: 0.96, role: 'staple',
     nutritionEstimate: { method: 'typical_recipe', per100g: originalRanges,
       recipeBasis: '按蒸熟米饭的常见含水量估算。', assumptions: ['未额外加油。'], confidence: 0.9 },
     uncertainty: [] }],
@@ -420,7 +421,7 @@ test('未确认复核和编辑不覆盖已确认营养值，保存保留每次�
   expect(errors).toEqual([]);
 });
 
-test('确认页家用份数按本地换算，改做法清空旧参考和份数后确认自动更新营养', async ({ page }) => {
+test('确认页保留手填克数，改做法清空旧参考后确认自动更新营养', async ({ page }) => {
   const errors = captureErrors(page);
   const updatedRanges: Ranges = { calories: { min: 180, max: 220 }, protein: { min: 8, max: 12 },
     carbs: { min: 20, max: 30 }, fat: { min: 4, max: 6 } };
@@ -430,17 +431,16 @@ test('确认页家用份数按本地换算，改做法清空旧参考和份数�
       nutritionEstimate: { ...original.components[0].nutritionEstimate, per100g: updatedRanges } }] }) });
   await openMeal(page);
   await uploadPhoto(page);
-  await page.getByRole('button', { name: '家用份数', exact: true }).click();
-  await page.getByLabel('菜品 1 食用份数', { exact: true }).fill('0.5');
+  const quantity = page.getByLabel('菜品 1 食用量', { exact: true });
+  await quantity.fill('50');
   await expect(page.getByTestId('review-nutrition-preview')).toContainText('热量 约 65～75 kcal');
   const toggle = page.getByTestId('review-dish-1-toggle-reference');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await page.getByLabel('菜品 1 做法', { exact: true }).fill('油炒');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expectRangesEmpty(page);
-  await expect(page.getByLabel('菜品 1 食用份数', { exact: true })).toHaveCount(0);
-  await expect(page.getByLabel('菜品 1 食用量', { exact: true })).toHaveValue('');
-  await page.getByLabel('菜品 1 食用量', { exact: true }).fill('100');
+  await expect(quantity).toHaveValue('50');
+  await quantity.fill('100');
   await confirmReview(page);
   await expect((await nutritionInput(page, '热量 kcal'))).toHaveValue('180～220');
   await expect((await nutritionInput(page, '蛋白质 g'))).toHaveValue('8～12');
@@ -456,6 +456,128 @@ test('确认页家用份数按本地换算，改做法清空旧参考和份数�
   expect(provider.responses()).toHaveLength(2);
   expect(errors).toEqual([]);
 });
+
+test('快捷倍率始终基于预填克数，并在任何倍率确认后清除待核对', async ({ page }) => {
+  const provider = await installMockAiProvider(page, { onResponse: (route) => fulfillProviderResponse(route, original) });
+  await openMeal(page);
+  await page.getByRole('button', { name: '午餐', exact: true }).click();
+  await uploadPhoto(page);
+  const review = page.getByTestId('ai-meal-review');
+  const quantity = review.getByLabel('菜品 1 食用量', { exact: true });
+  const baseline = Number(await quantity.inputValue());
+  expect(baseline).toBe(180);
+  const rules = review.getByTestId('meal-portion-rules');
+  await expect(rules).toHaveAttribute('aria-expanded', 'false');
+  await rules.click();
+  await expect(rules).toHaveAttribute('aria-expanded', 'true');
+  await expect(review.getByText(/体格系数/)).toBeVisible();
+  const preview = review.getByTestId('review-nutrition-preview');
+  await expect(preview).toContainText('待核对');
+  for (const [suffix, label, grams] of [
+    ['mult-1.5', '1.5×', 270],
+    ['mult-2', '2×', 360],
+    ['mult-0.5', '0.5×', 90],
+    ['mult-1', '1×', baseline],
+  ] as const) {
+    const button = review.getByTestId(`review-dish-1-${suffix}`);
+    await expect(button).toHaveText(label);
+    if (suffix === 'mult-1') await expect(button).toHaveAccessibleName(`恢复 1 倍（${baseline} g）`);
+    await button.click();
+    await expect(quantity).toHaveValue(String(grams));
+    await expect(preview).not.toContainText('待核对');
+    await expect(review.getByTestId('review-confirm-all-quantities')).toHaveCount(0);
+    await expect(review.getByTestId('review-dish-1-confirm-quantity')).toHaveCount(0);
+  }
+  await confirmReview(page);
+  const archive = await saveAndExport(page);
+  expect(archive.data.meals[0].analyses!.at(-1)!.analysis.components![0].userQuantity)
+    .toEqual({ amount: baseline, unit: 'g', origin: 'user' });
+  expect(provider.responses()).toHaveLength(1);
+});
+
+test('切换食物形态只重估所选菜，整餐确认一次核对所有预填克数', async ({ page }) => {
+  const provider = await installMockAiProvider(page, { onResponse: (route) => fulfillProviderResponse(route, {
+    components: [
+      original.components[0],
+      portionDish('清蒸鸡肉', undefined, '清蒸', 'main_dish'),
+      portionDish('水煮蛋', undefined, '煮', 'main_dish'),
+      portionDish('清汤', pointRanges(40, 3, 3, 2), '煮', 'soup_drink'),
+    ], uncertainty: [],
+  }) });
+  await openMeal(page);
+  await page.getByRole('button', { name: '午餐', exact: true }).click();
+  await uploadPhoto(page);
+  const review = page.getByTestId('ai-meal-review');
+  const quantity = (index: number) => review.getByLabel(`菜品 ${index} 食用量`, { exact: true });
+  await expect(quantity(1)).toHaveValue('180');
+  await expect(quantity(2)).toHaveValue('130');
+  const toggle = review.getByTestId('review-dish-1-role-toggle');
+  await expect(toggle).toHaveText('份量类型：主食');
+  await toggle.click();
+  await expect(review.getByTestId(/^review-dish-1-role-(?!toggle$)/)).toHaveCount(9);
+  await review.getByTestId('review-dish-1-role-bowl_meal').click();
+  await expect(toggle).toHaveText('份量类型：一碗成餐');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(quantity(1)).toHaveValue('450');
+  await expect(quantity(2)).toHaveValue('130');
+  await expect(review.getByTestId('review-dish-3-role-toggle')).toHaveText('份量类型：整颗蛋（固定 50 g）');
+  const egg = review.getByTestId('review-dish-3-quantity-control');
+  await expect(egg.getByTestId('review-dish-3-confirm-quantity')).toHaveText('克数无误');
+  await egg.getByRole('button', { name: '2 个', exact: true }).click();
+  await expect(quantity(3)).toHaveValue('100');
+  const soup = review.getByTestId('review-dish-4-quantity-control');
+  await expect(soup.getByTestId('review-dish-4-confirm-quantity')).toHaveText('1× 克数无误');
+  await expect(soup.getByRole('button', { name: '350 g', exact: true })).toBeVisible();
+  await expect(quantity(4)).toHaveValue('250');
+  await expect(review.getByTestId('review-nutrition-preview')).toContainText('仍有 3 道估计量未核对');
+  expect(provider.responses()).toHaveLength(1);
+  const confirmAll = review.getByTestId('review-confirm-all-quantities');
+  await expect(confirmAll).toHaveAccessibleName('整餐份量都对');
+  await confirmAll.click();
+  await expect(confirmAll).toHaveCount(0);
+  await expect(review.getByTestId('review-nutrition-preview')).not.toContainText('待核对');
+  await confirmReview(page);
+  const archive = await saveAndExport(page);
+  const final = archive.data.meals[0].analyses!.at(-1)!.analysis.components!;
+  expect(final.map((component) => component.userQuantity)).toEqual([450, 130, 100, 250]
+    .map((amount) => ({ amount, unit: 'g', origin: 'user' })));
+  expect(final[0].category).toBe('bowl_meal');
+  expect(provider.responses()).toHaveLength(1);
+});
+
+for (const edit of ['clear', 'reclassify'] as const) {
+  test(`番茄炒蛋${edit === 'clear' ? '清空数量' : '改为蔬菜'}后，确认保存保留宫保鸡丁显示的 100 g`, async ({ page }) => {
+    const provider = await installMockAiProvider(page, { onResponse: (route) => fulfillProviderResponse(route, {
+      components: [portionDish('宫保鸡丁', undefined, '炒', 'main_dish'), portionDish('番茄炒蛋', undefined, '炒', 'main_dish')],
+      uncertainty: [],
+    }) });
+    await page.goto('/');
+    await configureMockAi(page);
+    await setPortionProfile(page, { weightKg: 65 });
+    await page.getByText('记饮食', { exact: true }).click();
+    await page.getByRole('button', { name: '午餐', exact: true }).click();
+    await uploadPhoto(page);
+    const review = page.getByTestId('ai-meal-review');
+    const first = review.getByLabel('菜品 1 食用量', { exact: true });
+    const second = review.getByLabel('菜品 2 食用量', { exact: true });
+    await expect(first).toHaveValue('100');
+    await expect(second).toHaveValue('100');
+    if (edit === 'clear') await second.fill('');
+    else {
+      await review.getByTestId('review-dish-2-role-toggle').click();
+      await review.getByTestId('review-dish-2-role-vegetable').click();
+      await expect(second).toHaveValue('190');
+    }
+    await expect(first).toHaveValue('100');
+    await confirmReview(page);
+    const archive = await saveAndExport(page);
+    const [chicken, eggs] = archive.data.meals[0].analyses!.at(-1)!.analysis.components!;
+    expect(chicken).toMatchObject({ label: '宫保鸡丁', userQuantity: { amount: 100, unit: 'g', origin: 'estimated' } });
+    if (edit === 'clear') expect(eggs).toMatchObject({ userQuantity: null, userQuantityCleared: true });
+    else expect(eggs).toMatchObject({ category: 'vegetable', userQuantity: { amount: 190, unit: 'g', origin: 'estimated' } });
+    expect(provider.responses()).toHaveLength(1);
+  });
+}
 
 test('复核失败、取消和返回均保留编辑，迟到结果不能覆盖编辑或回填原表单', async ({ page }, info) => {
   const errors = captureErrors(page);
@@ -752,5 +874,45 @@ test('后台AI完整响应不会覆盖打开表单中的手动营养，保存保
   } });
   expect(meal.analyses!.some((version) => version.model === MOCK_AI_MODEL)).toBe(true);
   expect(provider.responses()).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test('首次识别未确认时切餐次会重算未核对预填克数且保留已改克数，确认后再切餐次不再覆盖', async ({ page }) => {
+  const errors = captureErrors(page);
+  const threeDishes = {
+    components: [
+      portionDish('米饭', pointRanges(130), '蒸煮', 'staple'),
+      portionDish('清蒸鸡胸', pointRanges(145), '蒸', 'main_dish'),
+      portionDish('西兰花', pointRanges(40), '水煮', 'vegetable'),
+    ],
+    uncertainty: [],
+  };
+  await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route, threeDishes) });
+  await page.goto('/');
+  await setPortionProfile(page, { heightCm: 170, weightKg: 65, goal: 'fat-loss' });
+  await configureMockAi(page);
+  await page.getByRole('tab', { name: '今天', exact: true }).click();
+  await page.getByText('记饮食', { exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '午餐', exact: true }).click();
+  await uploadPhoto(page);
+  await expect(page.getByLabel('菜品 1 食用量', { exact: true })).toHaveValue('150');
+  await expect(page.getByLabel('菜品 2 食用量', { exact: true })).toHaveValue('140');
+  await expect(page.getByLabel('菜品 3 食用量', { exact: true })).toHaveValue('210');
+  await page.getByLabel('菜品 1 食用量', { exact: true }).fill('160');
+  await page.getByRole('button', { name: '返回饮食', exact: true }).click();
+  await expect(page.getByTestId('ai-meal-review')).toHaveCount(0);
+  await page.getByRole('dialog').getByRole('button', { name: '早餐', exact: true }).click();
+  await page.getByRole('button', { name: '查看识别结果', exact: true }).click();
+  await expect(page.getByTestId('ai-meal-review')).toBeVisible();
+  await expect(page.getByTestId('ai-meal-review')).toContainText('早餐常规份量预填（非照片称重）');
+  await expect(page.getByLabel('菜品 1 食用量', { exact: true })).toHaveValue('160');
+  await expect(page.getByLabel('菜品 2 食用量', { exact: true })).toHaveValue('100');
+  await expect(page.getByLabel('菜品 3 食用量', { exact: true })).toHaveValue('150');
+  await confirmReview(page, { editNutrition: false });
+  await page.getByRole('dialog').getByRole('button', { name: '晚餐', exact: true }).click();
+  await page.getByRole('button', { name: '查看识别结果', exact: true }).click();
+  await expect(page.getByLabel('菜品 1 食用量', { exact: true })).toHaveValue('160');
+  await expect(page.getByLabel('菜品 2 食用量', { exact: true })).toHaveValue('100');
+  await expect(page.getByLabel('菜品 3 食用量', { exact: true })).toHaveValue('150');
   expect(errors).toEqual([]);
 });

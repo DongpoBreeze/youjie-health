@@ -9,7 +9,7 @@ import { offlineInputs, offlineEvidence, verifyOfflineProvider, verifyOfflineEvi
 import { readLocalCodexProvider } from '../server/local-codex.mjs';
 import { RealMealTestLedger } from './real-meal-test-ledger.mjs';
 import { runObservedMealTask, redactValue, assertArtifactsHaveNoSecret } from './meal-latency-capture.mjs';
-import { durableWrite, verifyLatencyFreeze, validateFrozenRequest, recoverTask, DEFAULT_SOURCE_PATHS, PROJECT_ROOT } from './meal-latency-trial.mjs';
+import { benchmarkMealPromptCatalog, durableWrite, verifyLatencyFreeze, validateFrozenRequest, recoverTask, DEFAULT_SOURCE_PATHS, PROJECT_ROOT } from './meal-latency-trial.mjs';
 import { sha256, validRunId, emptyTask, taskAccepted, summarizeProfile } from './meal-latency-core.mjs';
 import { percentile } from './meal-ab-core.mjs';
 
@@ -208,6 +208,7 @@ export async function runEffortSpeedTrial(input = {}) {
       try { await handle.writeFile(`${JSON.stringify(redactValue({ at: now(), ...event }, key))}\n`); await handle.sync(); }
       finally { await handle.close(); }
     };
+    const legacyPromptCatalog = benchmarkMealPromptCatalog(opts.projectRoot);
     for (const task of pending) {
       const meal = manifest.meals.find((row) => row.mealId === task.mealId), bytes = await readFile(join(outputDir, meal.prepared.path));
       const provider = { ...providerConfig, model: manifest.config.model, reasoningEffort: task.profile };
@@ -231,7 +232,7 @@ export async function runEffortSpeedTrial(input = {}) {
         finally { globalThis.fetch = originalFetch; }
       };
       const record = await runObservedMealTask({ task, ledger, provider, photo: `data:image/jpeg;base64,${bytes.toString('base64')}`,
-        artifactDir: outputDir, requestProvider: guardedRequest, providerOptions: { promptProfile: 'concise', timeoutMs: manifest.config.timeoutMs },
+        artifactDir: outputDir, requestProvider: guardedRequest, providerOptions: { promptProfile: 'concise', legacyPromptCatalog, timeoutMs: manifest.config.timeoutMs },
         write: opts.artifactWrite ?? durableWrite, progress, clock: opts.clock ?? Date.now });
       record.outbound = outbound; record.fatalPersistenceError ??= guardFatal;
       if (record.businessAccepted && sent !== 1) record.fatalPersistenceError ??= 'missing_guarded_dispatch';

@@ -1,90 +1,96 @@
-import { hasMealIdentityConflict } from '../shared/nutrition.mjs';
-import { PROFILE_CALORIE_BOUNDS, profileAgeReference } from './profile-health';
-import type { MealAnalysis, MealComponent, MealRecord, NutrientRange, NutrientRanges, Profile } from './types';
+import { hasMealIdentityConflict, isPortionRole, resolveStoredNutritionReference, type PortionRole } from '../shared/nutrition.mjs';
+import { profileAgeReference } from './profile-health';
+import type { Goal, MealAnalysis, MealComponent, MealRecord, NutrientRange, Profile } from './types';
+
+export type MealPortionDishEstimate = {
+  index: number;
+  label: string;
+  role: PortionRole | null;
+  grams: number | null;
+  isWholeEgg: boolean;
+  skipReason?: string;
+};
 
 export type MealPortionReference = {
   status: 'ready' | 'unavailable';
   reason?: string;
-  /** A fresh AI review can plausibly resolve this blocker. */
   reviewMayHelp?: boolean;
   weightKg?: number;
-  basis?: 'daily-target' | 'body-size' | 'body-weight' | 'general-adult';
-  dailyCalories: { min: number; max: number } | null;
-  mealCalories: { min: number; max: number } | null;
-  totalGrams: { min: number; max: number } | null;
-  dishes: Array<{ index: number; label: string; share: number; grams: { min: number; max: number } }>;
+  heightCm?: number;
+  bodyScale: number | null;
+  effectiveGoal: Goal;
+  basis?: 'body-size' | 'body-weight' | 'general-adult';
+  summaryLine: string;
+  dishes: MealPortionDishEstimate[];
   assumptions: string[];
 };
 
-const mealPercent: Record<MealRecord['mealType'], number> = { 早餐: 25, 午餐: 35, 晚餐: 30, 加餐: 10 };
-const nutrients = ['calories', 'protein', 'carbs', 'fat'] as const;
-// These are limits on this general reference, not clinical definitions of a healthy body or diet.
+export const PORTION_ROLE_LABELS: Record<PortionRole, string> = {
+  staple: '主食', bread: '面点', main_dish: '荤菜', vegetable: '蔬菜', bowl_meal: '一碗成餐',
+  wrapped_meal: '干式成餐', soup_drink: '汤饮', fruit: '水果', snack: '坚果零食',
+};
+
+const REFERENCE_HEIGHT_CM = 165;
+const REFERENCE_WEIGHT_KG = 60;
+const heightBounds = { min: 140, max: 210 };
 const weightBounds = { min: 30, max: 250 };
-const targetBounds = { min: 800, max: 6000 };
-const heightBounds = PROFILE_CALORIE_BOUNDS.heightCm;
-const adultReferenceWeightKg = 60;
-const referenceBmi = 22;
-const upperReferenceBmi = 24;
-const excessWeightFactor = 0.25;
-const minimumEnergyDensity = 50;
-const maximumMealGrams = 2000;
+const mealFactors: Record<MealRecord['mealType'], number> = { 早餐: 0.7, 午餐: 1, 晚餐: 0.9, 加餐: 0.5 };
+const goalLabels: Record<Goal, string> = { 'fat-loss': '减脂', health: '维持', 'muscle-gain': '增肌' };
+const goalFactors: Record<Goal, Partial<Record<PortionRole, number>>> = {
+  'fat-loss': { staple: 0.8, bread: 0.8, vegetable: 1.1, bowl_meal: 0.9, wrapped_meal: 0.9 },
+  health: {},
+  'muscle-gain': { staple: 1.2, bread: 1.2, main_dish: 1.15, bowl_meal: 1.15, wrapped_meal: 1.15 },
+};
+
+const groupFactors = {
+  staple: [1, 1.2, 1.35],
+  main_dish: [1, 1.4, 1.65, 1.8],
+  vegetable: [1, 1.4, 1.65, 1.8],
+  composite: [1, 1.2],
+  soup_drink: [1, 2, 2.4],
+  fruit: [1, 1.4, 1.6],
+  snack: [1, 1.4, 1.6],
+};
+type PortionGroup = keyof typeof groupFactors;
+const roleBaselines: Record<PortionRole, { base: number; scale: 'full' | 'half' | 'none'; group: PortionGroup; solid: boolean }> = {
+  staple: { base: 180, scale: 'full', group: 'staple', solid: true },
+  bread: { base: 100, scale: 'full', group: 'staple', solid: true },
+  main_dish: { base: 130, scale: 'full', group: 'main_dish', solid: true },
+  vegetable: { base: 180, scale: 'full', group: 'vegetable', solid: true },
+  bowl_meal: { base: 450, scale: 'half', group: 'composite', solid: true },
+  wrapped_meal: { base: 250, scale: 'half', group: 'composite', solid: true },
+  soup_drink: { base: 250, scale: 'none', group: 'soup_drink', solid: false },
+  fruit: { base: 150, scale: 'none', group: 'fruit', solid: false },
+  snack: { base: 30, scale: 'none', group: 'snack', solid: true },
+};
+
+export function isWholeEggDish(label: string): boolean {
+  return /^(?:水煮蛋|水煮鸡蛋|白煮蛋|白水煮蛋|煮鸡蛋|卤蛋|五香卤蛋|茶叶蛋|煎蛋|煎鸡蛋|荷包蛋|溏心蛋)$/.test(label.normalize('NFKC').trim());
+}
+
+export function isHotpotOrBuffetDish(label: string): boolean {
+  return /火锅|自助餐|烤肉自助|串串香/.test(label.normalize('NFKC'));
+}
 
 function within(value: unknown, bounds: NutrientRange): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= bounds.min && value <= bounds.max;
 }
 
-function outward(min: number, max: number): NutrientRange {
-  return { min: Math.floor(min), max: Math.ceil(max) };
+function assessDish(component: MealComponent, index: number): MealPortionDishEstimate {
+  const role = isPortionRole(component.category) ? component.category : null;
+  const dish = { index, label: component.label, role, grams: null, isWholeEgg: false };
+  if (component.userQuantityCleared === true) return { ...dish, skipReason: 'cleared' };
+  if (!component.label.trim() || hasMealIdentityConflict(component)) return { ...dish, skipReason: 'identity' };
+  const reference = resolveStoredNutritionReference(component);
+  if (!reference) return { ...dish, skipReason: 'unknown-nutrition' };
+  if (isWholeEggDish(component.label)) return { ...dish, isWholeEgg: true, grams: 50 };
+  if (!role) return { ...dish, skipReason: 'missing-role' };
+  const calMid = (reference.calories.min + reference.calories.max) / 2;
+  if ((role === 'soup_drink' && calMid >= 150) || (role !== 'snack' && role !== 'main_dish' && calMid >= 450))
+    return { ...dish, skipReason: 'calorie-role-conflict' };
+  return dish;
 }
 
-function validRanges(value: unknown): value is NutrientRanges {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const ranges = value as Record<string, NutrientRange | null | undefined>;
-  if (!nutrients.every((key) => {
-    const range = ranges[key];
-    return range && within(range.min, { min: 0, max: key === 'calories' ? 900 : 100 })
-      && within(range.max, { min: range.min, max: key === 'calories' ? 900 : 100 });
-  })) return false;
-  return ranges.protein!.min + ranges.carbs!.min + ranges.fat!.min <= 100;
-}
-
-function effectiveReference(component: MealComponent): NutrientRanges | null {
-  // An explicit unknown never falls back to the old snapshot. A new user reference can replace a stale one.
-  if (component.userNutritionPer100g !== undefined)
-    return validRanges(component.userNutritionPer100g) ? component.userNutritionPer100g : null;
-  const source = component.source;
-  if (component.nutritionReferenceStale || !source) return null;
-  if (source.provider === 'model' && source.basisGrams !== 100) return null;
-  if (source.per100gRange !== undefined) return validRanges(source.per100gRange) ? source.per100gRange : null;
-  if (source.provider !== 'usda-fdc' && source.provider !== 'local-category') return null;
-  const values = source.per100g;
-  if (!values || !nutrients.every((key) => typeof values[key] === 'number' && Number.isFinite(values[key]))) return null;
-  const reference = Object.fromEntries(nutrients.map((key) => [key, { min: values[key], max: values[key] }]));
-  return validRanges(reference) ? reference : null;
-}
-
-function recommendedShares(components: MealComponent[]): number[] | null {
-  const shares = components.map((component) => component.recommendedShare);
-  if (shares.some((share) => typeof share !== 'number' || !Number.isFinite(share) || share <= 0 || share > 1)) return null;
-  const total = shares.reduce<number>((sum, share) => sum + (share ?? 0), 0);
-  if (!(total > 0) || !Number.isFinite(total)) return null;
-  // The model's values are relative suggestions and may not sum to exactly 1.
-  // Normalize only those returned values; there is no category-based fallback.
-  return shares.map((share) => share! / total);
-}
-
-function hasDuplicateDishIdentities(components: MealComponent[]): boolean {
-  const identities = new Set<string>();
-  for (const component of components) {
-    const label = component.label.normalize('NFKC').toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
-    const method = (component.cookingMethod ?? component.preparation ?? '').normalize('NFKC')
-      .toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
-    const identity = JSON.stringify([label, method]);
-    if (!label || identities.has(identity)) return true;
-    identities.add(identity);
-  }
-  return false;
-}
 
 function incompleteMeal(analysis: MealAnalysis, components: MealComponent[]): boolean {
   const coverage = analysis.coverage;
@@ -105,99 +111,98 @@ export function hasIncompleteMealRecognition(analysis: MealAnalysis): boolean {
     || components.some((component) => !component.label.trim()) || incompleteMeal(analysis, components);
 }
 
-/** General adult quantity estimate; independent of photo weight or measured intake. */
+/** Estimates edible grams for each dish from its role, profile and meal type. */
 export function estimateMealPortion(profile: Profile, mealType: MealRecord['mealType'], analysis: MealAnalysis | null): MealPortionReference {
-  const assumptions = ['仅供一般成人食用量估计，克数指可食用成品，不代表照片重量或称重实测，也不保证膳食均衡。'];
-  let dailyCalories: NutrientRange | null = null;
-  let mealCalories: NutrientRange | null = null;
-  let weightKg: number | undefined;
-  let calculationWeightKg: number | undefined;
-  let basis: MealPortionReference['basis'];
-  const unavailable = (reason: string): MealPortionReference => ({
-    status: 'unavailable', reason, dailyCalories, mealCalories, totalGrams: null, dishes: [], assumptions, weightKg, basis,
-  });
-
+  const rawGoal = profile.goal ?? 'health';
   const age = profileAgeReference(profile.ageYears);
-  if (!age.adultApplicable)
-    return unavailable(`${age.reason} 暂不自动生成成人备餐量，仍可按实际情况逐菜填写食用量。`);
-  assumptions.push(`${age.label}；年龄仅用于判断适用范围，活动量未作个人化测算。`);
+  const assumptions = ['克数指可食用成品，供一般成人参考，未从照片推断重量，也未称重实测。'];
+  if (!age.adultApplicable) {
+    const reason = `${age.reason} 暂不自动生成成人常规份量，仍可逐菜填写实际食用量。`;
+    return { status: 'unavailable', reason, bodyScale: null, effectiveGoal: rawGoal, summaryLine: reason, dishes: [], assumptions };
+  }
 
-  if (within(profile.calorieTarget, targetBounds)) {
-    basis = 'daily-target';
-    dailyCalories = outward(profile.calorieTarget, profile.calorieTarget);
-    assumptions.push('采用已填写的每日热量目标；未根据健康、减脂或增肌目标额外调整热量。');
-  } else {
-    if (profile.calorieTarget !== undefined)
-      assumptions.push('已填写的每日热量目标不在本参考的有效范围（800–6000 kcal），未采用该数值。');
-    if (within(profile.weightKg, weightBounds)) {
-      weightKg = profile.weightKg;
-      calculationWeightKg = weightKg;
-      if (within(profile.heightCm, heightBounds)) {
-        const heightM = profile.heightCm / 100;
-        const bmi = weightKg / (heightM * heightM);
-        const referenceWeightKg = referenceBmi * heightM * heightM;
-        basis = 'body-size';
-        if (bmi > upperReferenceBmi) {
-          calculationWeightKg = referenceWeightKg + (weightKg - referenceWeightKg) * excessWeightFactor;
-          assumptions.push(`采用身高 ${profile.heightCm} cm 与体重 ${weightKg} kg（BMI ${bmi.toFixed(1)}）；BMI 高于 24 时以 BMI 22 对应体重为基准，仅计入实际体重与基准差值的 25%，折算估算体重约 ${calculationWeightKg.toFixed(1)} kg。`);
-        } else {
-          assumptions.push(`采用身高 ${profile.heightCm} cm 与体重 ${weightKg} kg（BMI ${bmi.toFixed(1)}）；BMI 不高于 24，按实际体重估算。`);
-        }
-      } else {
-        basis = 'body-weight';
-        assumptions.push(profile.heightCm === undefined
-          ? `尚无有效身高，采用已填写的体重 ${weightKg} kg 估算；填写有效身高后可按 BMI 调整。`
-          : `身高不在本参考有效范围（${heightBounds.min}–${heightBounds.max} cm），未用于 BMI 调整；按已填写的体重 ${weightKg} kg 估算。`);
-      }
-    } else {
-      weightKg = adultReferenceWeightKg;
-      calculationWeightKg = adultReferenceWeightKg;
-      basis = 'general-adult';
-      assumptions.push(profile.weightKg === undefined
-        ? '尚无有效体重，采用一般成人 60 kg 基准估计；填写体重后可按比例调整。'
-        : '已填写的体重不在本参考的有效范围（30–250 kg），未采用异常数值，改用一般成人 60 kg 基准估计。');
+  const heightCm = within(profile.heightCm, heightBounds) ? profile.heightCm : undefined;
+  const weightKg = within(profile.weightKg, weightBounds) ? profile.weightKg : undefined;
+  const h = (heightCm ?? REFERENCE_HEIGHT_CM) / 100;
+  const squareMetres = h * h;
+  const w = weightKg ?? 22 * squareMetres;
+  const bmi = w / squareMetres;
+  const equivalentWeight = bmi < 18.5 ? 18.5 * squareMetres
+    : bmi <= 24 ? w : 24 * squareMetres + 0.25 * (w - 24 * squareMetres);
+  const sexFactor = profile.sex === 'male' ? 1.05 : profile.sex === 'female' ? 0.95 : 1;
+  const bodyScale = Math.min(1.25, Math.max(0.8, Math.pow(equivalentWeight / REFERENCE_WEIGHT_KG, 0.75) * sexFactor));
+  const basis = weightKg === undefined ? 'general-adult' : heightCm === undefined ? 'body-weight' : 'body-size';
+  const effectiveGoal = (rawGoal === 'fat-loss' && bmi < 18.5) || (rawGoal === 'muscle-gain' && bmi >= 28) ? 'health' : rawGoal;
+  const bodyText = basis === 'body-size' ? `${heightCm} cm · ${weightKg} kg`
+    : basis === 'body-weight' ? `体重 ${weightKg} kg` : '一般成人默认体格';
+  const goalText = effectiveGoal === rawGoal ? goalLabels[effectiveGoal] : `维持（已调整${goalLabels[rawGoal]}目标）`;
+  const summaryLine = `按 ${bodyText} · ${goalText} · ${mealType}常规份量预填（非照片称重）`;
+  assumptions.push(`${age.label}，体格系数 ${bodyScale.toFixed(2)}。`);
+  if (effectiveGoal !== rawGoal) assumptions.push(`BMI ${bmi.toFixed(1)} 时采用维持份量。`);
+
+  const details = { weightKg, heightCm, basis, bodyScale, effectiveGoal, summaryLine, assumptions } as const;
+  const mealFactor = mealFactors[mealType];
+  if (!mealFactor || !analysis?.components?.length) {
+    const reason = mealFactor ? '请先补充本餐菜品和每 100 g 营养参考。' : '请先选择早餐、午餐、晚餐或加餐。';
+    return { ...details, status: 'unavailable', reason, dishes: [] };
+  }
+
+  const dishes = analysis.components.map(assessDish);
+  const groups = new Map<PortionGroup, Array<{ index: number; weight: number }>>();
+  for (const dish of dishes) {
+    // An identifiable dish with unknown nutrition still occupies its share of the meal.
+    if (!dish.role || isWholeEggDish(dish.label) || (dish.skipReason && dish.skipReason !== 'unknown-nutrition')) continue;
+    const { base, scale, group } = roleBaselines[dish.role];
+    const scaleFactor = scale === 'full' ? bodyScale : scale === 'half' ? 1 + 0.5 * (bodyScale - 1) : 1;
+    const weight = base * scaleFactor * (goalFactors[effectiveGoal][dish.role] ?? 1) * (scale === 'none' ? 1 : mealFactor);
+    const members = groups.get(group) ?? [];
+    members.push({ index: dish.index, weight });
+    groups.set(group, members);
+  }
+
+  const rawGrams: Array<number | undefined> = [];
+  const hasComposite = groups.has('composite');
+  let solidSum = 0;
+  let standaloneSolidSum = 0;
+  for (const [group, members] of groups) {
+    const factors = groupFactors[group];
+    members.sort((left, right) => right.weight - left.weight);
+    const isSide = group === 'staple' || group === 'main_dish' || group === 'vegetable';
+    const compositeFactor = hasComposite && isSide ? 0.4 : 1;
+    let total = 0;
+    let share = 0;
+    // Each weight tier is split among the dishes that reach it. Adding a
+    // dish can grow the tier's total, but the per-dish factor never grows.
+    for (let index = members.length - 1; index >= 0; index--) {
+      const member = members[index];
+      const count = index + 1;
+      const tierWeight = member.weight - (members[index + 1]?.weight ?? 0);
+      const tierTotal = tierWeight * factors[Math.min(count, factors.length) - 1];
+      total += tierTotal;
+      share += tierTotal / count;
+      rawGrams[member.index] = share * compositeFactor;
     }
-    dailyCalories = outward(25 * calculationWeightKg!, 35 * calculationWeightKg!);
-    assumptions.push(basis === 'body-size'
-      ? '按 25–35 kcal/kg/day 的产品参考区间乘以以上估算体重；BMI 校正规则只用于一般份量估计，不是医学处方。'
-      : '按 25–35 kcal/kg/day 的产品参考区间估计每日热量。');
+    if (group !== 'soup_drink' && group !== 'fruit') {
+      solidSum += total * compositeFactor;
+      if (group !== 'composite') standaloneSolidSum += total;
+    }
   }
+  const solidCap = 700 * bodyScale * mealFactor;
+  // The first composite can displace sides, but cannot release cap pressure on existing dishes.
+  const capFactor = Math.min(1, solidCap / Math.max(solidSum, standaloneSolidSum));
 
-  const percent = mealPercent[mealType];
-  if (percent === undefined) return unavailable('餐次未知，请先选择早餐、午餐、晚餐或加餐。');
-  mealCalories = outward(dailyCalories.min * percent / 100, dailyCalories.max * percent / 100);
-  assumptions.push(`参考分配为早餐 25%、午餐 35%、晚餐 30%、加餐 10%；本餐按${mealType} ${percent}% 换算。`);
+  const estimates = dishes.map((dish, index) => {
+    const raw = rawGrams[index];
+    if (raw === undefined || !dish.role || dish.skipReason) return dish;
+    const grams = raw * (roleBaselines[dish.role].solid ? capFactor : 1);
+    return { ...dish, grams: grams >= 50 ? Math.round(grams / 10) * 10 : Math.max(5, Math.round(grams / 5) * 5) };
+  });
+  if (estimates.some((dish) => dish.grams !== null)) return { ...details, status: 'ready', dishes: estimates };
 
-  const components = analysis?.components;
-  if (!analysis || !components?.length) return unavailable('请先补充本餐完整菜品及每 100 g 营养参考，才能换算备餐克数。');
-  if (components.length > 20 || components.some((component) => !component.label.trim()) || incompleteMeal(analysis, components))
-    return { ...unavailable('当前菜品有遗漏或记录不完整，请补充完整菜品后再换算；不能把缺少的菜品按零热量处理。'), reviewMayHelp: true };
-  if (hasDuplicateDishIdentities(components))
-    return { ...unavailable('检测到名称和做法重复的菜品，请先核对是否重复识别，再估算食用量。'), reviewMayHelp: true };
-
-  const references: NutrientRanges[] = [];
-  for (const component of components) {
-    if (hasMealIdentityConflict(component)) return { ...unavailable(`${component.label}的菜品身份尚未确认，请先确认菜名和做法。`), reviewMayHelp: true };
-    if (component.userNutritionPer100g === undefined && component.nutritionReferenceStale)
-      return { ...unavailable(`${component.label}的旧营养参考已失效，请补充新的每 100 g 营养参考。`), reviewMayHelp: true };
-    const reference = effectiveReference(component);
-    if (!reference) return { ...unavailable(`${component.label}的每 100 g 营养未知或不完整，请先确认热量、蛋白质、碳水和脂肪；不能按零热量处理。`), reviewMayHelp: true };
-    references.push(reference);
-  }
-
-  const shares = recommendedShares(components);
-  if (!shares) return { ...unavailable('AI未给出完整的本餐菜品份额建议，请重新分析；也可以手动填写各菜食用量。'), reviewMayHelp: true };
-  const density = references.reduce((result, reference, index) => ({
-    min: result.min + reference.calories.min * shares[index],
-    max: result.max + reference.calories.max * shares[index],
-  }), { min: 0, max: 0 });
-  assumptions.push('各菜相对食用量份额由 AI 根据本次识别到的完整菜品组合、烹调方式和餐次估计，再归一化后换算克数；不代表照片重量、实际摄入或医学处方。');
-  if (density.min < minimumEnergyDensity) return unavailable('当前组合的热量密度下界低于 50 kcal/100 g，无法可靠换算整餐克数；请核对菜品营养参考，或手动填写各菜食用量。');
-  const totalGrams = outward(mealCalories.min / density.max * 100, mealCalories.max / density.min * 100);
-  if (!Number.isFinite(totalGrams.max) || totalGrams.max > maximumMealGrams)
-    return unavailable('按本次菜品组合换算的总量上限超过 2000 g，无法给出合理的整餐克数；请确认菜品和热量目标，或手动填写各菜食用量。');
-  assumptions.push('热量与克数区间均向外取整；默认填写各菜区间中点整数克，用户输入或清空的数量始终优先。');
-  return { status: 'ready', dailyCalories, mealCalories, totalGrams, weightKg, basis,
-    dishes: components.map((component, index) => ({ index, label: component.label, share: shares[index],
-      grams: outward(totalGrams.min * shares[index], totalGrams.max * shares[index]) })), assumptions };
+  const reviewMayHelp = estimates.some(({ skipReason }) =>
+    skipReason === 'missing-role' || skipReason === 'identity' || skipReason === 'unknown-nutrition');
+  const reason = reviewMayHelp ? '暂无可预填菜品，请核对菜名、食物形态和每 100 g 营养参考。'
+    : estimates.every(({ skipReason }) => skipReason === 'cleared') ? '本餐菜品的食用量均已清空，可按实际食用量填写。'
+      : '菜品的每 100 g 热量与食物形态不符，请核对后填写实际食用量。';
+  return { ...details, status: 'unavailable', reason, ...(reviewMayHelp ? { reviewMayHelp } : {}), dishes: estimates };
 }

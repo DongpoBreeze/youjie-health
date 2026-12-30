@@ -6,7 +6,6 @@ import { mealCalories, summaryMarkdown } from '../src/domain';
 import { createMealAnalysisDraft, mealAnalysisDraftSchema, prepareMealAnalysisForSave, restoreMealFormDraft, type MealAnalysisDraft } from '../src/meal-analysis-draft';
 import { nutritionFieldsFromAnalysis } from '../src/meal-nutrition-fields';
 import { buildMealReviewAnalysis, createMealReviewRows, mergeReviewedQuantities, updateMealReviewRow } from '../src/meal-review';
-import { nutritionDataset } from '../src/nutrition';
 import { mealAnalysisSchema } from '../src/nutrition-schema';
 import { withPortionAssumption } from '../src/meal-review-refresh';
 import { emptyData, type MealAnalysis, type MealRecord, type NutrientRanges } from '../src/types';
@@ -20,12 +19,12 @@ const ranges = (calories = 200): NutrientRanges => ({
   carbs: { min: 20, max: 20 }, fat: { min: 5, max: 5 },
 });
 const dish = (label = '熟米饭', calories = 200, cookingMethod = '蒸煮', uncertainty: string[] = []) => ({
-  label, cookingMethod, confidence: 0.95, recommendedShare: 1,
+  label, cookingMethod, confidence: 0.95, role: /蛋/.test(label) ? 'main_dish' : 'staple',
   nutritionEstimate: { method: 'typical_recipe' as const, per100g: ranges(calories), recipeBasis: '每 100 g 成品的典型配方。', assumptions: ['未加额外油。'], confidence: 0.9 },
   uncertainty,
 });
 const raw = (dishes = [dish()]): PhotoAnalysisResult => ({ model: 'mock/model', createdAt: now, stageCount: 1,
-  analysis: mealAnalysisSchema.parse(calculateShared(adaptFrontendMealRecognition({ components: dishes, uncertainty: [] }), nutritionDataset,
+  analysis: mealAnalysisSchema.parse(calculateShared(adaptFrontendMealRecognition({ components: dishes, uncertainty: [] }), undefined,
     { mode: 'ai-per100g-v3', provenance: { model: 'mock/model', reasoningEffort: 'max', createdAt: now } })),
 });
 const meal = (analysis?: MealAnalysis): MealRecord => {
@@ -188,7 +187,7 @@ test('fresh reordered dishes preserve only unique names and methods, including e
   }
 });
 
-test('production reanalysis estimates new uniquely identified dishes without inheriting old quantities, but blocks duplicate and ambiguous dishes', async () => {
+test('production reanalysis estimates new dishes without inheriting old quantities and keeps ambiguous dishes blank', async () => {
   for (const response of [raw([dish('新菜名')]), raw([dish('熟米饭', 200, '炒')])]) {
     const h = mealFormHarness({ initial: meal(), analyzeOnOpen: true, analyze: async () => response });
     await h.flush();
@@ -201,11 +200,14 @@ test('production reanalysis estimates new uniquely identified dishes without inh
     assert.equal(h.field('热量 kcal').value, '500');
     h.unmount();
   }
-  for (const response of [raw([dish(), dish()]), raw([dish('熟米饭', 200, '蒸煮', ['菜品身份不明。'])])]) {
+  for (const [response, expected] of [
+    [raw([dish(), dish()]), ['110', '110']],
+    [raw([dish('熟米饭', 200, '蒸煮', ['菜品身份不明。'])]), ['']],
+  ] as const) {
     const h = mealFormHarness({ initial: meal(), analyzeOnOpen: true, analyze: async () => response });
     await h.flush();
-    assert.ok(h.review().rows.every((row: any) => row.quantity === ''));
-    assert.equal(h.review().portionReference.status, 'unavailable');
+    assert.deepEqual(h.review().rows.map((row: any) => row.quantity), expected);
+    assert.equal(h.review().portionReference.status, expected[0] ? 'ready' : 'unavailable');
     assert.equal(h.saved.length, 0);
     await h.act(() => h.review().onBack());
     await editNutritionInputs(h);
@@ -230,8 +232,8 @@ test('reopening a confirmed meal fills only eligible old blank rows and records 
   await h.act(() => h.sheet().onSave());
   const confirmed = h.saved[0].analysis!.analysis;
   const assumptions = confirmed.assumptions;
-  assert.ok(assumptions.some((item: string) => item.startsWith('新增食用量参考：')));
-  assert.ok(assumptions.some((item: string) => item.startsWith('食用量参考：')));
+  assert.ok(assumptions.some((item: string) => item.startsWith('新增常规份量参考：')));
+  assert.ok(assumptions.some((item: string) => item.startsWith('常规份量参考：')));
   const rice = confirmed.components![0];
   assert.deepEqual(rice.userQuantity, { amount: 120, unit: 'g', origin: 'estimated' });
   h.unmount();
@@ -250,7 +252,6 @@ test('estimated quantities remain frozen after confirmed drafts reopen under a d
   await openReview(restored);
   assert.equal(restored.review().rows[0].quantity, quantity);
   assert.equal(restored.review().rows[0].quantityOrigin, 'estimated');
-  assert.equal(restored.review().preservePortions, true);
   restored.unmount();
 });
 

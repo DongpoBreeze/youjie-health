@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, type Route } from '@playwright/test';
+import { isPortionRole } from '../../shared/nutrition.mjs';
 
 export const MOCK_AI_URL = 'https://provider.example/v1';
 export const MOCK_AI_KEY = 'mock-key';
@@ -89,10 +90,8 @@ export async function fulfillProviderResponse(route: Route, value: unknown) {
         label: component.label,
         cookingMethod: component.cookingMethod ?? component.preparation ?? null,
         confidence: component.confidence ?? 0.5,
-        // Older UI fixtures predate model-proposed shares. Keep those fixtures
-        // valid while allowing targeted tests to supply uneven AI estimates.
-        recommendedShare: typeof component.recommendedShare === 'number'
-          ? component.recommendedShare : 1 / data.components.length,
+        role: component.role !== undefined ? component.role
+          : isPortionRole(component.category) ? component.category : 'main_dish',
         nutritionEstimate,
         uncertainty: component.uncertainty ?? (nutritionEstimate ? [] : ['营养信息未知。']),
       };

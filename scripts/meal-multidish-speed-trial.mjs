@@ -10,7 +10,7 @@ import { offlineInputs, offlineEvidence, verifyOfflineProvider, verifyOfflineEvi
 import { readLocalCodexProvider } from '../server/local-codex.mjs';
 import { RealMealTestLedger } from './real-meal-test-ledger.mjs';
 import { runObservedMealTask, redactValue, assertArtifactsHaveNoSecret } from './meal-latency-capture.mjs';
-import { durableWrite, validateFrozenRequest, recoverTask, DEFAULT_SOURCE_PATHS, PROJECT_ROOT } from './meal-latency-trial.mjs';
+import { benchmarkMealPromptCatalog, durableWrite, validateFrozenRequest, recoverTask, DEFAULT_SOURCE_PATHS, PROJECT_ROOT } from './meal-latency-trial.mjs';
 import { sha256, validRunId, emptyTask, taskAccepted } from './meal-latency-core.mjs';
 
 export const MULTIDISH_CONFIG = Object.freeze({ model: 'gpt-6.1-sol', protocol: 'responses', stream: true,
@@ -194,6 +194,7 @@ export async function runMultidishTrial(input = {}) {
       const handle = await open(join(outputDir, 'progress.jsonl'), 'a', 0o600);
       try { await handle.writeFile(`${JSON.stringify(redactValue({ at: now(), ...event }, key))}\n`); await handle.sync(); } finally { await handle.close(); }
     };
+    const legacyPromptCatalog = benchmarkMealPromptCatalog(opts.projectRoot);
     for (const task of manifest.schedule.filter((task) => !results.tasks.some((row) => row.taskId === task.taskId && row.status !== 'not_attempted'))) {
       const bytes = await readFile(join(outputDir, manifest.meals[0].prepared.path)), provider = { ...providerConfig, model: manifest.config.model, reasoningEffort: task.profile };
       let sent = 0, guardFatal = null, outbound = null;
@@ -213,7 +214,7 @@ export async function runMultidishTrial(input = {}) {
         try { return await (opts.requestProvider ?? requestProvider)(...args); } finally { globalThis.fetch = originalFetch; }
       };
       const record = await runObservedMealTask({ task, ledger, provider, photo: `data:image/jpeg;base64,${bytes.toString('base64')}`,
-        artifactDir: outputDir, requestProvider: guardedRequest, providerOptions: { promptProfile: 'concise', timeoutMs: 180000 },
+        artifactDir: outputDir, requestProvider: guardedRequest, providerOptions: { promptProfile: 'concise', legacyPromptCatalog, timeoutMs: 180000 },
         write: opts.artifactWrite ?? durableWrite, progress, clock: opts.clock ?? Date.now });
       record.outbound = outbound; record.fatalPersistenceError ??= guardFatal;
       if (record.businessAccepted && sent !== 1) record.fatalPersistenceError ??= 'missing_guarded_dispatch';

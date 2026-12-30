@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { nutritionDataset } from '../server/nutrition.mjs';
+import { calculateLegacyMealNutrition } from '../server/legacy-nutrition/calculate.mjs';
+import { nutritionDataset } from '../server/legacy-nutrition/dataset.mjs';
 import { calculateMealNutrition } from '../shared/nutrition.mjs';
 import { buildRealMealComparison } from './build-real-meal-comparison.mjs';
 
 const mealId = 'breakfast_01';
-const acceptedAnalysis = calculateMealNutrition({
+const acceptedAnalysis = calculateLegacyMealNutrition({
   foodName: '米饭',
   confidence: 0.8,
   components: [{

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PORTION_ROLES } from '../shared/nutrition.mjs';
 import { hasSuggestedMealCalories } from './domain';
 import { mealAnalysisSchema, mealComponentSchema } from './nutrition-schema';
 import { buildMealReviewAnalysis, type MealReviewRow } from './meal-review';
@@ -46,6 +47,7 @@ const rowSchema = z.object({
   // Incomplete or invalid text remains editable; only confirmation parses it.
   label: string.max(4000), cookingMethod: string.max(4000), quantity: string.max(4000),
   quantityUnit: z.enum(['g', 'household']), quantityOrigin: z.enum(['estimated', 'user']).optional(),
+  portionRole: z.enum(PORTION_ROLES).nullish(), baseEstimatedGrams: z.number().positive().max(100_000).nullish(),
   quantityEdited: z.boolean().optional(), nutritionEdited: z.boolean(),
   nutrients: z.object({ calories: rangeText, protein: rangeText, carbs: rangeText, fat: rangeText }).strict(),
 }).strict();

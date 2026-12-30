@@ -26,7 +26,7 @@ test('餐前照片分析经过确认回填表单并作为独立版本导出', as
         {
           foodId: null,
           label: '鸡肉',
-          recommendedShare: 0.4,
+          role: 'main_dish',
           category: 'meat',
           confidence: 0.45,
           nutritionEstimate: mockNutritionEstimate({
@@ -46,7 +46,7 @@ test('餐前照片分析经过确认回填表单并作为独立版本导出', as
         {
           foodId: 'rice_white_long_grain_cooked',
           label: '熟米饭',
-          recommendedShare: 0.6,
+          role: 'staple',
           confidence: 0.86,
           category: 'grain',
           nutritionEstimate: mockNutritionEstimate(),

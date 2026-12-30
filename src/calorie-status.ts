@@ -58,12 +58,12 @@ export function evaluateCalorieTarget(
   const confirmedOver = typeof confirmedMinCalories === "number" && Number.isFinite(confirmedMinCalories)
     && confirmedMinCalories > overThreshold ? confirmedMinCalories : null;
   if (unconfirmedOnly && confirmedOver === null) {
-    return { ...comparison, state: "crossing", deltaLabel: "按目标建议量估算 · 核对克数后判定达标" };
+    return { ...comparison, state: "crossing", deltaLabel: "按常规份量估算 · 核对克数后判定达标" };
   }
 
   if (confirmedOver !== null || min > overThreshold) {
     if (hasSuggestedOnly && confirmedOver === null) {
-      return { ...comparison, state: "crossing", deltaLabel: "含未核对建议量 · 请核对克数" };
+      return { ...comparison, state: "crossing", deltaLabel: "含未核对常规份量 · 请核对克数" };
     }
     const overBy = Math.round((confirmedOver ?? min) - validTarget);
     const deltaLabel = hasSuggestedOnly
@@ -73,14 +73,14 @@ export function evaluateCalorieTarget(
   }
   if (min > validTarget) {
     const overBy = Math.round(min - validTarget);
-    const deltaLabel = hasSuggestedOnly ? "含未核对建议量 · 请核对克数"
+    const deltaLabel = hasSuggestedOnly ? "含未核对常规份量 · 请核对克数"
       : overBy === 0 ? "略高于目标（5% 容差内）" : `略高 ${overBy} kcal（5% 容差内）`;
     return { ...comparison, state: "crossing", overBy, deltaLabel };
   }
   if (max > validTarget) return { ...comparison, state: "crossing", deltaLabel: "可能超出目标" };
 
   const remaining = Math.round(validTarget - midpoint);
-  const deltaLabel = hasSuggestedOnly ? "含未核对建议量 · 暂未超标"
+  const deltaLabel = hasSuggestedOnly ? "含未核对常规份量 · 暂未超标"
     : incomplete ? "已知小计未超"
       : midpoint === validTarget ? "已达目标" : remaining === 0 ? "接近目标" : `还剩 ${remaining} kcal`;
   return { ...comparison, state: "within", remaining, deltaLabel };

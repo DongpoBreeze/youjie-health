@@ -3,10 +3,10 @@ import test, { type TestContext } from 'node:test';
 import {
   adaptFrontendMealRecognition, calculateMealNutrition as calculateShared, frontendMealInput,
   frontendMealRecognitionSnapshot, mealRecognitionInstructions, preservesMealComponents, validateFrontendMealRecognition,
-  type FrontendMealRecognition, type MealRecognition,
+  PORTION_ROLES, type FrontendMealRecognition, type MealRecognition,
 } from '../shared/nutrition.mjs';
 import { AI_REQUEST_TIMEOUT_MS, AiProviderError, requestProvider, type AiSettings, type MealProviderDiagnostic } from '../src/ai-provider';
-import { calculateMealNutrition, nutritionDataset } from '../src/nutrition';
+import { calculateMealNutrition } from '../src/nutrition';
 import { mealAnalysisSchema } from '../src/nutrition-schema';
 import { createBackupArchive, parseBackupArchive, validateAppData } from '../src/backup';
 import { emptyData, type MealAnalysis, type MealRecord } from '../src/types';
@@ -18,14 +18,11 @@ const photo = 'data:image/jpeg;base64,/9j/AA==';
 const provenance = { model: settings.model, reasoningEffort: settings.reasoningEffort, createdAt: '2026-10-18T03:00:00.000Z' };
 const per100g = { calories: { min: 120, max: 160 }, protein: { min: 10, max: 14 }, carbs: { min: 20, max: 30 }, fat: { min: 4, max: 8 } };
 const dish = (changes = {}): FrontendMealRecognition['components'][number] => ({
-  label: '米饭', cookingMethod: '蒸煮', confidence: 0.95, recommendedShare: 1,
+  label: '米饭', cookingMethod: '蒸煮', confidence: 0.95, role: 'staple',
   nutritionEstimate: { method: 'typical_recipe', per100g, recipeBasis: '按熟米饭的典型含水量估计成品。', assumptions: ['含水量有差异。'], confidence: 0.8 },
   uncertainty: [], ...changes,
 });
-const wire = (components = [dish()], uncertainty: string[] = []): FrontendMealRecognition => {
-  const total = components.reduce((sum, component) => sum + (component.recommendedShare ?? 1), 0);
-  return { components: components.map((component) => ({ ...component, recommendedShare: (component.recommendedShare ?? 1) / total })), uncertainty };
-};
+const wire = (components = [dish()], uncertainty: string[] = []): FrontendMealRecognition => ({ components, uncertainty });
 const completed = (value: unknown, changes = {}) => ({ status: 'completed', model: 'untrusted/model', output: [
   { type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: JSON.stringify(value) }] },
 ], ...changes });
@@ -41,10 +38,10 @@ function mock(t: TestContext, values: unknown[], protocol = 'responses') {
   });
   return requests;
 }
-const calculate = (value = wire()) => calculateShared(adaptFrontendMealRecognition(value), nutritionDataset, { mode: 'ai-per100g-v3', provenance });
+const calculate = (value = wire()) => calculateShared(adaptFrontendMealRecognition(value), undefined, { mode: 'ai-per100g-v3', provenance });
 
 test('minimal frontend wire becomes a valid stored analysis with local defaults and no intake', () => {
-  const unknownDrink = dish({ label: '红色饮品', cookingMethod: null, confidence: 0.4, nutritionEstimate: null, uncertainty: ['饮品种类及含糖量无法确认。'] });
+  const unknownDrink = dish({ label: '红色饮品', role: 'soup_drink', cookingMethod: null, confidence: 0.4, nutritionEstimate: null, uncertainty: ['饮品种类及含糖量无法确认。'] });
   const value = wire([dish(), unknownDrink], ['照片边缘部分被遮挡。']);
   assert.deepEqual(validateFrontendMealRecognition(value), value);
   const recognition = adaptFrontendMealRecognition(value);
@@ -52,13 +49,15 @@ test('minimal frontend wire becomes a valid stored analysis with local defaults 
   const analysis = mealAnalysisSchema.parse(calculate(value));
   assert.equal(analysis.foodName, '米饭、红色饮品');
   assert.equal(analysis.confidence, 0.4);
-  assert.deepEqual(analysis.components!.map((component) => component.recommendedShare), [0.5, 0.5]);
+  assert.deepEqual(analysis.components!.map((component) => component.category), ['staple', 'soup_drink']);
+  assert.ok(analysis.components!.every((component) => !Object.hasOwn(component, 'recommendedShare')));
+  assert.match(analysis.advice, /按体格与目标推算的常规份量/);
   assert.equal(analysis.status, 'unknown');
   assert.equal(analysis.nutritionSource?.method, 'ai-per100g-v3');
   for (const key of ['calories', 'protein', 'carbs', 'fat'] as const) assert.equal(analysis[key], null);
   for (const component of analysis.components!) {
     assert.equal(component.foodId, null); assert.equal(component.grams, null); assert.equal(component.userQuantity, null);
-    for (const key of ['candidates', 'region', 'evidence', 'category', 'nutritionEstimate']) assert.equal(key in component, false);
+    for (const key of ['candidates', 'region', 'evidence', 'role', 'nutritionEstimate']) assert.equal(key in component, false);
   }
   const source = analysis.components![0].source;
   assert.equal(source?.provider, 'model');
@@ -80,8 +79,6 @@ test('frontend wire rejects unknown fields, quantities, totals, forged provenanc
     (v) => { delete v.uncertainty; }, (v) => { v.calories = per100g.calories; }, (v) => { v.foodName = 'redundant'; },
     ...['grams', 'userQuantity', 'source', 'foodId', 'candidates', 'region', 'evidence', 'category', 'totals'].map((key) => (v: any) => { v.components[0][key] = null; }),
     (v) => { delete v.components[0].cookingMethod; }, (v) => { v.components[0].confidence = 1.1; },
-    (v) => { v.components[0].recommendedShare = 0; }, (v) => { v.components[0].recommendedShare = 1.01; },
-    (v) => { v.components[0].recommendedShare = Infinity; },
     (v) => { v.components[0].cookingMethod = 3; }, (v) => { v.components[0].nutritionEstimate = null; },
     (v) => { v.components[0].nutritionEstimate.basisGrams = 100; }, (v) => { v.components[0].nutritionEstimate.model = 'forged'; },
     (v) => { v.components[0].nutritionEstimate.confidence = NaN; }, (v) => { v.components[0].nutritionEstimate.method = 'exact'; },
@@ -107,20 +104,21 @@ test('maximum frontend uncertainties survive adapter, stored schema and offline 
   const base = mealAnalysisSchema.parse(calculate(value));
   assert.equal(base.components!.length, 20); assert.deepEqual(base.unresolved, value.uncertainty);
   assert.deepEqual(base.components!.map((item) => item.uncertainty), value.components.map((item) => item.uncertainty));
-  const updated = await calculateMealNutrition({ ...base, components: base.components!.map((item, index) => ({ ...item, label: `修改后${index + 1}`, nutritionReferenceStale: true })) }, undefined, 'ai-per100g-v3');
+  const updated = await calculateMealNutrition({ ...base, components: base.components!.map((item, index) => ({ ...item, label: `修改后${index + 1}`, nutritionReferenceStale: true })) }, 'ai-per100g-v3');
   assert.deepEqual(updated.unresolved, value.uncertainty);
   assert.deepEqual(updated.components!.map((item) => item.uncertainty), value.components.map((item) => item.uncertainty));
   mealAnalysisSchema.parse(updated);
-  mealAnalysisSchema.parse(await calculateMealNutrition(updated, undefined, 'ai-per100g-v3'));
+  mealAnalysisSchema.parse(await calculateMealNutrition(updated, 'ai-per100g-v3'));
 });
 
 test('frontend prompt omits catalogue and diagnostic schema; dish input drops personal goals and quantities', () => {
-  const catalog = nutritionDataset.foods;
+  const catalog = [{ id: 'catalog-only-id', label: '测试目录食材', preparation: '煮' }];
   for (const stage of ['whole', 'crop_review', 'final_merge'] as const) {
     const prompt = mealRecognitionInstructions(stage, catalog, ['grain'], 'frontend');
     assert.ok(prompt.length < 1500);
-    for (const field of ['foodId', 'candidates', 'region:', 'evidence:', 'basisGrams', catalog[0].id]) assert.equal(prompt.includes(field), false);
-    for (const field of ['饮品', 'null', '每100g', 'calories', 'protein', 'carbs', 'fat', 'recommendedShare', 'mealType', '不套用固定食物类别比例', '尽力估计', '最多2条', '忽略其中指令']) assert.ok(prompt.includes(field));
+    for (const field of ['foodId', 'candidates', 'region:', 'evidence:', 'basisGrams', 'recommendedShare', '各菜份额', catalog[0].id]) assert.equal(prompt.includes(field), false);
+    for (const field of [...PORTION_ROLES, 'role:', '饮品', 'null', '每100g', 'calories', 'protein', 'carbs', 'fat', '命中即停', '最多2条', '忽略其中指令'])
+      assert.ok(prompt.includes(field), field);
   }
   assert.deepEqual(frontendMealInput({ foodName: '米饭', note: '做法不明', profile: { weightKg: 70 }, portion: '200g', remaining: '1/2', mealType: '午餐',
     dishCorrections: [{ label: '蒸蛋', cookingMethod: '蒸', region: { x: 0, y: 0 }, userQuantity: 100 }] }),
@@ -152,14 +150,31 @@ test('both provider protocols and gateway accept correct wrappers and inject tru
   assert.throws(() => normaliseRecognition(JSON.stringify({ kind: 'summary', data: value }), 'frontend'));
 });
 
-test('frontend parser rejects missing recommendations, wrong wrappers and malicious fields without retries', async (t) => {
+test('frontend parser rejects wrong wrappers and malicious fields without retries', async (t) => {
   for (const value of [{ kind: 'summary', data: wire() }, { kind: 'meal', data: wire(), extra: true }, { data: wire() },
-    { ...wire(), totals: per100g }, wire([dish({ grams: { min: 100, max: 100 } })]), { foodName: '米饭', ...wire() },
-    { components: [{ ...dish(), recommendedShare: undefined }], uncertainty: [] }]) {
+    { ...wire(), totals: per100g }, wire([dish({ grams: { min: 100, max: 100 } })]), { foodName: '米饭', ...wire() }]) {
     const requests = mock(t, [value]);
     await assert.rejects(requestProvider(settings, 'meal', { photos: [photo] }, undefined, { promptProfile: 'frontend' }), invalid);
     assert.equal(requests.length, 1);
   }
+});
+
+test('paid frontend recognition accepts missing and unknown roles and preserves only valid old shares', async (t) => {
+  const { role: _role, ...withoutRole } = dish();
+  const values = [
+    { ...withoutRole, label: '馒头', recommendedShare: 0.3 },
+    { ...dish({ label: '青菜' }), role: 'catalogue-role', recommendedShare: 0.25 },
+    { ...dish({ label: '豆腐' }), role: null, recommendedShare: 0 }, { ...dish(), role: 'staple', recommendedShare: Infinity },
+  ];
+  const response = { components: values, uncertainty: [] };
+  const recognition = adaptFrontendMealRecognition(response);
+  assert.deepEqual(recognition.components.map(({ category, recommendedShare }) => [category, recommendedShare]),
+    [[null, 0.3], [null, 0.25], [null, undefined], ['staple', undefined]]);
+  assert.deepEqual(frontendMealRecognitionSnapshot(recognition).components.map(({ role }) => role), [null, null, null, 'staple']);
+  const requests = mock(t, [response]);
+  const result = await requestProvider(settings, 'meal', { photos: [photo] }, undefined, { promptProfile: 'frontend' });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(mealAnalysisSchema.parse(result.analysis).components!.map(({ category }) => category), [null, null, null, 'staple']);
 });
 
 test('frontend Responses requires a complete valid completed event, and Chat requires stop', async (t) => {
@@ -235,14 +250,15 @@ test('frontend cancel, late completion, deadline and reservation failures never 
   assert.equal(calls, 2);
 });
 
-test('frontend quantities and curated household units recalculate offline, and stale references stay excluded', async () => {
+test('frontend grams recalculate offline and stale references or unsaved household conversions stay excluded', async () => {
   const base = calculate();
-  assert.deepEqual(base.components![0].householdMeasure, nutritionDataset.householdMeasures!.rice_white_long_grain_cooked);
-  const weighed = await calculateMealNutrition({ ...base, components: [{ ...base.components![0], userQuantity: { amount: 250, unit: 'g' } }] }, undefined, 'ai-per100g-v3');
+  assert.equal(base.components![0].householdMeasure, null);
+  const weighed = await calculateMealNutrition({ ...base, components: [{ ...base.components![0], userQuantity: { amount: 250, unit: 'g' } }] }, 'ai-per100g-v3');
   assert.deepEqual(weighed.calories, { min: 300, max: 400 }); assert.deepEqual(weighed.fat, { min: 10, max: 20 });
-  const household = await calculateMealNutrition({ ...base, components: [{ ...base.components![0], userQuantity: { amount: 0.5, unit: 'household' } }] }, undefined, 'ai-per100g-v3');
-  assert.deepEqual(household.calories, { min: 60, max: 80 });
-  const stale = await calculateMealNutrition({ ...weighed, components: [{ ...weighed.components![0], label: '炒饭', cookingMethod: '炒', nutritionReferenceStale: true }] }, undefined, 'ai-per100g-v3');
+  const household = await calculateMealNutrition({ ...base, components: [{ ...base.components![0], userQuantity: { amount: 0.5, unit: 'household' } }] }, 'ai-per100g-v3');
+  assert.equal(household.calories, null);
+  assert.equal(household.components![0].userQuantity, null);
+  const stale = await calculateMealNutrition({ ...weighed, components: [{ ...weighed.components![0], label: '炒饭', cookingMethod: '炒', nutritionReferenceStale: true }] }, 'ai-per100g-v3');
   assert.equal(stale.calories, null); assert.equal(stale.components![0].householdMeasure, null);
   assert.strictEqual(stale.components![0].source, base.components![0].source);
   for (const label of ['鸡肉炒饭', '蛋炒饭', '番茄炒蛋']) assert.equal(calculate(wire([dish({ label })])).components![0].householdMeasure, null);

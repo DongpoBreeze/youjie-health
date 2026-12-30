@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nutritionDataset } from '../server/nutrition.mjs';
+import { calculateLegacyMealNutrition } from '../server/legacy-nutrition/calculate.mjs';
+import { nutritionDataset } from '../server/legacy-nutrition/dataset.mjs';
 import { calculateMealNutrition } from '../shared/nutrition.mjs';
 import { createMealComparison, renderMealComparisonMarkdown, summarizeMealAnalysis } from './meal-comparison.mjs';
 
-const analysis = (changes = {}) => calculateMealNutrition({
+const analysis = (changes = {}) => calculateLegacyMealNutrition({
   foodName: '米饭和鸡蛋',
   confidence: 0.8,
   components: [
@@ -24,7 +25,7 @@ const aiAnalysis = () => calculateMealNutrition({
     assumptions: ['常见家常炒制，油量存在差异。'], confidence: 0.7,
     per100g: { calories: { min: 100, max: 160 }, protein: { min: 5, max: 8 }, carbs: { min: 3, max: 7 }, fat: { min: 6, max: 11 } },
   } }], unresolved: [], assumptions: [], advice: '填写实际数量后计算摄入。',
-}, nutritionDataset, { mode: 'ai-per100g-v3', provenance: { model: 'gpt-6.1-sol', reasoningEffort: 'max', createdAt: '2026-10-17T01:02:03.000Z' } });
+}, undefined, { mode: 'ai-per100g-v3', provenance: { model: 'gpt-6.1-sol', reasoningEffort: 'max', createdAt: '2026-10-17T01:02:03.000Z' } });
 
 test('summaries preserve local nutrient intervals, components, scope and uncertainty', () => {
   const result = summarizeMealAnalysis(analysis());
