@@ -5,7 +5,7 @@ import { importPortionBackup, portionPng } from './helpers/meal-estimated-portio
 
 const tabNames = ['今天', '趋势', '我的', '设置'];
 
-test('Today and its four navigation tabs follow the viewport layout', async ({ page }, info) => {
+test('Today is a single column above four horizontal bottom tabs on both viewports', async ({ page }, info) => {
   const desktop = info.project.name === 'desktop';
   const viewport = desktop ? { width: 1440, height: 1000 } : { width: 390, height: 844 };
   expect(page.viewportSize()).toEqual(viewport);
@@ -14,7 +14,7 @@ test('Today and its four navigation tabs follow the viewport layout', async ({ p
 
   const navigation = page.getByRole('tablist');
   await expect(navigation).toHaveCount(1);
-  await expect(navigation).toHaveAttribute('aria-orientation', desktop ? 'vertical' : 'horizontal');
+  await expect(navigation).toHaveAttribute('aria-orientation', 'horizontal');
   await expect(navigation.getByRole('tab')).toHaveCount(tabNames.length);
   await expect(navigation.getByRole('tab', { name: '今天' })).toHaveAttribute('aria-selected', 'true');
 
@@ -22,49 +22,45 @@ test('Today and its four navigation tabs follow the viewport layout', async ({ p
   await expect(mealText).toHaveCount(1);
   await expect(mealText).toBeInViewport();
   const navBox = (await navigation.boundingBox())!;
-  const tabBoxes = await Promise.all(tabNames.map((name) => navigation.getByRole('tab', { name, exact: true }).boundingBox()));
+  const tabBoxes = await Promise.all(tabNames.map(async (name) => {
+    const tab = navigation.getByRole('tab', { name, exact: true });
+    await expect(tab).toBeInViewport({ ratio: 1 });
+    return tab.boundingBox();
+  }));
   const nutrition = (await page.getByTestId('today-nutrition').boundingBox())!;
   const training = (await page.getByTestId('today-kpi-training').boundingBox())!;
-  const fade = page.getByTestId('app-bottom-fade');
+  const details = (await page.getByTestId('today-training-sleep-detail').boundingBox())!;
 
-  if (desktop) {
-    await expect(fade).toHaveCount(0);
-    expect(navBox).toMatchObject({ x: 0, width: 96 });
-    expect(navBox.height).toBeGreaterThan(viewport.height / 2);
-    expect(nutrition.x).toBeGreaterThan(navBox.x + navBox.width);
-    expect(training.x).toBeGreaterThan(nutrition.x + nutrition.width);
-    expect(training.y).toBeCloseTo(nutrition.y, 0);
-    for (let index = 1; index < tabBoxes.length; index++) {
-      expect(tabBoxes[index]!.x).toBe(tabBoxes[0]!.x);
-      expect(tabBoxes[index]!.y).toBeGreaterThan(tabBoxes[index - 1]!.y);
-    }
-
-    await page.setViewportSize({ width: 839, height: viewport.height });
-    await expect(navigation).toHaveAttribute('aria-orientation', 'horizontal');
-    await page.setViewportSize({ width: 840, height: viewport.height });
-    await expect(navigation).toHaveAttribute('aria-orientation', 'vertical');
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 32 } });
-    await expect.poll(async () => (await navigation.boundingBox())?.x).toBe(32);
-    const pageBox = (await page.getByTestId('app-page').boundingBox())!;
-    const insetTraining = (await page.getByTestId('today-kpi-training').boundingBox())!;
-    expect(pageBox).toMatchObject({ x: 128, width: 712 });
-    expect(insetTraining.x + insetTraining.width).toBeLessThanOrEqual(840);
-  } else {
-    expect(navBox.y + navBox.height).toBeGreaterThan(viewport.height - 40);
-    expect(training.x).toBeCloseTo(nutrition.x, 0);
-    expect(training.y).toBeGreaterThan(nutrition.y + nutrition.height);
-    for (let index = 1; index < tabBoxes.length; index++) {
-      expect(tabBoxes[index]!.y).toBe(tabBoxes[0]!.y);
-      expect(tabBoxes[index]!.x).toBeGreaterThan(tabBoxes[index - 1]!.x);
-    }
+  await expect(page.getByTestId('app-bottom-fade')).toBeInViewport();
+  expect(navBox.y + navBox.height).toBeGreaterThan(viewport.height - 40);
+  expect(navBox.x + navBox.width / 2).toBeCloseTo(viewport.width / 2, 0);
+  expect(nutrition.width).toBeCloseTo(Math.min(viewport.width, 430) - 36, 0);
+  expect(nutrition.x + nutrition.width / 2).toBeCloseTo(viewport.width / 2, 0);
+  expect(training.x).toBeCloseTo(nutrition.x, 0);
+  expect(training.y).toBeGreaterThan(nutrition.y + nutrition.height);
+  expect(details.x).toBeCloseTo(nutrition.x, 0);
+  expect(details.width).toBeCloseTo(nutrition.width, 0);
+  expect(details.y).toBeGreaterThan(training.y + training.height);
+  for (let index = 1; index < tabBoxes.length; index++) {
+    expect(tabBoxes[index]!.y).toBe(tabBoxes[0]!.y);
+    expect(tabBoxes[index]!.x).toBeGreaterThan(tabBoxes[index - 1]!.x);
   }
 });
 
-test('The mobile bottom fade starts inside the navigation and leaves trend charts clear', async ({ page }, info) => {
-  test.skip(info.project.name !== 'mobile', 'The mobile navigation owns the bottom fade');
+test('The bottom fade starts inside the navigation and leaves trend charts clear', async ({ page }) => {
+  const occurredAt = '2026-12-30T02:00:00.000Z';
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/?demo=1');
+  await page.clock.setFixedTime(new Date('2026-12-30T04:30:00.000Z'));
+  page.on('dialog', (dialog) => { void dialog.accept(); });
+  await page.goto('/');
+  await importPortionBackup(page, await createBackupArchive({
+    ...emptyData(),
+    trainings: [{
+      id: 'fade-training', type: 'training', timezone: 'Asia/Shanghai', occurredAt, createdAt: occurredAt,
+      mode: 'strength', exercise: '卧推', weightBasis: 'total', sets: [{ reps: 10, weight: 60, unit: 'kg' }],
+      note: '', pain: 'unknown', controlled: 'unknown', rir: 'unknown',
+    }],
+  }, []));
   const navigation = page.getByRole('tablist');
   await navigation.getByRole('tab', { name: '趋势', exact: true }).click();
 
@@ -77,7 +73,7 @@ test('The mobile bottom fade starts inside the navigation and leaves trend chart
   expect(fadeBox.y).toBeGreaterThanOrEqual(navBox.y + navBox.height / 2 - 2);
 
   const chart = page.getByTestId('trends-strength-chart');
-  await expect(chart.getByRole('button', { name: /力量容量.*：[\d,]+ kg/ }).first()).toBeVisible();
+  await expect(chart.getByRole('button', { name: /力量容量.*：600 kg/ })).toBeVisible();
   await chart.evaluate((element, bottom) => {
     const scroller = element.closest<HTMLElement>('[data-testid="trends-screen"]')!;
     scroller.scrollTop += element.getBoundingClientRect().bottom - bottom;

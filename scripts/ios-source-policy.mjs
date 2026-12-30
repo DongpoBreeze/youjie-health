@@ -41,7 +41,6 @@ export const IOS_SOURCE_FILES = Object.freeze([
   'src/appearance.ts',
   'src/backup.ts',
   'src/calorie-status.ts',
-  'src/demo-data.ts',
   'src/domain.ts',
   'src/local-store.ts',
   'src/meal-analysis-draft.ts',
@@ -57,7 +56,6 @@ export const IOS_SOURCE_FILES = Object.freeze([
   'src/nutrition-schema.ts',
   'src/nutrition.ts',
   'src/profile-health.ts',
-  'src/pwa-web.ts',
   'src/record-updates.ts',
   'src/sleep-time.ts',
   'src/storage-native.ts',
@@ -99,7 +97,6 @@ export const IOS_SOURCE_FILES = Object.freeze([
   'src/ui/useAiSettings.ts',
   'src/ui/useAppData.ts',
   'src/ui/useBackgroundMeals.ts',
-  'src/ui/useDemoData.ts',
   'src/ui/useFormDraft.ts',
   'src/ui/weight-form.tsx',
   'src/weight-records.ts',
@@ -234,12 +231,8 @@ function assertClientText(file, text) {
     [/(?:apiKey|api_key|access_token|refresh_token|password)\s*["']?\s*[:=]\s*["'][^"'\r\n]{8,}["']/i, 'an embedded credential'],
     [/data:(?:image|video)\/[\w.+-]+;base64,[A-Za-z0-9+/]{64,}/, 'embedded personal media'],
     [/(?:C:\\\\?Users\\|\/Users\/|\/home\/)[^\s"']+/i, 'a developer home path'],
+    [/\b(?:heightCm|weightKg)\s*:\s*\d+(?:\.\d+)?\b/, 'a prefilled body measurement'],
   ];
-  // This file contains synthetic seven-day measurements loaded only on explicit
-  // demo opt-in. emptyData() always starts with an empty profile.
-  if (file !== 'src/demo-data.ts') {
-    checks.push([/\b(?:heightCm|weightKg)\s*:\s*\d+(?:\.\d+)?\b/, 'a prefilled body measurement']);
-  }
   if (!buildScripts.has(file)) {
     checks.push([/\bprocess\s*(?:\.\s*env|\[\s*["']env["']\s*\])|\bimport\.meta\.env/, 'client build environment access']);
   }

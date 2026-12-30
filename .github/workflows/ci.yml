@@ -36,11 +36,3 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - run: npm run test:all
-
-      - name: Build Web PWA for GitHub Pages
-        run: npm run build:web:pages
-
-      - name: Smoke-test the built Web PWA
-        env:
-          TEST_AI_MOCK: '1'
-        run: npx playwright test tests/web-pwa-demo-ui.e2e.ts

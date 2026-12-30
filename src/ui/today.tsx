@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { AppState, Platform, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { AppState, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { AppData, NutrientRange } from "../types";
 import { dailySleepHours, isAiSummaryCurrent, localDate, mealNutritionStatus, sumConfirmedMealMinCalories, summaryMarkdown, todayFocusMessage, trainingAdvice, type MealNutrient, type MealNutritionStatus } from "../domain";
-import { hasOnlyEmptyData } from "../demo-data";
 import { evaluateCalorieTarget } from "../calorie-status";
 import { calculateProteinReference } from "../profile-health";
 import { latestWeightRecord } from "../weight-records";
@@ -91,10 +90,6 @@ export function Today({
   backgroundMeals = {},
   onRetryBackgroundMeal,
   onCancelBackgroundMeal,
-  hasDemo = false,
-  onLoadDemo,
-  onClearDemo,
-  wideLayout = false,
 }: {
   data: AppData;
   contentStyle: StyleProp<ViewStyle>;
@@ -110,10 +105,6 @@ export function Today({
   backgroundMeals?: Record<string, BackgroundMealJob>;
   onRetryBackgroundMeal?: (id: string) => void;
   onCancelBackgroundMeal?: (id: string) => void;
-  hasDemo?: boolean;
-  onLoadDemo?: () => void;
-  onClearDemo?: () => void;
-  wideLayout?: boolean;
 }) {
   const { color, moduleTone } = useTheme();
   const { weightUnit } = usePreferences();
@@ -289,38 +280,6 @@ export function Today({
       ))}
     </Reveal>
   );
-
-  const demo = hasDemo && onClearDemo ? (
-    <Card testID="today-demo-active" padded={false} style={st.demoBar}>
-      <Ionicons name="sparkles-outline" size={15} color={color.primary} />
-      <Text style={st.demoBarText}>当前为 7 天示例体验数据，可自由编辑或导出</Text>
-      <Pressable
-        testID="today-clear-demo"
-        accessibilityRole="button"
-        accessibilityLabel="清空示例数据"
-        onPress={onClearDemo}
-        style={({ pressed }) => [st.demoBtn, pressed && base.pressed]}
-      >
-        <Text style={st.demoBtnText}>清空示例</Text>
-      </Pressable>
-    </Card>
-  ) : Platform.OS === "web" && !hasDemo && hasOnlyEmptyData(data) && onLoadDemo ? (
-    <Card testID="today-demo-banner" style={st.demoCard}>
-      <View style={st.demoCopy}>
-        <Text style={st.demoTitle}>首次打开，想先体验完整效果？</Text>
-        <Text style={st.demoSub}>一键加载 7 天饮食、训练、睡眠与体重示例，随时可清空开始自用。</Text>
-      </View>
-      <Pressable
-        testID="today-load-demo"
-        accessibilityRole="button"
-        accessibilityLabel="加载 7 天示例数据"
-        onPress={onLoadDemo}
-        style={({ pressed }) => [st.demoPrimary, pressed && base.pressed]}
-      >
-        <Text style={st.demoPrimaryText}>加载示例</Text>
-      </Pressable>
-    </Card>
-  ) : null;
 
   const nutritionCard = (
     <Reveal index={1} onceKey="today-nutrition">
@@ -604,43 +563,19 @@ export function Today({
           <Ionicons name="person-outline" size={20} color={color.onPrimaryContainer} />
         </PressScale>
       </Reveal>
-      {wideLayout ? (
-        <>
-          {demo}
-          <View style={st.columns}>
-            <View style={[st.column, st.leftColumn]}>
-              {nutritionCard}
-              {actions}
-              {pending}
-              {timeline}
-            </View>
-            <View style={[st.column, st.flex]}>
-              {metrics}
-              {details}
-              {summaryCard}
-            </View>
-          </View>
-        </>
-      ) : (
-        <>
-          {nutritionCard}
-          {actions}
-          {demo}
-          {pending}
-          {metrics}
-          {details}
-          {timeline}
-          {summaryCard}
-        </>
-      )}
+      {nutritionCard}
+      {actions}
+      {pending}
+      {metrics}
+      {details}
+      {timeline}
+      {summaryCard}
     </ScrollView>
   );
 }
 
 const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   column: { gap: space.lg },
-  columns: { flexDirection: "row", alignItems: "flex-start", gap: space.xl },
-  leftColumn: { flex: 1.2, minWidth: 0 },
   flex: { flex: 1, minWidth: 0 },
   head: { flexDirection: "row", alignItems: "center", gap: space.md },
   greetingRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.md },
@@ -654,16 +589,6 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   action: { flex: 1, minWidth: 0, minHeight: 48, borderRadius: radius.pill, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs, padding: space.xs },
   primaryAction: { flex: 1.18, backgroundColor: color.primary },
   actionText: { ...type.label, flexShrink: 1 },
-  demoBar: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.sm, paddingHorizontal: space.md, backgroundColor: color.primaryContainer },
-  demoBarText: { ...type.small, color: color.onPrimaryContainer, flex: 1, minWidth: 0 },
-  demoBtn: { paddingHorizontal: space.md, minHeight: 40, justifyContent: "center", borderRadius: radius.pill, backgroundColor: color.surface },
-  demoBtnText: { ...type.label, color: color.primary },
-  demoCard: { flexDirection: "row", alignItems: "center", gap: space.md, backgroundColor: color.softSurface },
-  demoCopy: { flex: 1, minWidth: 0 },
-  demoTitle: { ...type.label },
-  demoSub: { ...type.small, marginTop: space.xs },
-  demoPrimary: { paddingHorizontal: space.md, minHeight: 40, borderRadius: radius.pill, backgroundColor: color.primary, alignItems: "center", justifyContent: "center" },
-  demoPrimaryText: { ...type.label, color: color.onPrimary },
   historyButton: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: color.primaryContainer },
   historyText: { ...type.label, color: color.onPrimaryContainer },
   kcalRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: space.sm, marginTop: space.sm },

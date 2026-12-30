@@ -6,7 +6,7 @@
 
 - **产品名称**：日常有节（移动端桌面简称“有节”，仓库 `https://github.com/DongpoBreeze/youjie-health`，许可证 Apache License 2.0）。
 - **核心定位**：Local-first（本地优先）+ BYOK（自配多模态 AI Key、无订阅）+ 饮食 / 训练 / 睡眠 / 体重一站式记录 + 完整 ZIP 备份迁移，优先服务轻健身与减脂用户。
-- **技术栈**：Expo SDK 57 (`~57.0.27`) / React 19.2 / React Native 0.86 / React Native Web (`^0.21.2`) / TypeScript 6 / Zod 4 / JSZip / Playwright E2E，单仓支持 Android、iOS（未签名 IPA 工作流 + EAS 源码白名单）与 Web PWA。
+- **技术栈**：Expo SDK 57 (`~57.0.27`) / React 19.2 / React Native 0.86 / React Native Web (`^0.21.2`) / TypeScript 6 / Zod 4 / JSZip / Playwright E2E，面向 Android 与 iOS 移动客户端（本地开发预览与 Playwright UI 回归使用 Expo Web，不对外提供在线版、PWA 或桌面版）。
 - **协作分工**：Antigravity 负责拆解、契约与集成；Codex 按互斥文件白名单执行编码与测试；Claude Code（`claude-opus-5-6`，`xhigh`）负责方案评审与只读代码审查。
 
 ## 2. 已落地能力（相对远端 `v0.1.8`）
@@ -14,7 +14,7 @@
 ### A. 功能迭代（基线提交 `930babe`）
 1. **核心功能升级**：训练逐动作历史匹配与进阶参考、趋势页重构（热量/蛋白质/力量容量/动作 PR/有氧/睡眠与 24h 入睡规律/体重）、独立体重记录与 `kg / 斤 / lb` 单位切换、AI 总结精确依赖失效判定、饮食/训练/睡眠专属模块历史页（`ModuleHistory`）。
 2. **内测反馈升级**：AI 授权按服务商 host 记忆、自动消失 `Toast`、力量动作快捷切「自重」、AI 总结单条删除、拍照 + 一句话后台异步识别自动以估算态入账、移除硬编码第三方中转域名并内置 6 家主流服务商模板（协议与推理强度折叠进「高级设置」）。
-3. **Web 试用与 PWA**：7 天在线 Demo（`?demo=1` 与首页一键加载）、Web PWA（manifest + Service Worker + IndexedDB 持久化保护面板）、GitHub Pages 工作流与新版 README。
+3. **已下线项（按产品定位收敛为纯移动端下载体验）**：后续已关闭 GitHub Pages，并彻底移除在线/本地 7 天示例数据（`demo-data.ts`、`useDemoData.ts`）、Web PWA 构建脚本与部署工作流（`pwa-web.ts`、`build-web-pwa*`、`deploy-pages.yml`、`web/icons/`）以及 `840px` 桌面侧栏/双栏布局（`NavigationRail`、`wideLayout`）；客户端与文档统一为手机端单列下载体验，仅保留 `npm run dev` 及本地存储适配供开发调试与 Playwright 自动化测试。
 
 ### B. Wave P0 数据可靠性、性能与工程门禁（提交 `2c28b55`）
 1. **表单草稿与多标签页安全**：未编辑表单不落盘草稿，仅持久化实际编辑过的字段并对未编辑字段保持与最新记录同步；草稿实行 LRU 封顶（新建 8 / 编辑 60），修复累计取消 100 次新建表单后卡死的漏洞。Web 端引入 Web Locks API 串行跨标签页读写与 BroadcastChannel 同步，防止双标签页静默覆盖。
@@ -46,19 +46,18 @@
 
 ## 3. 代码结构与重点文件
 
-- **核心业务与存储**：`src/domain.ts`、`src/calorie-status.ts`、`src/backup.ts`、`src/storage.ts`、`src/storage-native.ts`、`src/storage-web.ts`、`src/local-store.ts`、`src/ai-provider.ts`、`src/meal-background.ts`、`src/demo-data.ts`。
+- **核心业务与存储**：`src/domain.ts`、`src/calorie-status.ts`、`src/backup.ts`、`src/storage.ts`、`src/storage-native.ts`、`src/storage-web.ts`（仅本地 dev/E2E）、`src/local-store.ts`、`src/ai-provider.ts`、`src/meal-background.ts`。
 - **界面骨架与设计系统**：`App.tsx`、`src/ui/theme.ts`、`src/ui/components.tsx`、`src/ui/motion.tsx`、`src/ui/tab-bar.tsx`、`src/ui/today.tsx`、`src/ui/trends.tsx`、`src/ui/module-history*.tsx`、`src/ui/meal-review.tsx`、`src/ui/training-form.tsx`、`src/ui/training-form-state.ts`、`src/ui/training-exercise-card.tsx`。
 - **仍较大的文件（按计划留待后续演进）**：`src/ui/meal-form.tsx`（约 1000 行，已内联拆出展示子视图，暂未动核心识别状态机）、`src/backup.ts`（留待 P2 备份 v2 时再拆）、`src/ai-provider.ts`、`server/`（仅本地开发诊断网关，保持冻结）。
 - **设计方案与历史文档**：完整审查与重构规格见 `docs/refactor-plan-google-health-v0.3.md`；旧版方案 A 约定已归档至 `docs/ui-design-a.md`。
 
 ## 4. 验证边界与待办事项
 
-- **离线与 Web 自动化验证已覆盖**：`npm run ios:check`（含 `index.ts` 导入图遍历，97 个白名单文件）、`npm run typecheck`、`npm test`（含 P0 数据可靠性/生命周期/原生 A/B 双文件存储与热量三态单测）、`npm run test:scripts`、`npm run build:web:pages`，以及移动（390px）+ 桌面（1440px）Playwright E2E 回归（涵盖首页、趋势、历史、饮食核对、训练/睡眠/体重表单、设置、多标签页与桌面布局）。
-- **尚未验证（发布前需人工/真机确认）**：
-  - Android / iOS 实体真机（深色启动、系统栏、键盘遮挡、相机/视频、减弱动效、平板横屏分屏与接近 2 MB 快照的旧包覆盖升级迁移）；
+- **离线与 Web 自动化验证已覆盖**：`npm run ios:check`（含 `index.ts` 导入图遍历，94 个白名单文件，无任何身高/体重豁免）、`npm run typecheck`、`npm test`、`npm run test:server`、`npm run test:scripts`，以及通过本地 Expo Web 运行的 Playwright UI 回归。
+- **尚未验证（需真机确认）**：
+  - Android / iOS 实体真机（深色启动、系统栏、键盘遮挡、相机/视频、减弱动效、旧包备份迁移）；
   - iOS 当前版本云端/Xcode 原生编译与安装；
-  - 真实外部 AI 服务的视觉识别准确率与线上 GitHub Pages 部署访问；
-  - 发布前决策：版本号是否分 `v0.2.0` / `v0.3.0` 发布、是否启用独立自定义域名、Android 是否切换正式 Release Keystore、以及更新 `README.md` 截图与 Release 标签引用。
+  - 真实外部 AI 服务的视觉识别准确率。
 - **P2 后续计划**：`react-native-svg` 三端验证后的体重/入睡实测折线（缺测断开、不插值）、替换式备份恢复与备份 v2（记录级 `updatedAt` 与软删墓碑）。
 - **本地无关文件**：`docs/media/brand-manual/`、`personal-timetable.html` 为用户个人未跟踪文件，严禁修改或误提交（禁止使用 `git add -A`）；`artifacts/` 为本地忽略目录。
 

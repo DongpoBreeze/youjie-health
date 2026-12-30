@@ -226,22 +226,22 @@ test('the import graph lists unregistered direct and transitive client dependenc
   await assert.rejects(inspectSource(source), /Unresolved local dependencies[\s\S]+src\/ios-policy-new-entry \(imported by index\.ts\)/);
 });
 
-test('only the demo body measurements are exempt from client text checks', async (t) => {
+test('client source rejects prefilled body measurements and other private data', async (t) => {
   const { source } = await fixture(t);
-  const demo = path.join(source, 'src/demo-data.ts');
-  const withMeasurements = await fs.readFile(demo, 'utf8') + '\nconst synthetic = { heightCm: 175, weightKg: 71.2 };\n';
-  await fs.writeFile(demo, withMeasurements);
-  await inspectSource(source);
+  const client = path.join(source, 'src/ui/me.tsx');
+  const original = await fs.readFile(client, 'utf8');
 
   const rejected = [
-    ['const apiKey = "test-only-credential";', /embedded credential in src\/demo-data\.ts/],
-    ['const key = "-----BEGIN PRIVATE KEY-----";', /private key material in src\/demo-data\.ts/],
-    ['const home = "/Users/test-fixture/health";', /developer home path in src\/demo-data\.ts/],
-    ['const value = process.env.TEST_ONLY;', /client build environment access in src\/demo-data\.ts/],
-    ['const photo = "data:image/png;base64,' + 'A'.repeat(64) + '";', /embedded personal media in src\/demo-data\.ts/],
+    ['const profile = { heightCm: 175 };', /prefilled body measurement in src\/ui\/me\.tsx/],
+    ['const profile = { weightKg: 71.2 };', /prefilled body measurement in src\/ui\/me\.tsx/],
+    ['const apiKey = "test-only-credential";', /embedded credential in src\/ui\/me\.tsx/],
+    ['const key = "-----BEGIN PRIVATE KEY-----";', /private key material in src\/ui\/me\.tsx/],
+    ['const home = "/Users/test-fixture/health";', /developer home path in src\/ui\/me\.tsx/],
+    ['const value = process.env.TEST_ONLY;', /client build environment access in src\/ui\/me\.tsx/],
+    ['const photo = "data:image/png;base64,' + 'A'.repeat(64) + '";', /embedded personal media in src\/ui\/me\.tsx/],
   ];
   for (const [fixtureText, diagnostic] of rejected) {
-    await fs.writeFile(demo, withMeasurements + fixtureText);
+    await fs.writeFile(client, `${original}\n${fixtureText}\n`);
     await assert.rejects(inspectSource(source), diagnostic);
   }
 });

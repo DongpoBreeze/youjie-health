@@ -14,8 +14,6 @@
     "ios:package": "node scripts/ios-prepare.mjs --source-only",
     "ios:unsigned": "node scripts/ios-unsigned.mjs",
     "web": "expo start --web --max-workers 2",
-    "build:web": "node scripts/build-web-pwa.mjs",
-    "build:web:pages": "node scripts/build-web-pwa.mjs --base-path /youjie-health",
     "typecheck": "tsc --noEmit",
     "test:all": "npm run typecheck && npm test && npm run test:server && npm run test:scripts",
     "test": "tsx --test tests/*.test.ts",

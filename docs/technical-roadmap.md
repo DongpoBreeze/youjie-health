@@ -6,7 +6,7 @@
 
 日常有节采用“本地优先、AI 可替换、用户掌握数据”的技术路线：
 
-- 客户端使用 Expo、React Native 和 TypeScript，同一套代码支持 Android、iOS 与 Web（含 PWA 离线缓存与 IndexedDB 本地持久化）。
+- 手机 App 使用 Expo、React Native 和 TypeScript，同时支持 Android、iOS；Web 仅用于本地开发预览与自动化测试，不对外提供在线版。
 - 原始照片、视频、健康记录、AI 输入和分析版本优先保存在本地。
 - 用户自行填写 API URL、Key、模型和推理强度；App 不绑定单一 AI 服务。
 - AI 负责识别、解释和给出每100g营养参考；本地按一般成人或用户体重预填可修改的参考食用量，确认后据此或用户填写的数量计算营养，估量不作为照片测重。

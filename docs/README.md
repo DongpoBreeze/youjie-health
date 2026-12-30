@@ -11,7 +11,7 @@
 | AI 连接与持久化 | [用户 AI 设置](user-ai-settings.md) | 用户直连、模型与自定义强度、SecureStore / IndexedDB、保存失败及凭据边界。 |
 | 实现顺序和发布条件 | [技术路线图](technical-roadmap.md) | P0～P6 依赖、接口与阶段验收。 |
 | 餐食链路的代码落点 | [P2 技术报告](p2-meal-analysis-technical-report.md) | 多图输入、请求、校验、复核、本地换算、版本和备份。 |
-| 当前视觉与审查方案 | [Google Health M3 重构与审查方案](refactor-plan-google-health-v0.3.md) | P0 数据/存储/PWA/iOS 门禁加固、Google Health M3 视觉与 840px 桌面布局规范、P2 路线。 |
+| 当前视觉与审查方案 | [Google Health M3 重构与审查方案](refactor-plan-google-health-v0.3.md) | P0 数据/存储/iOS 门禁加固、Google Health M3 移动视觉规范与 P2 路线（在线 Demo/PWA 与桌面双栏已按最新产品定位下线）。 |
 | 历史视觉参考 | [方案 A 设计约定（历史）](ui-design-a.md) | 2026-10 阶段“Daily Protocol”旧版视觉约定与参考图（已由 v0.3 方案替代）。 |
 | 构建与设备验证 | [Android 测试说明](android-testing.md) | 最新 APK 的源码边界、构建命令、签名和限定的模拟器结果。 |
 | iPhone 编译与 Windows 安装 | [iOS 测试说明](ios-testing.md) | 隔离源码、macOS 未签名 IPA 构建、用户自行签名及设备验收边界。 |

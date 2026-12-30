@@ -49,7 +49,6 @@
 !/src/appearance.ts
 !/src/backup.ts
 !/src/calorie-status.ts
-!/src/demo-data.ts
 !/src/domain.ts
 !/src/local-store.ts
 !/src/meal-analysis-draft.ts
@@ -65,7 +64,6 @@
 !/src/nutrition-schema.ts
 !/src/nutrition.ts
 !/src/profile-health.ts
-!/src/pwa-web.ts
 !/src/record-updates.ts
 !/src/sleep-time.ts
 !/src/storage-native.ts
@@ -107,7 +105,6 @@
 !/src/ui/useAiSettings.ts
 !/src/ui/useAppData.ts
 !/src/ui/useBackgroundMeals.ts
-!/src/ui/useDemoData.ts
 !/src/ui/useFormDraft.ts
 !/src/ui/weight-form.tsx
 !/src/weight-records.ts

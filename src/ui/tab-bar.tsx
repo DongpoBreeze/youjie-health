@@ -14,40 +14,27 @@ const TAB_ITEMS = {
 } as const;
 export const tabLabel = (tab: Tab) => TAB_ITEMS[tab][2];
 
-type NavigationProps = { tab: Tab; onChange: (tab: Tab) => void };
-
-export function TabBar({ tab, bottom, onChange }: NavigationProps & { bottom: number }) {
+export function TabBar({ tab, bottom, onChange }: { tab: Tab; bottom: number; onChange: (tab: Tab) => void }) {
   const styles = useThemedStyles(createStyles);
   return (
     <View style={[styles.navWrap, { bottom }]} pointerEvents="box-none">
-      <NavigationItems tab={tab} onChange={onChange} />
+      <View style={styles.nav} accessibilityRole="tablist" aria-orientation="horizontal">
+        {TABS.map((item) => (
+          <NavItem key={item} tab={item} active={tab === item} onPress={() => onChange(item)} />
+        ))}
+      </View>
     </View>
   );
 }
 
-export function NavigationRail({ tab, onChange }: NavigationProps) {
-  return <NavigationItems tab={tab} onChange={onChange} rail />;
-}
-
-function NavigationItems({ tab, onChange, rail = false }: NavigationProps & { rail?: boolean }) {
-  const styles = useThemedStyles(createStyles);
-  return (
-    <View style={rail ? styles.rail : styles.nav} accessibilityRole="tablist" aria-orientation={rail ? "vertical" : "horizontal"}>
-      {TABS.map((item) => (
-        <NavItem key={item} tab={item} active={tab === item} rail={rail} onPress={() => onChange(item)} />
-      ))}
-    </View>
-  );
-}
-
-function NavItem({ tab, active, rail, onPress }: { tab: Tab; active: boolean; rail: boolean; onPress: () => void }) {
+function NavItem({ tab, active, onPress }: { tab: Tab; active: boolean; onPress: () => void }) {
   const { color } = useTheme();
   const styles = useThemedStyles(createStyles);
   const [activeIcon, icon, label] = TAB_ITEMS[tab];
   return (
     <Pressable
       onPress={onPress}
-      style={({ pressed }) => [styles.navItem, !rail && styles.barItem, pressed && styles.itemPressed]}
+      style={({ pressed }) => [styles.navItem, pressed && styles.itemPressed]}
       accessibilityRole="tab"
       accessibilityLabel={label}
       accessibilityState={{ selected: active }}
@@ -73,15 +60,10 @@ function createStyles({ color, shadow, type }: ThemeTokens) {
         ? { backgroundColor: color.navBg, backdropFilter: "blur(12px)" }
         : { backgroundColor: color.surface, borderWidth: 1, borderColor: color.lineStrong }),
     } as ViewStyle,
-    rail: {
-      width: 96, alignSelf: "stretch", flexShrink: 0, paddingVertical: space.xl,
-      paddingHorizontal: space.sm, gap: space.sm, backgroundColor: color.surface,
-    },
     navItem: {
-      minHeight: 64, minWidth: 0, alignItems: "center", justifyContent: "center", gap: 2,
+      flex: 1, minHeight: 64, minWidth: 0, alignItems: "center", justifyContent: "center", gap: 2,
       borderRadius: radius.card,
     },
-    barItem: { flex: 1 },
     itemPressed: { backgroundColor: color.highlight },
     iconPill: {
       width: 56, maxWidth: "100%", height: 32, alignItems: "center", justifyContent: "center", borderRadius: radius.pill,

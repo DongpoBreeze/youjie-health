@@ -34,11 +34,9 @@ import { dailySleepHours, isAiSummaryCurrent, mealNutritionStatus, recordLocalDa
 import { revertBackgroundMealPlaceholderName } from "./src/meal-background";
 import { latestWeightRecord } from "./src/weight-records";
 import { formatWeight } from "./src/weight-unit";
-import { initWebPwa } from "./src/pwa-web";
 import { useAppData } from "./src/ui/useAppData";
 import { aiServiceHost, useAiSettings } from "./src/ui/useAiSettings";
 import { useBackgroundMeals } from "./src/ui/useBackgroundMeals";
-import { useDemoData } from "./src/ui/useDemoData";
 import { upsertMeal, upsertProfileWithWeight, upsertSleep, upsertTraining, upsertWeight, upsertWorkoutTemplate } from "./src/record-updates";
 import { analyzeMeal, analyzeSummary, getAiSettingsVersion, isAiConfigured } from "./src/ai";
 import { type AiSettings } from "./src/ai-provider";
@@ -51,7 +49,7 @@ import { ThemeProvider, useTheme, useThemedStyles } from "./src/ui/theme-provide
 import { PreferencesProvider, usePreferences } from "./src/ui/preferences-provider";
 import { Banner, SmallButton, useBaseStyles } from "./src/ui/components";
 import { Toast, type ToastTone } from "./src/ui/toast";
-import { NavigationRail, TABS, TabBar, tabLabel } from "./src/ui/tab-bar";
+import { TABS, TabBar, tabLabel } from "./src/ui/tab-bar";
 import { useReducedMotion } from "./src/ui/motion";
 import { AnalysisWaitTime } from "./src/ui/analysis-wait-time";
 import { Today } from "./src/ui/today";
@@ -94,7 +92,6 @@ function AppShell() {
   const styles = useThemedStyles(createStyles);
   const base = useBaseStyles();
   const { width } = useWindowDimensions();
-  const isDesktop = width >= 840;
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
   const [error, setError] = useState("");
@@ -108,9 +105,6 @@ function AppShell() {
   const [trendsDays, setTrendsDays] = useState<7 | 30>(7);
   // Archive and module history occupy the same stack slot, keeping the originating tab selected.
   const [subPage, setSubPage] = useState<"records" | Kind | null>(null);
-  useEffect(() => {
-    if (Platform.OS === "web") initWebPwa();
-  }, []);
   const setTab = useCallback((next: Tab) => {
     setSubPage(null);
     setTabState(next);
@@ -194,15 +188,10 @@ function AppShell() {
     });
   }, []);
   const isTodayHome = tab === "today" && !subPage;
-  const contentStyle = useMemo(() => {
-    const availableWidth = width - 96 - insets.left;
-    return [
-      styles.content,
-      isDesktop
-        ? { width: Math.min(availableWidth, isTodayHome ? 1080 : 880), paddingBottom: space.xxl + insets.bottom }
-        : { maxWidth: Math.min(width, isTodayHome ? 430 : 760), paddingBottom: 110 + insets.bottom },
-    ];
-  }, [width, insets.bottom, insets.left, isDesktop, isTodayHome, styles.content]);
+  const contentStyle = useMemo(() => [
+    styles.content,
+    { maxWidth: Math.min(width, isTodayHome ? 430 : 760), paddingBottom: 110 + insets.bottom },
+  ], [width, insets.bottom, isTodayHome, styles.content]);
   useEffect(
     () => () => {
       aiController.current?.abort();
@@ -317,15 +306,6 @@ function AppShell() {
     abortAllBackgroundMeals();
     dismissForm();
   }, [abortAllBackgroundMeals, dismissForm]);
-  const beforeClearDemo = useCallback(() => {
-    aiController.current?.abort();
-    resetDataContext();
-    setMessage("");
-  }, [resetDataContext]);
-  const { hasDemo, loadDemoData, clearDemoData } = useDemoData({
-    data, dataRef, commit, ready, readFailure,
-    beforeLoad: resetDataContext, beforeClear: beforeClearDemo, onError: setError, showToast,
-  });
 
   const saveMeal = async (
     draft: MealDraft,
@@ -789,8 +769,7 @@ function AppShell() {
       {Boolean(storageWarning) && (
         <Banner text={storageWarning} onClose={() => setStorageWarning("")} />
       )}
-      <View style={[styles.main, isDesktop && [styles.desktop, { paddingLeft: insets.left }]]}>
-        {isDesktop && <NavigationRail tab={tab} onChange={setTab} />}
+      <View style={styles.main}>
       <Animated.View
         testID="app-page"
         // This fade contains overlapping elevated cards and their own Reveal fades.
@@ -833,7 +812,6 @@ function AppShell() {
         <Today
           data={data}
           contentStyle={contentStyle}
-          wideLayout={isDesktop}
           onOpen={open}
           onEdit={open}
           onAi={askSummary}
@@ -846,9 +824,6 @@ function AppShell() {
           backgroundMeals={bgMealJobs}
           onRetryBackgroundMeal={retryBackgroundMeal}
           onCancelBackgroundMeal={cancelBackgroundMeal}
-          hasDemo={hasDemo}
-          onLoadDemo={loadDemoData}
-          onClearDemo={clearDemoData}
         />
       )}
       {tab === "trends" && <Trends data={data} contentStyle={contentStyle} onOpenWeight={openWeight}
@@ -880,24 +855,19 @@ function AppShell() {
           onExport={exportData}
           onMarkdown={exportMarkdown}
           onDelete={deleteAll}
-          hasDemo={hasDemo}
-          onLoadDemo={loadDemoData}
-          onClearDemo={clearDemoData}
         />
       )}
       </>}
       </Animated.View>
       </View>
-      {!isDesktop && <>
-        {Platform.OS === "web"
-          ? <View testID="app-bottom-fade" style={[styles.fade, { height: 48 + insets.bottom }]} pointerEvents="none" />
-          : <View testID="app-bottom-fade" style={[styles.fade, { height: 52 + insets.bottom }]} pointerEvents="none">
-            <View style={{ height: 12, backgroundColor: color.paper, opacity: 0.35 }} />
-            <View style={{ height: 12, backgroundColor: color.paper, opacity: 0.78 }} />
-            <View style={{ flex: 1, backgroundColor: color.paper, opacity: 1 }} />
-          </View>}
-        <TabBar tab={tab} bottom={18 + insets.bottom} onChange={setTab} />
-      </>}
+      {Platform.OS === "web"
+        ? <View testID="app-bottom-fade" style={[styles.fade, { height: 48 + insets.bottom }]} pointerEvents="none" />
+        : <View testID="app-bottom-fade" style={[styles.fade, { height: 52 + insets.bottom }]} pointerEvents="none">
+          <View style={{ height: 12, backgroundColor: color.paper, opacity: 0.35 }} />
+          <View style={{ height: 12, backgroundColor: color.paper, opacity: 0.78 }} />
+          <View style={{ flex: 1, backgroundColor: color.paper, opacity: 1 }} />
+        </View>}
+      <TabBar tab={tab} bottom={18 + insets.bottom} onChange={setTab} />
       {toast && (
         <Toast
           key={toast.id}
@@ -1034,7 +1004,6 @@ function createStyles({ color, type }: ThemeTokens) {
   // Clip the tab slide-in offset so the page never scrolls sideways mid-transition.
   root: { flex: 1, backgroundColor: color.paper, overflow: "hidden" },
   main: { flex: 1 },
-  desktop: { flexDirection: "row" },
   page: { flex: 1, minWidth: 0 },
   loading: {
     flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: color.paper, padding: space.xl,
