@@ -35,6 +35,10 @@ jobs:
 
       - run: npm ci
 
+      # The script suite includes a real local JPEG cropper backed by Chromium.
+      - name: Install the browser required by script tests
+        run: npx playwright install --with-deps chromium
+
       - name: Run offline checks
         run: |
           npm run ios:check
