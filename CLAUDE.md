@@ -1,6 +1,6 @@
 # CLAUDE.md — 日常有节 (`youjie-health`) 项目同步与协作指南
 
-> 最后同步日期：2026-12-30（本地分支 `codex/health-recording-updates`，已完成 Wave P0 与 Wave P1 实现及 Claude Code `claude-opus-5-6` / `xhigh` 两轮独立代码审查；尚未推送远端）。
+> 最后同步日期：2026-12-30（分支 `codex/health-recording-updates`，`v0.2.0 / code 10` 包含 Wave P0 + Wave P1 及两轮 Claude Code `claude-opus-5-6` / `xhigh` 独立代码审查收口）。
 
 ## 1. 项目定位与技术栈
 
@@ -22,7 +22,7 @@
 3. **生命周期与边界修复**：从 `App.tsx` 拆出 `src/ui/useBackgroundMeals.ts` 与 `src/ui/useDemoData.ts`；启动与取消路径自动还原孤立的「（AI 识别中…）」占位名；「清空示例」仅删除 `demo-` 前缀记录并按字段清理示例资料，不误删用户真实记录；补齐缺时长有氧记录的「时长未填写」展示。
 4. **PWA、iOS 门禁与发布卫生**：移除 Service Worker `install` 阶段的 `skipWaiting()`，仅在用户主动点击更新时刷新；`scripts/ios-source-policy.mjs` 新增从 `index.ts` 出发的静态 import 图可达性门禁，`src/demo-data.ts` 使用显式策略豁免并同步 `.easignore`；补齐根目录 `LICENSE`（Apache-2.0）、同步 `package.json` 版本号至 `0.2.0`、`scripts/prepare-android.ps1` 增加 `YOUJIE_UPLOAD_*` 可选外部正式签名接入钩子（未配置时带明确警告回退旧签名）；Web 端标注智谱预设受浏览器 CORS 限制仅限原生 App。
 
-### C. Wave P1 Google Health M3 界面重构与 840px 桌面布局（本地待提交）
+### C. Wave P1 Google Health M3 界面重构与 840px 桌面布局（随 `v0.2.0` 发布）
 1. **视觉与排版系统**：`src/ui/theme.ts` 切换至深松绿品牌主色（`#2F4A3F` / `#B4CDBF`）、4 级表面角色（`paper` `#F4F5F1` / `#101311`、`surface`、`sunken`、`pressed`）、高对比输入框描边、独立 `success` 与 `overTarget` 语义色、`moduleTone.weight` 正式归位；移除装饰性英文眉标与健康主读数的等宽代码字体，统一无衬线 + `tabular-nums` 排版；同步更新 `app.json` 与 Web PWA `theme-color`。
 2. **统一热量三态与共用原语**：新增 `src/calorie-status.ts` 统一判定 `within / crossing / over / no-target / unknown` + `incomplete` 标记，首页、趋势、饮食历史与本地摘要共用同一规则；`src/ui/components.tsx` 提供 `Card`、`SectionHeader`、`SegmentedControl`、`InfoDisclosure`（`ⓘ` 折叠说明）与 `RangeCalorieBar`。
 3. **页面与交互升级**：

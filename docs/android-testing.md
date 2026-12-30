@@ -1,8 +1,22 @@
 # Android phone test build
 
-Updated: 2026-10-27. This file identifies built APKs and their observed device scope. Current-source features and other verification records are indexed in [the documentation guide](README.md).
+Updated: 2026-12-30. This file identifies built APKs and their observed device scope. Current-source features and other verification records are indexed in [the documentation guide](README.md).
 
-## Latest local build (2026-10-27, 0.1.8)
+## Latest release build (2026-12-30, 0.2.0)
+
+This standalone Android Release APK combines Phase 1/2 features (per-exercise training progression, reworked trends, weight records, precise AI summary staleness, module history pages), Wave 1/2 feedback upgrades (host-remembered AI consent, auto-dismiss toast, bodyweight toggle, single AI summary deletion, `kg / 斤 / lb` weight units, quick photo + description background meal estimation, 6 built-in provider presets with zero default relay domain), Wave P0 reliability & storage hardening (edited-field LRU drafts, Web Locks multi-tab safety, timezone-cached `Intl.DateTimeFormat`, Android A/B dual-file atomic snapshot storage `src/storage-native.ts`, emergency raw snapshot recovery export), and Wave P1 Google Health M3 visual refactor (Deep Pine 4-level surfaces, unified 3-state calorie status, default-folded per-100g meal review, 840px desktop/tablet navigation rail & two-column layout, reactive reduced-motion support).
+
+- Download: [GitHub Release v0.2.0](https://github.com/DongpoBreeze/youjie-health/releases/tag/v0.2.0) (marked Latest), asset `health-compass-0.2.0-code10-arm64-v8a-x86_64.apk`, 54,328,759 bytes, with `.sha256` sidecar. Local build: [health-compass-arm64-v8a-x86_64-release-20261230-121827.apk](../artifacts/health-compass-arm64-v8a-x86_64-release-20261230-121827.apk).
+- APK SHA-256: `db69009e20334fc8ee0b04d15c8e23be40ca2c77dbc1d02addfa99ae773c3083`.
+- Package: `com.healthcompass.app`, versionName `0.2.0`, versionCode `10`, minSdk `24`, targetSdk `36`, ABIs `arm64-v8a` and `x86_64`, label “有节”. Nondebuggable, cleartext traffic disabled (`usesCleartextTraffic=false`), activity/icon background synced to `#F4F5F1`.
+- **Formal independent Release Keystore**: Gradle release build succeeded in 1m 44s. APK Signature Scheme v2 verified (`apksigner verify --verbose --print-certs`), signed by 4096-bit RSA certificate `CN=Youjie Health, OU=Release, O=DongpoBreeze, C=CN`, certificate SHA-256 `d9d66cba96ea3596fed9114256d98cb2f018ab43d393144ad75c38c382e8836d` (stored outside the repository; replaces the earlier public `debug.keystore` `fac61745...33b9c`). Because the signing identity changed, `v0.1.8` and earlier installations cannot upgrade in place; existing users must export a full ZIP backup, uninstall the old app, install `v0.2.0`, and restore the ZIP backup (then re-enter AI Key). Future releases will retain this formal release keystore for in-place upgrades.
+- Embedded Hermes bundle: `3,196,956` bytes across `1,540` APK entries. Static bundle & entry scan passed with zero matches for developer relay domains (`bblabu.ai`), `EXPO_PUBLIC_AI_GATEWAY_URL`, private key headers, developer home paths, or `.env`/keystore/backup files.
+- Offline & Web verification prior to packaging: `npm run ios:check` (99 files, including `index.ts` import-graph reachability gate), `npm run typecheck` (0 errors), `npm test` **490/490**, `npm run test:scripts` **156/156**, `npm run test:server` **80/80** (P0 baseline; `server/` unchanged in P1), `npm run build:web:pages` passed, Playwright mobile/desktop Web suites **126/126** (`P1-F`) + **62/62** (`P1-Polish`) + module suites passed, plus two independent read-only Claude Code (`claude-opus-5-6`, `xhigh`) reviews.
+- Build log: [android-release-20261230-121827.log](../artifacts/android-release-20261230-121827.log).
+
+No physical-phone installation, native camera/video capture, on-device backup/restore migration test, real external AI request, or iOS native build was performed for this package. Those remain real-device acceptance items.
+
+## Previous local build (2026-10-27, 0.1.8)
 
 This standalone APK includes the height/weight-based meal portion reference, a fresh draft session for every new training record, and the optional-field fixes for sleep, manual meal nutrients and training targets. Valid sleep endpoints now produce a duration without requiring waking minutes; supplied waking minutes are subtracted. Missing optional inputs remain absent in storage. Homepage, records, trends and summaries share the corrected behavior. Partial manual nutrients aggregate independently; partial optional training targets no longer prevent saving actual work sets.
 

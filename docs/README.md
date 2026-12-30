@@ -18,7 +18,7 @@
 | 开发和诊断工具 | [脚本说明](../scripts/README.md) | 脚本分类、专项检查、历史冻结及实验约束。 |
 | 本次维护发现 | [维护审查](maintenance-review.md) | 文件整理、代码检查、专项测试结果及后续建议。 |
 
-当前源码行为以这些规格和实现为准；带日期的测试记录只描述当时的快照、模型和设备。旧记录中的 55 / 90 秒等待、页面内存配置、手动采用参考量等属于历史阶段：当前餐食分析每阶段最多等待 180 秒，每日总结整体最多等待 180 秒；Web 配置使用独立 IndexedDB。识别页根据 AI 给出的本餐菜品份额及营养参考，在本地换算可编辑食用量。最新 Android **0.1.8 / code 9** 已于 2026-10-27 构建，并已发布为 [GitHub Release v0.1.8](https://github.com/DongpoBreeze/youjie-health/releases/tag/v0.1.8)（Latest）；包校验、选填记录回归及设备验收边界见 [Android 说明](android-testing.md)。此前的 [iOS 0.1.3 / build 1 未签名包](ios-testing.md) 保留原有范围；本轮未构建 iOS。
+当前源码行为以这些规格和实现为准；带日期的测试记录只描述当时的快照、模型和设备。旧记录中的 55 / 90 秒等待、页面内存配置、手动采用参考量等属于历史阶段：当前餐食分析每阶段最多等待 180 秒，每日总结整体最多等待 180 秒；Web 配置使用独立 IndexedDB。识别页根据 AI 给出的本餐菜品份额及营养参考，在本地换算可编辑食用量。最新 Android **0.2.0 / code 10** 已于 2026-12-30 使用正式独立 Release Keystore 构建并发布为 [GitHub Release v0.2.0](https://github.com/DongpoBreeze/youjie-health/releases/tag/v0.2.0)（Latest，旧测试版需先导 ZIP 卸载再安装）；签名信息、包校验与设备验收边界见 [Android 说明](android-testing.md)。此前的 [iOS 0.1.3 / build 1 未签名包](ios-testing.md) 保留原有范围；本轮未构建 iOS。
 
 ## 验证记录与原始证据
 
@@ -26,6 +26,7 @@
 
 | 主题 | 记录入口 | 证据与边界 |
 | --- | --- | --- |
+| Android 0.2.0 正式签名发布包（P0 + P1） | [最新 Android 发布包](android-testing.md#latest-release-build-2026-12-30-020) | 4096 位正式独立 Release Keystore 双 ABI 构建与 v2 签名、静态包安全扫描、`ios:check`（99 文件）、typecheck、客户端 490/490、脚本 156/156、Web PWA 构建与移动/桌面 Playwright 回归通过。实体手机、原生相机、真机备份迁移、真实 AI 与 iOS 未验收。 |
 | Android 0.1.8 选填记录与份量建议 | [最新 Android 测试包](android-testing.md#latest-local-build-2026-10-27-018) | Release 双 ABI、签名、56 个打包源码映射及静态数据隔离通过；类型检查、客户端 368/368、服务端 80/80、脚本 150/150；手机/桌面 Web 选填项 8/8、睡眠控件 4/4、新训练/份量建议 6/6。实体手机、原生相机与真实 AI 未验收。 |
 | Android 0.1.5 当前工作树测试包 | [本地 Android APK](android-testing.md#latest-local-build-2026-10-26-015) | 双 ABI Release、v2 签名、55 个项目源码映射、静态数据隔离、typecheck、client 345/345、server 80/80、scripts 150/150；Web 流程 18 项分轮通过，无实体手机/原生 AI 验收，未上传远程。 |
 | Android 0.1.4 优化后代码 | [最新 Android 测试包](android-testing.md#latest-integrated-build-2026-10-23-014) | 双 ABI Release、签名/源码/名称图标及个人数据隔离通过；本轮类型检查、客户端 342/342、服务端 80/80、工具 150/150；模拟器范围见构建记录，无实体手机或本轮真实 AI 验收。 |
