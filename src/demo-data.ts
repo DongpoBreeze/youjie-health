@@ -248,7 +248,7 @@ export function buildDemoAppData(anchorDate = new Date()): AppData {
       occurredAt: localIsoAt(anchorDate, -2, 19, 10),
       mealType: '晚餐',
       foodName: '朋友聚餐（烤肉 + 拌饭）',
-      note: '周末聚餐略超预算，趋势图会标红提醒',
+      note: '周末聚餐略超预算，趋势图会标注超出提醒',
       timezone,
       calories: 2180,
       protein: 120,

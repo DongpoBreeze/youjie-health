@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBackupArchive, parseBackupArchive, validateAppData } from '../src/backup';
+import { evaluateCalorieTarget } from '../src/calorie-status';
 import { buildDemoAppData, hasDemoData, hasOnlyEmptyData } from '../src/demo-data';
-import { mealNutritionStatus, sessionProgressionSummary } from '../src/domain';
+import { mealNutritionStatus, recordLocalDate, sessionProgressionSummary } from '../src/domain';
 import { formatStorageBytes } from '../src/storage-web';
 import { emptyData } from '../src/types';
 
@@ -53,4 +54,25 @@ test('formatStorageBytes formats human-readable storage sizes', () => {
   assert.equal(formatStorageBytes(1536), '1.5 KB');
   assert.equal(formatStorageBytes(2.5 * 1024 * 1024), '2.5 MB');
   assert.equal(formatStorageBytes(2.25 * 1024 * 1024 * 1024), '2.25 GB');
+});
+
+test('the demo gathering day remains over target with the 5% tolerance', () => {
+  const demo = buildDemoAppData(new Date(2026, 11, 29, 14));
+  const gathering = demo.meals.find((meal) => meal.id === 'demo-meal-2-all');
+  assert.ok(gathering);
+  assert.equal(gathering.note, '周末聚餐略超预算，趋势图会标注超出提醒');
+  const day = recordLocalDate(gathering);
+  const total = { min: 0, max: 0 };
+  for (const meal of demo.meals.filter((meal) => recordLocalDate(meal) === day)) {
+    const { calories } = mealNutritionStatus(meal);
+    assert.ok(calories);
+    total.min += calories.min;
+    total.max += calories.max;
+  }
+  assert.deepEqual(total, { min: 2180, max: 2180 });
+  assert.equal(demo.profile.calorieTarget, 1950);
+  const evaluation = evaluateCalorieTarget(total, demo.profile.calorieTarget);
+  assert.equal(evaluation.state, 'over');
+  assert.equal(evaluation.overBy, 230);
+  assert.equal(evaluation.percentLabel, '111.8%');
 });

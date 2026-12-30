@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calculateMealNutrition as calculateShared } from '../shared/nutrition.mjs';
 import { mealCalories, mealNutritionStatus } from '../src/domain';
+import { createManualNutritionAnalysis } from '../src/meal-nutrition-fields';
 import { applyBackgroundMealAnalysis, buildBackgroundMealPlaceholderName, isBackgroundPlaceholderName,
   revertBackgroundMealPlaceholderName, revertOrphanedBackgroundMealPlaceholders,
   BACKGROUND_MEAL_PENDING_SUFFIX, BACKGROUND_MEAL_PLACEHOLDER_SUFFIX } from '../src/meal-background';
@@ -56,7 +57,10 @@ test('background analysis stores raw and local estimated versions and makes meal
   assert.equal(result.updated.analyses?.[0].sourceVersion, 3);
   assert.ok(result.updated.analyses?.[1].analysis.components?.every((component) => component.userQuantity?.origin === 'estimated'));
   assert.ok(mealCalories(result.updated));
-  assert.equal(mealNutritionStatus(result.updated).hasCalories, true);
+  const status = mealNutritionStatus(result.updated);
+  assert.equal(status.hasCalories, true);
+  assert.equal(status.hasUnconfirmedSuggestedQuantity, true);
+  assert.equal(status.allSuggestedOnly, true);
 });
 
 test('background analysis preserves a food name explicitly entered by the user', () => {
@@ -65,6 +69,49 @@ test('background analysis preserves a food name explicitly entered by the user',
   assert.equal(result.updated.foodNameSource, 'user');
   assert.equal(result.autoEstimated, true);
   assert.equal(result.updated.analyses?.length, 2);
+});
+
+test('late background recognition keeps the effective confirmed version last and preserves the raw result for audit', () => {
+  const checked = createManualNutritionAnalysis(analysis(), {
+    calories: { min: 520, max: 600 }, protein: null, carbs: null, fat: null,
+  }, '已核对的午餐', createdAt);
+  const previous = { ...rawResult(), id: 'old', sourceVersion: 2 };
+  const confirmed = { ...rawResult(checked), id: 'checked', model: 'local/manual-nutrition', sourceVersion: 3 };
+  const before = meal({ foodName: checked.foodName, analyses: [previous, confirmed] });
+  const incoming = rawResult();
+  const result = applyBackgroundMealAnalysis(before, incoming, adult, 3);
+  assert.equal(result.preservedConfirmedNutrition, true);
+  assert.equal(result.autoEstimated, false);
+  assert.equal(result.estimatedCalories, null);
+  assert.equal(result.updated.nutritionRevision, 5);
+  assert.equal(result.updated.foodName, checked.foodName);
+  assert.equal(result.updated.estimateStatus, before.estimateStatus);
+  assert.equal(result.updated.estimate, before.estimate);
+  assert.equal(result.updated.analyses?.length, 3);
+  const [old, raw, latest] = result.updated.analyses!;
+  assert.equal(old, previous);
+  assert.equal(latest, confirmed);
+  assert.equal(raw.sourceVersion, 3);
+  assert.equal(raw.analysis, incoming.analysis);
+  assert.equal(raw.stageCount, incoming.stageCount);
+  assert.deepEqual(mealNutritionStatus(result.updated), mealNutritionStatus(before));
+});
+
+test('late background recognition appends audit history when the confirmed nutrition is a manual estimate', () => {
+  const estimate = { calories: 0, protein: 30, carbs: 50, fat: 11 };
+  for (const analyses of [[], [{ ...rawResult(), id: 'stale', sourceVersion: 2 }]]) {
+    const before = meal({ foodName: '手填午餐', estimateStatus: 'estimated', estimate, analyses });
+    const result = applyBackgroundMealAnalysis(before, rawResult(), adult, 3);
+    assert.equal(result.preservedConfirmedNutrition, true);
+    assert.equal(result.autoEstimated, false);
+    assert.equal(result.estimatedCalories, null);
+    assert.equal(result.updated.estimate, estimate);
+    assert.equal(result.updated.estimateStatus, 'estimated');
+    assert.equal(result.updated.analyses?.length, analyses.length + 1);
+    assert.equal(result.updated.analyses?.at(-1)?.model, 'fixture/meal-vision');
+    assert.deepEqual(mealCalories(result.updated), { min: 0, max: 0 });
+    assert.equal(mealNutritionStatus(result.updated).hasUnconfirmedSuggestedQuantity, false);
+  }
 });
 
 test('background analysis skips a result from an obsolete record revision without mutating the edited record', () => {
@@ -136,6 +183,21 @@ test('removing a canceled job from the active set reverts it while other jobs ke
   assert.equal(result.data.meals[1], active);
 });
 
+test('background analysis replaces a placeholder foodName while preserving confirmed manual nutrition', () => {
+  const placeholderWithManual = meal({
+    estimateStatus: 'estimated',
+    estimate: { calories: 520, protein: 32, carbs: 58, fat: 14 },
+  });
+  const result = applyBackgroundMealAnalysis(placeholderWithManual, rawResult(), adult, 3);
+  assert.equal(result.preservedConfirmedNutrition, true);
+  assert.equal(result.autoEstimated, false);
+  assert.equal(result.updated.foodName, '熟米饭、清蒸鸡肉');
+  assert.equal(result.updated.foodNameSource, 'analysis');
+  assert.deepEqual(result.updated.estimate, { calories: 520, protein: 32, carbs: 58, fat: 14 });
+  assert.deepEqual(mealCalories(result.updated), { min: 520, max: 520 });
+  assert.deepEqual(result.updated.analyses?.map((version) => version.model), ['fixture/meal-vision']);
+});
+
 
 test('meal form defers consent until the quick action and saves a placeholder meal through the optional callback', async () => {
   let consentConfirm: (() => void) | undefined;
@@ -150,7 +212,7 @@ test('meal form defers consent until the quick action and saves a placeholder me
     assert.equal(harness.get('View', (props) => props.testID === 'meal-quick-ai-panel').testID, 'meal-quick-ai-panel');
     assert.ok(harness.nodes().some((node) => node.type === 'Field'
       && node.props.label === '备注（可选）'
-      && node.props.placeholder === '顺手补一句更准，例如：米饭吃了一半、少油、去皮鸡腿（选填）'));
+      && node.props.placeholder === '补充菜名、烹调方式或少油去皮等信息（选填）'));
     assert.equal(harness.nodes().filter((node) => node.type === 'Field' && node.props.label === '备注（可选）').length, 1);
     assert.equal(harness.savedAndAnalyzed.length, 0);
     await harness.act(() => harness.get('Pressable', (props) => props.testID === 'meal-save-and-analyze').onPress());

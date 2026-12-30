@@ -139,16 +139,16 @@ export function WeightForm({
           <Text accessibilityRole="header" style={st.heading}>本次测量</Text>
           <View style={st.readings}>
             <View style={st.reading}>
-              <Text style={st.label}>与上次测量相比</Text>
-              <Text testID="weight-change-preview" style={st.value}>
+              <Text style={st.label}>BMI</Text>
+              <Text testID="weight-bmi-preview" style={st.value}>{health.bmi === null ? "—" : formatBmiDisplay(health.bmi)}</Text>
+            </View>
+            <View style={st.reading}>
+              <Text style={st.detail}>与上次测量相比</Text>
+              <Text testID="weight-change-preview" style={st.detail}>
                 {!validWeight || !Number.isFinite(timestamp) ? "待填写" : previous
                   ? weightUnit === "kg" ? changeLabel(kg! - previous.weightKg) : formatWeightDelta(kg! - previous.weightKg, weightUnit)
                   : "暂无上次测量"}
               </Text>
-            </View>
-            <View style={st.reading}>
-              <Text style={st.label}>BMI</Text>
-              <Text testID="weight-bmi-preview" style={st.value}>{health.bmi === null ? "—" : formatBmiDisplay(health.bmi)}</Text>
             </View>
           </View>
           <Text testID="weight-previous-measurement" style={st.detail}>
@@ -194,6 +194,7 @@ export function WeightForm({
         multiline
         disabled={disabled}
       />
+      <Text style={st.detail}>保存后按最新测量同步身体参考体重。热量目标可在「我的 → 修改目标与资料」按需调整。</Text>
     </Sheet>
   );
 }

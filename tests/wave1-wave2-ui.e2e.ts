@@ -2,6 +2,12 @@ import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { parseBackupArchive } from '../src/backup';
 import { APPEARANCE_KEY, serializeAppearance } from '../src/appearance';
+import { nutritionInput } from './helpers/meal-nutrition';
+import { adaptFrontendMealRecognition, calculateMealNutrition } from '../shared/nutrition.mjs';
+import { buildMealReviewAnalysis, createMealReviewRows } from '../src/meal-review';
+import { nutritionDataset } from '../src/nutrition';
+import { mealAnalysisSchema } from '../src/nutrition-schema';
+import type { MealRecord } from '../src/types';
 import {
   configureMockAi,
   fulfillProviderJson,
@@ -10,7 +16,7 @@ import {
   MOCK_AI_MODEL,
   openAiSettings,
 } from './helpers/mock-ai-provider';
-import { capturePortionErrors, pointRanges, portionDish, portionPng } from './helpers/meal-estimated-portion';
+import { capturePortionErrors, expectPortionTotals, pointRanges, portionDish, portionPng, restorePortionMeals } from './helpers/meal-estimated-portion';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -161,8 +167,16 @@ test('Wave 1: Weight unit 斤/lb display & input with canonical kg storage + Tra
   await trainingDialog.getByRole('button', { name: '深蹲', exact: true }).click();
   const bwToggle = trainingDialog.getByTestId('training-bodyweight-toggle-1');
   await expect(bwToggle).toBeVisible();
+  await expect(bwToggle.getByText('自重', { exact: true })).toBeVisible();
   await bwToggle.click();
-  await expect(trainingDialog.getByLabel('动作1 每组重量', { exact: true })).toHaveValue('自重');
+  const setWeight = trainingDialog.getByLabel('动作1 每组重量', { exact: true });
+  await expect(setWeight).toHaveValue('自重');
+  await expect(bwToggle.getByText('改填重量', { exact: true })).toBeVisible();
+  await expect(bwToggle).toHaveAccessibleName('动作1 自重模式');
+  await bwToggle.click();
+  await expect(bwToggle.getByText('自重', { exact: true })).toBeVisible();
+  await expect(setWeight).toBeEditable();
+  await bwToggle.click();
   await trainingDialog.getByLabel('动作1 每组次数', { exact: true }).fill('15');
   await expectNoHorizontalOverflow(page);
   await page.screenshot({ path: info.outputPath('04-training-bodyweight.png'), fullPage: true });
@@ -183,8 +197,122 @@ test('Wave 1: Weight unit 斤/lb display & input with canonical kg storage + Tra
   expect(errors).toEqual([]);
 });
 
+test('从餐食草稿打开 AI 设置并关闭后，恢复同一份照片、菜名和备注', async ({ page }) => {
+  await page.goto('/');
+  await page.getByText('记饮食', { exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const chooser = page.waitForEvent('filechooser');
+  await dialog.getByText('选择照片', { exact: true }).click();
+  await (await chooser).setFiles({ name: 'draft.png', mimeType: 'image/png', buffer: portionPng });
+  const photo = dialog.getByTestId('meal-before-photos').getByLabel('餐前照片', { exact: true });
+  await expect(photo).toBeVisible();
+  const foodName = dialog.getByLabel('食物名称', { exact: true });
+  const note = dialog.getByLabel('备注（可选）', { exact: true });
+  await foodName.fill('回跳草稿鸡肉饭');
+  await note.fill('少油，少盐');
+  await dialog.getByTestId('meal-open-ai-settings').click();
+  await expect(dialog.getByLabel('API 地址', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  await expect(dialog.getByText('记录饮食', { exact: true })).toBeVisible();
+  await expect(foodName).toHaveValue('回跳草稿鸡肉饭');
+  await expect(note).toHaveValue('少油，少盐');
+  await expect(photo).toBeVisible();
+});
+
+test('再吃一次按时间去重，只复用手填或克数已核对的营养', async ({ page }) => {
+  page.on('dialog', (dialog) => { void dialog.accept(); });
+  await page.clock.setFixedTime(new Date('2026-12-30T04:20:00Z'));
+  const records = ['午餐（AI 识别中…）', '晚餐（待识别）', ' Tofu Bowl ', '手填鸡肉', '未核对炒菜',
+    '营养未知的汤', 'tofu bowl', '紫薯', '超过五条的燕麦'].map((foodName, index): MealRecord => {
+    const at = `2026-12-${29 - index}T04:00:00.000Z`;
+    return { id: `repeat-${index}`, type: 'meal', createdAt: at, occurredAt: at, mealType: '晚餐',
+      foodName, source: 'manual', portion: `份量 ${index}`, note: `备注 ${index}`, estimateStatus: 'unknown' };
+  });
+  const manual = records[3];
+  manual.estimateStatus = 'estimated';
+  manual.estimate = { calories: 250, protein: 20, carbs: 25, fat: 8 };
+  const per100g = pointRanges();
+  for (const [meal, origin] of [[records[2], 'user'], [records[4], 'estimated'], [records[7], 'user']] as const) {
+    const components = [portionDish(meal.foodName.trim(), per100g)];
+    if (meal === records[7]) components.push(portionDish('配菜', per100g));
+    const base = mealAnalysisSchema.parse(calculateMealNutrition(
+      adaptFrontendMealRecognition({ components, uncertainty: [] }),
+      nutritionDataset, { mode: 'ai-per100g-v3', provenance: { model: MOCK_AI_MODEL, createdAt: meal.createdAt } },
+    ));
+    const rows = createMealReviewRows(base).map((row, index) => index === 0 ? { ...row, quantity: '150', quantityOrigin: origin } : row);
+    const analysis = buildMealReviewAnalysis(base, rows);
+    meal.analyses = [{ id: `${meal.id}-analysis`, sourceVersion: 1, createdAt: meal.createdAt, model: 'local/meal-review', analysis }];
+  }
+  await restorePortionMeals(page, [...records].reverse());
+  await page.getByRole('tab', { name: '今天', exact: true }).click();
+  await page.getByText('记饮食', { exact: true }).click();
+  const strip = page.getByTestId('meal-repeat-strip');
+  await expect(strip.getByRole('button')).toHaveText(['Tofu Bowl', '手填鸡肉', '未核对炒菜', '营养未知的汤', '紫薯']);
+
+  const time = page.getByLabel('发生时间（YYYY-MM-DD HH:mm）', { exact: true });
+  await expect(time).toHaveValue('2026-12-30 12:20');
+  const note = page.getByLabel('备注（可选）', { exact: true });
+  await strip.getByRole('button', { name: '再吃一次：手填鸡肉', exact: true }).click();
+  await expectPortionTotals(page, pointRanges(250, 20, 25, 8));
+  await expect(note).toHaveValue('备注 3');
+  await note.fill('本次备注');
+  await page.getByRole('dialog').getByRole('button', { name: '早餐', exact: true }).click();
+  await strip.getByRole('button', { name: '再吃一次：未核对炒菜', exact: true }).click();
+  await expectPortionTotals(page, null);
+  await expect(strip).toContainText('原记录克数尚未核对');
+  await expect(page.getByLabel('食物名称', { exact: true })).toHaveValue('未核对炒菜');
+  await expect(note).toHaveValue('本次备注');
+  await strip.getByRole('button', { name: '再吃一次：营养未知的汤', exact: true }).click();
+  await expectPortionTotals(page, null);
+  await expect(strip).toContainText('原记录没有营养值');
+  await strip.getByRole('button', { name: '再吃一次：紫薯', exact: true }).click();
+  await expectPortionTotals(page, null);
+  await expect(strip).toContainText('原记录有菜品未计入');
+
+  await strip.getByRole('button', { name: '再吃一次：Tofu Bowl', exact: true }).click();
+  await expectPortionTotals(page, pointRanges(300, 15, 30, 7.5));
+  await expect(strip).toContainText('已复用 2026-12-27 记录的营养值（参考来自 AI，克数已核对）');
+  await expect(time).toHaveValue('2026-12-30 12:20');
+  await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const archive = await exportBackup(page);
+  const repeated = archive.data.meals.find((item) => !records.some(({ id }) => item.id === id));
+  expect(repeated).toMatchObject({ foodName: 'Tofu Bowl', mealType: '早餐', portion: '份量 2', note: '本次备注',
+    occurredAt: '2026-12-30T04:20:00.000Z' });
+  expect(repeated?.estimate).toBeUndefined();
+  expect(repeated?.analyses?.at(-1)?.analysis).toMatchObject({ ...pointRanges(300, 15, 30, 7.5) });
+  expect(repeated?.analyses?.at(-1)?.analysis.advice).toContain('复用自 2026-12-27 记录（营养参考来自 AI，原记录克数已核对）');
+});
+
+test('后台识别保留已填的营养区间，并将菜品识别保存为参考', async ({ page }) => {
+  const dialogs: string[] = [];
+  page.on('dialog', (dialog) => { dialogs.push(dialog.message()); void dialog.accept(); });
+  await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route, {
+    components: [portionDish('熟米饭')], uncertainty: [],
+  }) });
+  await page.goto('/');
+  await configureMockAi(page);
+  await page.getByText('记饮食', { exact: true }).click();
+  await page.getByLabel('食物名称', { exact: true }).fill('自填营养鸡肉饭');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByText('选择照片', { exact: true }).click();
+  await (await chooser).setFiles({ name: 'manual-nutrition.png', mimeType: 'image/png', buffer: portionPng });
+  await (await nutritionInput(page, '热量 kcal')).fill('314～360');
+  await (await nutritionInput(page, '蛋白质 g')).fill('20～25');
+  await page.getByTestId('meal-save-and-analyze').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(dialogs.some((message) => message.includes('已填写的营养数据会保留，AI 识别结果将保存为参考。'))).toBe(true);
+  const toast = page.getByTestId('app-toast');
+  await expect(toast).toContainText('「自填营养鸡肉饭」已完成 AI 菜品识别，已保留你填写的营养数据。');
+  await expect(toast.getByRole('button', { name: '去查看', exact: true })).toBeVisible();
+  const archive = await exportBackup(page);
+  const meal = archive.data.meals[0];
+  expect(meal.analyses?.find((version) => version.model === MOCK_AI_MODEL)?.analysis.components?.[0].label).toBe('熟米饭');
+  expect(meal.analyses?.at(-1)?.analysis).toMatchObject({ calories: { min: 314, max: 360 }, protein: { min: 20, max: 25 } });
+});
+
 for (const mode of ['light', 'dark'] as const) {
-  test(`Wave 2 (${mode}): Snap-and-go async background meal analysis, auto-estimate credit, audit preservation, and failure retry`, async ({ page }, info) => {
+  test(`Wave 2 (${mode}): Snap-and-go background meal analysis, suggested portions, audit preservation, and failure retry`, async ({ page }, info) => {
     test.setTimeout(120_000);
     const errors = capturePortionErrors(page);
     await page.addInitScript(({ key, value }) => localStorage.setItem(key, value), {
@@ -249,7 +377,7 @@ for (const mode of ['light', 'dark'] as const) {
     await expect(page.getByTestId('meal-analyze-now')).toBeVisible();
 
     // Add 1-sentence description
-    await page.getByLabel('备注（可选）', { exact: true }).fill('米饭吃了一半，少油煎鸡胸');
+    await page.getByLabel('备注（可选）', { exact: true }).fill('蒸米饭，少油煎鸡胸');
     await expectNoHorizontalOverflow(page);
     if (mode === 'light') {
       await page.screenshot({ path: info.outputPath('06-meal-quick-snap-and-go.png'), fullPage: true });
@@ -270,11 +398,13 @@ for (const mode of ['light', 'dark'] as const) {
       await page.screenshot({ path: info.outputPath('07-today-bg-analyzing.png'), fullPage: true });
     }
 
-    // 4) Resolve mock AI -> Today auto-credits estimated calories/macros & shows toast with 去微调
+    // 4) Show estimated nutrition and prompt the user to verify their actual portions.
     allowFirstResolve?.();
     await expect(page.getByTestId('today-background-meals')).toHaveCount(0, { timeout: 15_000 });
-    await expect(page.getByTestId('app-toast')).toContainText('识别完成');
-    await expect(page.getByTestId('app-toast')).toContainText('去微调');
+    const completionToast = page.getByTestId('app-toast');
+    await expect(completionToast).toContainText('按目标建议量预填');
+    await expect(completionToast).toContainText('核对实际克数后计入达标判断');
+    await expect(completionToast.getByRole('button', { name: '去核对', exact: true })).toBeVisible();
     // Today nutrition card is no longer 未知
     await expect(page.getByTestId('today-nutrition')).not.toContainText('未知\nkcal');
     await expect(page.getByTestId('today-nutrition')).toContainText('有营养估算 1 餐');
@@ -284,7 +414,27 @@ for (const mode of ['light', 'dark'] as const) {
     await page.screenshot({ path: info.outputPath(`08-today-bg-completed-${mode}.png`), fullPage: true });
 
     // Confirm sent note reached AI
-    expect(provider.responses()[0]?.record?.data?.note).toContain('米饭吃了一半');
+    expect(provider.responses()[0]?.record?.data?.note).toContain('蒸米饭，少油煎鸡胸');
+
+    const pending = page.getByTestId('today-incomplete-meals');
+    await pending.getByRole('button', { name: /核对.*熟米饭/ }).click();
+    const review = page.getByTestId('ai-meal-review');
+    const preview = review.getByTestId('review-nutrition-preview');
+    for (const index of [1, 2]) {
+      await expect(preview).toContainText(`仍有 ${3 - index} 道建议量未核对，保存后继续待核对`);
+      const quantity = review.getByLabel(`菜品 ${index} 食用量`, { exact: true });
+      const originalGrams = await quantity.inputValue();
+      expect(Number(originalGrams)).toBeGreaterThan(0);
+      const confirm = review.getByTestId(`review-dish-${index}-confirm-quantity`);
+      await expect(confirm).toHaveAccessibleName(`确认菜品 ${index} 克数无误`);
+      await confirm.click();
+      await expect(quantity).toHaveValue(originalGrams);
+      await expect(confirm).toHaveCount(0);
+    }
+    await expect(preview).not.toContainText('建议量未核对');
+    await review.getByRole('button', { name: '确认并保存', exact: true }).click();
+    await expect(review).toHaveCount(0);
+    await expect(pending).toHaveCount(0);
 
     // 5) Failure & Retry without re-prompting consent (same host remembered!)
     const dialogsBeforeSecond = dialogs.length;
@@ -313,6 +463,7 @@ for (const mode of ['light', 'dark'] as const) {
     const localEstimate = firstMeal!.analyses?.find((a) => a.model === 'local/meal-review');
     expect(localEstimate).toBeDefined();
     expect(localEstimate!.analysis.calories?.min).toBeGreaterThan(0);
+    expect(firstMeal!.analyses?.at(-1)?.analysis.components?.map((dish) => dish.userQuantity?.origin)).toEqual(['user', 'user']);
 
     // Filter only the intentional mock HTTP 500 injected above for retry testing.
     expect(errors.filter((e) => !e.includes('status of 500'))).toEqual([]);

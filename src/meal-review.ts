@@ -1,5 +1,5 @@
 import { hasMealIdentityConflict, resolveAiHouseholdMeasure, resolveStoredNutritionReference } from '../shared/nutrition.mjs';
-import { uid } from './domain';
+import { uid, UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION } from './domain';
 import { estimateMealPortion } from './meal-portion-reference';
 import { calculateMealNutrition, nutritionDataset } from './nutrition';
 import { parseCorrectionRange } from './nutrition-correction';
@@ -210,7 +210,9 @@ export function buildMealReviewAnalysis(base: MealAnalysis, rows: MealReviewRow[
       throw new Error(`${label}没有可靠的本地份数换算，请填写克数。`);
     return component;
   });
-  const reviewed = { ...base, components, unresolved: remainingReviewIssues(base, confirmedNames),
+  const reviewed = { ...base,
+    assumptions: (base.assumptions ?? []).filter((item) => item !== UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION),
+    components, unresolved: remainingReviewIssues(base, confirmedNames),
     foodName: components.map((component) => component.label).join('、').slice(0, 500) };
   return calculateMealNutrition(reviewed, undefined, referenceCalculationMode(reviewed));
 }

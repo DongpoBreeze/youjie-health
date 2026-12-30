@@ -88,7 +88,7 @@ async function storedData(page: Page): Promise<AppData> {
   }));
 }
 
-test('同一总结请求期间其他日期增删改仍可保存，后续非依赖修改不使历史待更新', async ({ page, baseURL }) => {
+test('其他日期饮食增删改和新增次日体重后，历史 AI 总结保持已保存', async ({ page, baseURL }) => {
   test.setTimeout(120_000);
   const markdown = '仅依赖今日午餐的有效总结';
   const { provider, release, errors, externalRequests } = await prepare(page, baseURL, markdown);
@@ -125,6 +125,18 @@ test('同一总结请求期间其他日期增删改仍可保存，后续非依�
   expect(saved.sourceVersion).toBeGreaterThan(ai[0].sourceVersion);
 
   await editMeal(page, '昨日新增餐食', '昨日保存后再编辑餐食');
+  await page.clock.setFixedTime(new Date('2026-12-01T04:00:00.000Z'));
+  await page.getByRole('tab', { name: '今天', exact: true }).click();
+  await page.getByTestId('today-weight-shortcut').click();
+  const weightForm = page.getByRole('dialog');
+  await weightForm.getByLabel('测量时间（YYYY-MM-DD HH:mm）', { exact: true }).fill('2026-12-01 11:00');
+  await weightForm.getByLabel('体重（kg）', { exact: true }).fill('69.5');
+  await weightForm.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(weightForm).toHaveCount(0);
+  const afterWeight = await storedData(page);
+  expect(afterWeight.weights).toEqual([expect.objectContaining({ weightKg: 69.5, occurredAt: '2026-12-01T03:00:00.000Z' })]);
+  expect(afterWeight.profile.weightKg).toBe(69.5);
+  expect(afterWeight.summaries.filter((summary) => summary.source === 'ai')).toEqual(ai);
   await page.reload();
   await openRecords(page);
   await expect(page.getByText('昨日保存后再编辑餐食', { exact: true })).toBeVisible();

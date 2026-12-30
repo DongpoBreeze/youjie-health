@@ -2,9 +2,10 @@ import React, { useEffect, useState } from "react";
 import { AppState, Platform, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { AppData, NutrientRange } from "../types";
-import { isAiSummaryCurrent, localDate, mealNutritionStatus, summaryMarkdown, todayFocusMessage, trainingAdvice, type MealNutrient, type MealNutritionStatus } from "../domain";
+import { dailySleepHours, isAiSummaryCurrent, localDate, mealNutritionStatus, sumConfirmedMealMinCalories, summaryMarkdown, todayFocusMessage, trainingAdvice, type MealNutrient, type MealNutritionStatus } from "../domain";
 import { hasOnlyEmptyData } from "../demo-data";
 import { evaluateCalorieTarget } from "../calorie-status";
+import { calculateProteinReference } from "../profile-health";
 import { latestWeightRecord } from "../weight-records";
 import { formatWeight } from "../weight-unit";
 import { Card, InfoDisclosure, MarkdownText, RangeCalorieBar, SectionHeader, SegmentedControl, SummaryVersions, useBaseStyles } from "./components";
@@ -140,7 +141,8 @@ export function Today({
   const trainings = data.trainings.filter((record) => recordDate(record) === date);
   const sleeps = data.sleeps.filter((record) => recordDate(record) === date);
   const weights = data.weights ?? [];
-  const todayWeight = latestWeightRecord(weights.filter((record) => recordDate(record) === date));
+  const todayWeights = weights.filter((record) => recordDate(record) === date);
+  const todayWeight = latestWeightRecord(todayWeights);
   const displayedWeight = todayWeight ?? latestWeightRecord(weights);
   const weightValue = displayedWeight ? formatWeight(displayedWeight.weightKg, weightUnit) : "记一次体重";
   const weightDate = displayedWeight ? recordDate(displayedWeight) : undefined;
@@ -149,7 +151,8 @@ export function Today({
     ? `${weightAction}，${todayWeight ? "今日体重" : "最近体重"} ${weightValue}，${weightDate}`
     : weightAction;
   const count = meals.length + trainings.length + sleeps.length;
-  const hasSummaryRecords = count > 0 || data.weights?.some((record) => recordDate(record) === date);
+  const recordCount = count + todayWeights.length;
+  const hasSummaryRecords = recordCount > 0;
   const days = new Set([
     ...data.meals.map(recordDate),
     ...data.trainings.map(recordDate),
@@ -157,6 +160,10 @@ export function Today({
     ...weights.map(recordDate),
   ]).size;
   const nutrition = meals.map(mealNutritionStatus);
+  const knownCalorieMeals = nutrition.filter((status) => status.hasCalories);
+  const suggestedMeals = nutrition.filter((status) => status.hasUnconfirmedSuggestedQuantity);
+  const unconfirmedOnly = knownCalorieMeals.length > 0 && knownCalorieMeals.every((status) => status.allSuggestedOnly);
+  const hasSuggestedOnly = suggestedMeals.length > 0;
   const nutrients = {
     calories: nutrientSummary(nutrition, "calories"),
     protein: nutrientSummary(nutrition, "protein"),
@@ -169,13 +176,12 @@ export function Today({
   const failedBgMeals = meals.filter((record) => backgroundMeals[record.id]?.status === "error");
   const analyzingMealIds = new Set(analyzingMeals.map((record) => record.id));
   const pendingMeals = meals.map((record, index) => ({ record, status: nutrition[index] }))
-    .filter(({ record, status }) => !analyzingMealIds.has(record.id)
-      && (status.isIncomplete || (["calories", "protein", "carbs", "fat"] as const).some((nutrient) => status[nutrient] === null)))
+    .filter(({ record, status }) => status.hasUnconfirmedSuggestedQuantity || (!analyzingMealIds.has(record.id)
+      && (status.isIncomplete || (["calories", "protein", "carbs", "fat"] as const).some((nutrient) => status[nutrient] === null))))
     .sort((a, b) => Date.parse(b.record.occurredAt) - Date.parse(a.record.occurredAt));
+  const mealToConfirm = pendingMeals.find(({ status }) => status.hasUnconfirmedSuggestedQuantity)?.record;
   const insufficientMeals = pendingMeals.length;
   const calories = nutrients.calories.total;
-  const summary = data.summaries.find((record) => record.date === date && record.source !== "ai")?.markdown
-    ?? summaryMarkdown(data, date);
   const aiSummaries = data.summaries.filter((record) => record.date === date && record.source === "ai");
   const hasCurrentAiSummary = aiSummaries.some((record) => record.status !== "stale" && isAiSummaryCurrent(record, data));
   const preview = todayFocusMessage(data, date);
@@ -197,20 +203,25 @@ export function Today({
       ? "有氧 " + cardio.reduce((sum, record) => sum + record.durationMinutes!, 0) + " 分钟"
       : "有氧 · 待补时长";
   const knownSleeps = sleeps.map(sleepHours).filter((value): value is number => value !== null);
-  const sleepValue = knownSleeps.length ? knownSleeps.reduce((sum, value) => sum + value, 0).toFixed(1) : "—";
+  const sleepTotal = dailySleepHours(sleeps);
+  const sleepValue = sleepTotal?.toFixed(1) ?? "—";
   const sleepNote = !sleeps.length ? "暂无睡眠"
     : knownSleeps.length < sleeps.length ? (sleeps.length - knownSleeps.length) + " 段时长未知"
     : "按记录时间估算 · 非设备测量";
-  const quality = [...sleeps].sort((a, b) => Date.parse(b.wokeAt) - Date.parse(a.wokeAt)).find((record) => record.quality)?.quality;
+  const recentSleeps = [...sleeps].sort((a, b) => Date.parse(b.wokeAt) - Date.parse(a.wokeAt));
+  const quality = recentSleeps.find((record) => record.quality)?.quality;
   const latestTraining = [...trainings].sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt))[0];
   const latestTrainingAdvice = latestTraining
     ? latestTraining.mode === "cardio" && latestTraining.durationMinutes === undefined
       ? "本次活动时长未完整填写，可补充后再回顾。"
-      : trainingAdvice(latestTraining, data.trainings)
+      : trainingAdvice(latestTraining, data.trainings, sleepTotal)
     : null;
   const calorieSubtotal = nutrients.calories.missingMeals > 0 || incompleteMeals > 0;
   const target = data.profile.calorieTarget ?? null;
-  const calorieTarget = evaluateCalorieTarget(calories, target, calorieSubtotal);
+  const calorieTarget = evaluateCalorieTarget(calories, target, calorieSubtotal, {
+    unconfirmedOnly, hasSuggestedOnly, confirmedMinCalories: sumConfirmedMealMinCalories(nutrition),
+  });
+  const proteinReference = calculateProteinReference(data.profile);
   const { state: targetState, target: validTarget, midpoint, deltaLabel, percentLabel } = calorieTarget;
   const calorieLabel = midpoint === null ? null : String(Math.round(midpoint));
   const targetTone = targetState === "over" ? { text: color.overTarget, tint: color.overTargetTint }
@@ -342,9 +353,16 @@ export function Today({
         <View style={st.status}>
           <Text style={st.small}>有营养估算 {knownMeals} 餐</Text>
           <Text style={st.small}>·</Text>
-          <Text style={st.small}>信息不足 {insufficientMeals} 餐</Text>
+          <Text style={st.small}>{hasSuggestedOnly ? "待核对或补充" : "信息不足"} {insufficientMeals} 餐</Text>
         </View>
-        {meals.length ? (
+        {mealToConfirm && (
+          <PressScale accessibilityRole="button" accessibilityLabel={`核对${mealToConfirm.foodName}的食用量`} onPress={() => onCompleteMeal(mealToConfirm.id)}
+            style={[st.suggestedNotice, { backgroundColor: color.mealTint }]}>
+            <Text style={[st.small, st.flex, { color: color.mealText }]}>含按目标建议量预填 · 核对克数后判定达标</Text>
+            <Ionicons name="chevron-forward" size={14} color={color.mealText} />
+          </PressScale>
+        )}
+        {meals.length || proteinReference ? (
           <View style={st.macros}>
             {([["protein", "蛋白质"], ["carbs", "碳水"], ["fat", "脂肪"]] as const).map(([nutrient, label]) => {
               const { total: value, missingMeals } = nutrients[nutrient];
@@ -359,6 +377,7 @@ export function Today({
                   </View>
                   {value && <Text style={st.small}>{missingMeals || incompleteMeals ? "已知小计" : "已有估算"}</Text>}
                   {missingMeals > 0 && <Text style={st.small}>{missingMeals} 餐未知</Text>}
+                  {nutrient === "protein" && proteinReference && <Text style={st.proteinReference}>参考 {proteinReference.minG}–{proteinReference.maxG} g</Text>}
                 </View>
               );
             })}
@@ -377,13 +396,14 @@ export function Today({
           </Text>
           {incompleteMeals > 0 && <Text style={st.small}>缺少数量或有效营养参考的菜品未计入。</Text>}
           {knownMeals < meals.length && <Text style={st.small}>仅汇总已有估算，未估算的餐食保持未知。</Text>}
+          {proteinReference && <Text style={st.small}>{proteinReference.note}</Text>}
         </InfoDisclosure>
       </Card>
     </Reveal>
   );
 
   const pending = (analyzingMeals.length > 0 || failedBgMeals.length > 0 || pendingMeals.length > 0) && (
-    <Reveal index={5} onceKey="today-pending" style={st.column}>
+    <Reveal index={3} onceKey="today-pending" style={st.column}>
       {(analyzingMeals.length > 0 || failedBgMeals.length > 0) && <Card testID="today-background-meals">
         <SectionHeader title={analyzingMeals.length > 0 ? "后台识别队列" : "后台识别待重试"} />
         {analyzingMeals.map((record) => (
@@ -391,7 +411,7 @@ export function Today({
             <View style={[st.bgDot, { backgroundColor: color.meal }]} />
             <View style={st.pendingCopy}>
               <Text style={st.pendingName} numberOfLines={1}>{record.foodName}</Text>
-              <Text style={st.pendingNote}>{record.mealType} · {timeLabel(record.occurredAt)} · AI 识别中，完成后自动估算入账</Text>
+              <Text style={st.pendingNote}>{record.mealType} · {timeLabel(record.occurredAt)} · AI 识别中，完成后按建议量预填待核对</Text>
             </View>
             {onCancelBackgroundMeal && <Pressable
               testID={"today-meal-cancel-" + record.id}
@@ -428,15 +448,17 @@ export function Today({
       </Card>}
       {pendingMeals.length > 0 && <Card testID="today-incomplete-meals">
         <SectionHeader title="待完善的餐食" />
-        {pendingMeals.slice(0, 3).map(({ record, status }) => (
-          <PressScale key={record.id} testID={"today-incomplete-meal-" + record.id} accessibilityRole="button" accessibilityLabel={"补录" + record.foodName + "食用量"} onPress={() => onCompleteMeal(record.id)} style={st.pendingMeal}>
+        {pendingMeals.slice(0, 3).map(({ record, status }) => {
+          const suggested = status.hasUnconfirmedSuggestedQuantity;
+          return <PressScale key={record.id} testID={"today-incomplete-meal-" + record.id} accessibilityRole="button" accessibilityLabel={(suggested ? "核对" : "补录") + record.foodName + "食用量"} onPress={() => onCompleteMeal(record.id)} style={st.pendingMeal}>
             <View style={st.pendingCopy}>
               <Text style={st.pendingName} numberOfLines={1}>{record.foodName}</Text>
-              <Text style={st.pendingNote} numberOfLines={2}>{record.mealType} · {timeLabel(record.occurredAt)} · {status.missingLabels.length ? status.missingLabels.join("、") + "未计入" : "营养信息待补充"}</Text>
+              <Text style={st.pendingNote} numberOfLines={2}>{record.mealType} · {timeLabel(record.occurredAt)}{suggested ? "" : ` · ${status.missingLabels.length ? status.missingLabels.join("、") + "未计入" : "营养信息待补充"}`}</Text>
+              {suggested && <Text style={st.pendingNote}>按目标建议量预填 · 待核对克数</Text>}
             </View>
-            <Text style={st.pendingAction}>去补录食用量 ›</Text>
-          </PressScale>
-        ))}
+            <Text style={st.pendingAction}>{suggested ? "去核对克数 ›" : "去补录食用量 ›"}</Text>
+          </PressScale>;
+        })}
         {pendingMeals.length > 3 && <PressScale testID="today-incomplete-more" accessibilityRole="button" onPress={() => onModuleHistory("meal")} style={st.pendingMore}>
           <Text style={st.linkText}>还有 {pendingMeals.length - 3} 餐 · 查看饮食历史 ›</Text>
         </PressScale>}
@@ -445,7 +467,7 @@ export function Today({
   );
 
   const metrics = (
-    <Reveal index={3} onceKey="today-metrics" style={st.metrics}>
+    <Reveal index={4} onceKey="today-metrics" style={st.metrics}>
       <MetricCard kind="training" value={String(trainings.length)} unit="次" note={trainingNote}
         accessibilityLabel={`查看训练历史，今日训练 ${trainings.length} 次`} onPress={() => onModuleHistory("training")} />
       <MetricCard kind="sleep" value={sleepValue} unit={knownSleeps.length ? "h" : undefined}
@@ -458,7 +480,7 @@ export function Today({
   );
 
   const details = (
-    <Reveal index={4} onceKey="today-details">
+    <Reveal index={5} onceKey="today-details">
       <Card testID="today-training-sleep-detail">
         <View testID="today-training-detail">
           <SectionHeader title="最近训练与建议" tone="training" />
@@ -501,7 +523,7 @@ export function Today({
           <Ionicons name={showLocal ? "chevron-up" : "document-text-outline"} size={14} color={color.inkSoft} />
           <Text style={st.linkText}>{showLocal ? "收起摘要" : "查看完整摘要"}</Text>
         </Pressable>
-        {showLocal && <MarkdownText value={summary} />}
+        {showLocal && <MarkdownText value={summaryMarkdown(data, date, { includeFocus: false })} />}
         <SummaryVersions summaries={aiSummaries} onDelete={onDeleteSummary} />
         <PressScale accessibilityRole="button" accessibilityLabel="请求 AI 综合分析" style={st.ai} onPress={onAi}>
           <Ionicons name="sparkles" size={16} color={color.onPrimary} />
@@ -521,10 +543,7 @@ export function Today({
             <Ionicons name="chevron-forward" size={14} color={color.primary} />
           </PressScale>
         } />
-        <View style={st.countRow} accessible accessibilityLabel={"今日已记 " + count + " 条记录，饮食 " + meals.length + " 餐，训练 " + trainings.length + " 次，睡眠 " + sleeps.length + " 段"}>
-          <Text testID="today-count" style={st.countNumber}>{count}</Text>
-          <Text style={st.small}>条记录 · 活跃 {activeHours} 小时</Text>
-        </View>
+        <Text style={st.rhythmActivity}>活跃 {activeHours} 小时</Text>
         <RhythmMatrix marks={filteredMarks} now={now} compact selectedHour={selectedHour} onSelectHour={selectHour} />
         <View style={st.filters}>
           <SegmentedControl<Filter> value={filter} onChange={selectFilter} role="radio"
@@ -579,7 +598,7 @@ export function Today({
             <Text style={st.greeting}>{greeting(nowDate.getHours())}</Text>
             <Text style={st.daysPill}>已记 {days} 天</Text>
           </View>
-          <Text style={st.headSub}>{count ? `今天已记 ${count} 条记录` : "从一餐、一次训练或一段睡眠开始。"}</Text>
+          <Text style={st.headSub}>今天已记 <Text testID="today-count">{recordCount}</Text> 条记录</Text>
         </View>
         <PressScale accessibilityRole="button" accessibilityLabel="打开我的资料" onPress={onProfile} style={st.avatar} scaleTo={0.9}>
           <Ionicons name="person-outline" size={20} color={color.onPrimaryContainer} />
@@ -607,9 +626,9 @@ export function Today({
           {nutritionCard}
           {actions}
           {demo}
+          {pending}
           {metrics}
           {details}
-          {pending}
           {timeline}
           {summaryCard}
         </>
@@ -653,11 +672,13 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   targetChip: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.xs, paddingHorizontal: space.sm, paddingVertical: space.xs, borderRadius: radius.pill },
   targetText: { ...type.small, ...type.numeric, fontWeight: "700" },
   status: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xs, marginTop: space.sm },
+  suggestedNotice: { flexDirection: "row", alignItems: "center", gap: space.xs, marginTop: space.sm, paddingHorizontal: space.sm, minHeight: 44, borderRadius: radius.inner },
   macros: { flexDirection: "row", gap: space.sm, marginTop: space.md },
   macro: { flex: 1, minWidth: 0, alignItems: "center", backgroundColor: color.sunken, padding: space.sm, gap: 2, borderRadius: radius.inner },
   macroLabel: { ...type.small, fontWeight: "700" },
   macroValueRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "center", columnGap: 2, maxWidth: "100%" },
   macroValue: { ...type.heading, ...type.numeric, flexShrink: 1 },
+  proteinReference: { ...type.small, textAlign: "center" },
   macroEmpty: { flexDirection: "row", alignItems: "center", gap: space.sm, marginTop: space.md, padding: space.md, borderRadius: radius.inner, backgroundColor: color.sunken },
   metrics: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
   metricSlot: { flexGrow: 1, flexBasis: "30%", minWidth: 88 },
@@ -694,14 +715,13 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   ai: { minHeight: 48, borderRadius: radius.pill, backgroundColor: color.primary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, marginTop: space.xs },
   aiText: { ...type.label, color: color.onPrimary },
   aiNote: { ...type.small, textAlign: "center", marginTop: space.sm },
-  countRow: { flexDirection: "row", alignItems: "baseline", gap: space.xs, marginTop: space.xs },
-  countNumber: { ...type.title, ...type.numeric },
+  rhythmActivity: { ...type.small, marginTop: space.xs },
   filters: { marginTop: space.md },
   swatch: { width: 8, height: 8, borderRadius: 3 },
   divider: { height: 1, backgroundColor: color.line, marginTop: space.md },
   selbar: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", marginTop: space.md, padding: space.sm, borderRadius: radius.input, backgroundColor: color.sunken },
   selText: { ...type.small },
-  selStrong: { color: color.ink, fontWeight: "800", ...type.numeric },
+  selStrong: { color: color.ink, fontWeight: "700", ...type.numeric },
   row: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.sm, minHeight: 44 },
   rowLine: { borderTopWidth: 1, borderTopColor: color.line },
   rowHit: { backgroundColor: color.highlight, marginHorizontal: -space.sm, paddingHorizontal: space.sm, borderRadius: radius.input, borderTopColor: "transparent" },

@@ -44,7 +44,7 @@ export const lightColor = {
   mealText: "#956118",
   mealTint: "#FBEFD9",
   mealBorder: "#F2DDB5",
-  training: "#2F8475",
+  training: "#1F6F62",
   trainingText: "#347567",
   trainingTint: "#E3F1EE",
   sleep: "#4854B8",
@@ -63,7 +63,7 @@ export const lightColor = {
   highlight: "rgba(0,0,0,0.035)",
   onInk: lightBrand.onPrimary,
   onMeal: "#1A1408",
-  onTraining: "#030906",
+  onTraining: "#FFFFFF",
   onSleep: "#FFFFFF",
   onWeight: "#FFFFFF",
   video: "#000000",
@@ -131,21 +131,21 @@ export const radius = { input: 12, inner: 16, block: 16, card: 24, pill: 999 };
 
 const numeric: TextStyle = { fontVariant: ["tabular-nums"] };
 function createType(color: ThemeColors) {
-  const display: TextStyle = { fontSize: 28, lineHeight: 34, fontWeight: "800", color: color.ink, letterSpacing: -0.4 };
+  const display: TextStyle = { fontSize: 28, lineHeight: 34, fontWeight: "600", color: color.ink, letterSpacing: -0.4 };
   const body: TextStyle = { fontSize: 14, lineHeight: 21, color: color.ink };
   const small: TextStyle = { fontSize: 12, lineHeight: 18, color: color.inkSoft };
   return {
-    hero: { fontSize: 40, lineHeight: 46, fontWeight: "800", color: color.ink, ...numeric } as TextStyle,
+    hero: { fontSize: 40, lineHeight: 46, fontWeight: "600", color: color.ink, ...numeric } as TextStyle,
     display,
-    title: { fontSize: 22, lineHeight: 28, fontWeight: "800", color: color.ink } as TextStyle,
-    heading: { fontSize: 16, lineHeight: 22, fontWeight: "800", color: color.ink } as TextStyle,
+    title: { fontSize: 22, lineHeight: 28, fontWeight: "600", color: color.ink } as TextStyle,
+    heading: { fontSize: 16, lineHeight: 22, fontWeight: "600", color: color.ink } as TextStyle,
     body,
     label: { fontSize: 14, lineHeight: 20, fontWeight: "700", color: color.ink } as TextStyle,
     small,
     axis: { fontSize: 11, lineHeight: 14, color: color.inkFaint, ...numeric } as TextStyle,
     bodySoft: { ...body, color: color.inkSoft },
     reading: { ...display, ...numeric },
-    cap: { ...small, fontWeight: "800", letterSpacing: 1.2, color: color.inkFaint } as TextStyle,
+    cap: { ...small, fontWeight: "600", letterSpacing: 1.2, color: color.inkFaint } as TextStyle,
     mono: numeric,
     numeric,
   };

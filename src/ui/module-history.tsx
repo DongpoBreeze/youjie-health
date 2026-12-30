@@ -107,7 +107,7 @@ export function ModuleHistory({ data, contentStyle, initialKind, backLabel, onBa
     sleep: sortHistory(data.sleeps.filter((record) => inHistoryRange(record, range, today))),
   }), [data.meals, data.trainings, data.sleeps, range, today]);
   const counts = { meal: data.meals.length, training: data.trainings.length, sleep: data.sleeps.length };
-  const nutritionStats = useMemo(() => mealHistoryStats(ranged.meal), [ranged.meal]);
+  const nutritionStats = useMemo(() => mealHistoryStats(ranged.meal, { excludeDate: range === 'all' ? undefined : today }), [ranged.meal, range, today]);
   const actions = useMemo(() => trainingActionOptions(ranged.training), [ranged.training]);
 
   // A removed action or a new date window must not strand the list behind an invisible chip.

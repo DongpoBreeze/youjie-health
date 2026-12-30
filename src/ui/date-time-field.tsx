@@ -125,7 +125,7 @@ function TimeColumn({
               pressed && styles.pressed,
             ]}
           >
-            <Text style={[styles.optionText, option === value && { color: tone.onHue, fontWeight: "800" }]}>
+            <Text style={[styles.optionText, option === value && { color: tone.onHue, fontWeight: "700" }]}>
               {pad(option)}
             </Text>
           </Pressable>
@@ -290,7 +290,7 @@ export function DateTimeField({
                                 pressed && styles.pressed,
                               ]}
                             >
-                              <Text style={[styles.dayText, selected && { color: toneColors.onHue, fontWeight: "800" }]}>{day}</Text>
+                              <Text style={[styles.dayText, selected && { color: toneColors.onHue, fontWeight: "700" }]}>{day}</Text>
                             </Pressable>
                           </View>
                         );

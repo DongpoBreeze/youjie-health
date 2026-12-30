@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calculateMealNutrition } from '../shared/nutrition.mjs';
 import { createBackupArchive, parseBackupArchive } from '../src/backup';
-import { localDate, mealCalories, summaryMarkdown } from '../src/domain';
+import { localDate, mealCalories, mealNutritionStatus, summaryMarkdown } from '../src/domain';
+import { buildMealReviewAnalysis, createMealReviewRows, updateMealReviewRow } from '../src/meal-review';
+import { createMealAnalysisDraft, prepareMealAnalysisForSave, restoreMealFormDraft } from '../src/meal-analysis-draft';
 import {
-  createManualNutritionAnalysis, emptyMealNutritionFields, equalMealNutritionRanges, exactNutritionEstimate,
+  checkMealNutritionReusable, createManualNutritionAnalysis, emptyMealNutritionFields, equalMealNutritionRanges, exactNutritionEstimate,
   nutritionFieldsFromAnalysis, nutritionFieldsFromMeal, parseMealNutritionFields, type MealNutritionFields,
+  UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION,
 } from '../src/meal-nutrition-fields';
 import { mealAnalysisSchema } from '../src/nutrition-schema';
 import { emptyData, type AnalysisVersion, type MealAnalysis, type MealRecord, type NutrientRanges } from '../src/types';
@@ -43,6 +46,95 @@ function meal(changes: Partial<MealRecord> = {}): MealRecord {
   return { id: 'meal', type: 'meal', createdAt: now, occurredAt: now, mealType: '午餐', foodName: '鸡肉烩菜',
     portion: '', note: '', source: 'photo', estimateStatus: 'unknown', revision: 1, ...changes };
 }
+
+function analysisWithQuantityOrigin(origin: 'manual-legacy' | 'estimated' | 'user'): MealAnalysis {
+  const analysis = aiAnalysis();
+  return { ...analysis, components: analysis.components!.map((component) => ({
+    ...component,
+    userQuantity: { ...component.userQuantity!, ...(origin === 'manual-legacy' ? {} : { origin }) },
+  })) };
+}
+
+test('nutrition reuse requires known, complete and explicitly verified provenance', () => {
+  const analysed = (analysis: MealAnalysis) => meal({ analyses: [version('current', analysis)] });
+  const verified = analysisWithQuantityOrigin('user');
+  const suggested = analysisWithQuantityOrigin('estimated');
+  assert.deepEqual(checkMealNutritionReusable(meal()), { ok: false, origin: 'none', reason: 'empty' });
+  assert.deepEqual(checkMealNutritionReusable({ ...analysed(verified), revision: 2 }), { ok: false, origin: 'none', reason: 'empty' });
+  assert.deepEqual(checkMealNutritionReusable(analysed({
+    ...suggested, nutritionSource: { ...suggested.nutritionSource!, coverage: 'incomplete' },
+  })), { ok: false, origin: 'none', reason: 'incomplete' });
+  assert.deepEqual(checkMealNutritionReusable(analysed({
+    ...verified, status: 'estimated', coverage: { ...verified.coverage!, counted: 0 },
+  })), { ok: false, origin: 'none', reason: 'incomplete' });
+  assert.deepEqual(checkMealNutritionReusable(analysed(suggested)), { ok: false, origin: 'none', reason: 'unconfirmed' });
+  assert.deepEqual(checkMealNutritionReusable(analysed({ ...verified, nutritionSource: undefined, components: undefined })),
+    { ok: false, origin: 'none', reason: 'unverified-ai' });
+  const mixedOrigins = { ...verified, components: [...verified.components!, ...analysisWithQuantityOrigin('manual-legacy').components!] };
+  assert.deepEqual(checkMealNutritionReusable(analysed(mixedOrigins)), { ok: true, origin: 'ai-verified' });
+  assert.deepEqual(checkMealNutritionReusable(analysed(analysisWithQuantityOrigin('manual-legacy'))), { ok: true, origin: 'ai-verified' });
+  assert.deepEqual(checkMealNutritionReusable(analysed(verified)), { ok: true, origin: 'ai-verified' });
+  assert.deepEqual(checkMealNutritionReusable(analysed(createManualNutritionAnalysis(undefined, manualRanges, '凉菜', now))), { ok: true, origin: 'manual' });
+  assert.deepEqual(checkMealNutritionReusable(meal({ estimateStatus: 'estimated', estimate: exactNutritionEstimate(parseMealNutritionFields(fields)) })),
+    { ok: true, origin: 'manual' });
+});
+
+test('AI-verified reuse records its source in the saved analysis even for exact values and after another reuse', () => {
+  const initialDraft = createMealAnalysisDraft();
+  assert.deepEqual(restoreMealFormDraft({ analysisDraft: initialDraft }).analysisDraft, initialDraft);
+  const reusedFrom = { date: '2026-10-19', origin: 'ai-verified' as const };
+  const draft = { ...initialDraft, reusedFrom };
+  assert.deepEqual(restoreMealFormDraft({ analysisDraft: draft }).analysisDraft, draft);
+  assert.throws(() => restoreMealFormDraft({ analysisDraft: { ...draft, reusedFrom: { ...reusedFrom, origin: 'none' } } }), /草稿校验失败/);
+  for (const totals of [fields, { ...fields, calories: '600～700' }]) {
+    const saved = prepareMealAnalysisForSave(draft, { ...totals, foodName: '重复午餐' });
+    assert.equal(saved.estimate, undefined);
+    assert.equal(saved.result?.model, 'local/manual-nutrition');
+    assert.equal(saved.result?.analysis.advice, '复用自 2026-10-19 记录（营养参考来自 AI，原记录克数已核对），仅汇总已填写项目。');
+    assert.deepEqual(saved.result?.analysis.calories, parseMealNutritionFields(totals)?.calories);
+    const record = meal({ analyses: [version('reuse', saved.result!.analysis)] });
+    assert.deepEqual(checkMealNutritionReusable(record), { ok: true, origin: 'ai-verified' });
+    const repeated = prepareMealAnalysisForSave({ ...draft, reusedFrom: { date: '2026-10-20', origin: 'ai-verified' } },
+      { ...nutritionFieldsFromMeal(record), foodName: record.foodName });
+    assert.match(repeated.result!.analysis.advice, /复用自 2026-10-20 记录（营养参考来自 AI/);
+  }
+  const manual = { ...draft, reusedFrom: { date: reusedFrom.date, origin: 'manual' as const } };
+  assert.deepEqual(prepareMealAnalysisForSave(manual, { ...fields, foodName: '复用手填' }).estimate, exactNutritionEstimate(parseMealNutritionFields(fields)));
+  assert.equal(prepareMealAnalysisForSave(manual, { ...fields, calories: '600～700', foodName: '复用手填区间' }).result?.analysis.advice,
+    '复用自 2026-10-19 手动记录，仅汇总已填写项目。');
+});
+
+test('macro-only edits preserve the suggested calorie marker across saves until calories change or clear', () => {
+  const marker = UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION;
+  const suggested = { ...analysisWithQuantityOrigin('estimated'), assumptions: ['原参考', marker, marker] };
+  const initial = meal({ analyses: [version('auto-estimated', suggested)] });
+  const edit = (record: MealRecord, patch: Partial<MealNutritionFields>) => {
+    const saved = prepareMealAnalysisForSave(createMealAnalysisDraft(record),
+      { ...nutritionFieldsFromMeal(record), ...patch, foodName: record.foodName }, record);
+    assert.equal(saved.estimate, undefined);
+    assert.equal(saved.result?.model, 'local/manual-nutrition');
+    return meal({ analyses: [version('override', saved.result!.analysis)] });
+  };
+  const first = edit(initial, { protein: '30', calories: `  ${nutritionFieldsFromMeal(initial).calories}  ` });
+  const second = edit(first, { fat: '0' });
+  for (const record of [first, second]) {
+    assert.deepEqual(record.analyses?.at(-1)?.analysis.assumptions, ['原参考', marker]);
+    assert.equal(mealNutritionStatus(record).hasUnconfirmedSuggestedQuantity, true);
+    assert.equal(mealNutritionStatus(record).allSuggestedOnly, true);
+    assert.deepEqual(checkMealNutritionReusable(record), { ok: false, origin: 'none', reason: 'unconfirmed' });
+  }
+  for (const calories of ['350', '']) {
+    const changed = edit(second, { calories });
+    assert.deepEqual(changed.analyses?.at(-1)?.analysis.assumptions, ['原参考']);
+    assert.equal(mealNutritionStatus(changed).hasUnconfirmedSuggestedQuantity, false);
+    assert.equal(mealNutritionStatus(changed).allSuggestedOnly, false);
+  }
+  const noMarker = meal({ analyses: [version('estimated-dishes', { ...suggested, assumptions: ['原参考'] })] });
+  assert.deepEqual(edit(noMarker, { protein: '30' }).analyses?.at(-1)?.analysis.assumptions, ['原参考', marker]);
+  const maxAssumptions = Array.from({ length: 80 }, (_, index) => `参考 ${index}`);
+  const full = meal({ analyses: [version('full-assumptions', { ...suggested, assumptions: maxAssumptions })] });
+  assert.deepEqual(edit(full, { protein: '30' }).analyses?.at(-1)?.analysis.assumptions, [...maxAssumptions.slice(0, 79), marker]);
+});
 
 test('empty totals remain unknown while explicit zeros and complete decimal ranges are retained', () => {
   assert.equal(parseMealNutritionFields(emptyMealNutritionFields()), null);
@@ -238,4 +330,32 @@ test('range equality compares numeric bounds, and exact estimates never collapse
   assert.equal(exactNutritionEstimate(manualRanges), undefined);
   assert.equal(exactNutritionEstimate(null), undefined);
   assert.equal(exactNutritionEstimate({ ...ranges, fat: null }), undefined);
+});
+
+test('legacy userQuantity without origin is accepted as ai-verified for reuse', () => {
+  const legacyQuantified = meal({ analyses: [version('ai-legacy', aiAnalysis(true))] });
+  assert.deepEqual(checkMealNutritionReusable(legacyQuantified), { ok: true, origin: 'ai-verified' });
+});
+
+test('confirming all dish quantities strips the suggested-calories marker so subsequent macro edits stay confirmed', () => {
+  const suggestedBase = aiAnalysis(true);
+  suggestedBase.components![0].userQuantity = { amount: 250, unit: 'g', origin: 'estimated' };
+  suggestedBase.status = 'approximate';
+  const proteinOnly = createManualNutritionAnalysis(suggestedBase, {
+    calories: suggestedBase.calories, protein: { min: 30, max: 30 },
+    carbs: suggestedBase.carbs, fat: suggestedBase.fat,
+  }, suggestedBase.foodName, now, { preserveSuggestedCalories: true });
+  assert.equal(mealNutritionStatus(meal({ analyses: [version('manual', proteinOnly)] })).hasUnconfirmedSuggestedQuantity, true);
+
+  const rows = createMealReviewRows(proteinOnly).map((row) => updateMealReviewRow(row, { quantity: row.quantity }));
+  const confirmed = buildMealReviewAnalysis(proteinOnly, rows);
+  assert.equal(confirmed.assumptions.includes(UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION), false);
+  const savedAfterConfirm = meal({ analyses: [version('confirmed', confirmed)] });
+  assert.equal(mealNutritionStatus(savedAfterConfirm).hasUnconfirmedSuggestedQuantity, false);
+
+  const draft = createMealAnalysisDraft(savedAfterConfirm);
+  const editProteinFields = { ...nutritionFieldsFromAnalysis(confirmed), protein: '35', foodName: confirmed.foodName };
+  const prepared = prepareMealAnalysisForSave(draft, editProteinFields, savedAfterConfirm);
+  const afterProteinEdit = meal({ analyses: [version('confirmed', confirmed), version('manual2', prepared.result!.analysis)] });
+  assert.equal(mealNutritionStatus(afterProteinEdit).hasUnconfirmedSuggestedQuantity, false);
 });

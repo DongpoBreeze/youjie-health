@@ -5,6 +5,7 @@ import {
   previousExercisePerformance,
   recordLocalDate,
   sleepStats,
+  sumConfirmedMealMinCalories,
   trainingExercises,
   type MealNutrient,
 } from '../domain';
@@ -92,23 +93,20 @@ export function historyMealNutrition(meal: MealRecord) {
     hasCalories: nutrients.calories !== null,
     hasAnyNutrient: NUTRIENTS.some((key) => nutrients[key] !== null),
     missingNutrients,
-    needsAttention: status.isIncomplete || status.needsPortionInput || missingNutrients.length > 0,
+    needsAttention: status.hasUnconfirmedSuggestedQuantity || status.isIncomplete || status.needsPortionInput || missingNutrients.length > 0,
   };
 }
 
 /** Each nutrient uses only dates containing a valid value for that nutrient. */
-export function mealHistoryStats(meals: readonly MealRecord[]) {
+export function mealHistoryStats(meals: readonly MealRecord[], { excludeDate }: { excludeDate?: string } = {}) {
   const dates = new Set<string>();
   const nutrientDays = Object.fromEntries(NUTRIENTS.map((key) => [key, new Map<string, NutrientRange>()])) as Record<MealNutrient, Map<string, NutrientRange>>;
+  const datedNutrition = meals.map((meal) => ({ date: historyRecordDate(meal), nutrition: historyMealNutrition(meal) }));
   let incompleteMeals = 0;
-  let caloriesIncomplete = false;
-  for (const meal of meals) {
-    const date = historyRecordDate(meal);
-    const nutrition = historyMealNutrition(meal);
+  for (const { date, nutrition } of datedNutrition) {
     if (nutrition.needsAttention) incompleteMeals++;
     if (!date) continue;
     dates.add(date);
-    if (!nutrition.hasCalories || nutrition.isIncomplete) caloriesIncomplete = true;
     for (const key of NUTRIENTS) {
       const value = nutrition[key];
       if (!value) continue;
@@ -116,12 +114,25 @@ export function mealHistoryStats(meals: readonly MealRecord[]) {
       nutrientDays[key].set(date, { min: total.min + value.min, max: total.max + value.max });
     }
   }
+  const excludesToday = new Set<MealNutrient>();
   const averages = Object.fromEntries(NUTRIENTS.map((key) => {
-    const values = [...nutrientDays[key].values()];
+    const days = [...nutrientDays[key]];
+    const completed = excludeDate === undefined ? [] : days.filter(([date]) => date !== excludeDate);
+    if (completed.length > 0) excludesToday.add(key);
+    const values = (excludesToday.has(key) ? completed : days).map(([, value]) => value);
     const total = values.reduce((sum, value) => ({ min: sum.min + value.min, max: sum.max + value.max }), { min: 0, max: 0 });
     return [key, { days: values.length, range: values.length ? { min: total.min / values.length, max: total.max / values.length } : null }];
   })) as Record<MealNutrient, { days: number; range: NutrientRange | null }>;
-  return { days: dates.size, meals: meals.length, incompleteMeals, caloriesIncomplete, averages };
+  const calorieMeals = datedNutrition.filter(({ date }) => date && (!excludesToday.has('calories') || date !== excludeDate));
+  const knownCalorieMeals = calorieMeals.filter(({ nutrition }) => nutrition.hasCalories);
+  const confirmedTotal = sumConfirmedMealMinCalories(knownCalorieMeals.map(({ nutrition }) => nutrition));
+  return {
+    days: dates.size, meals: meals.length, incompleteMeals, averages, excludesToday,
+    caloriesIncomplete: calorieMeals.some(({ nutrition }) => !nutrition.hasCalories || nutrition.isIncomplete),
+    unconfirmedOnly: knownCalorieMeals.length > 0 && knownCalorieMeals.every(({ nutrition }) => nutrition.allSuggestedOnly),
+    hasSuggestedOnly: calorieMeals.some(({ nutrition }) => nutrition.hasUnconfirmedSuggestedQuantity),
+    confirmedMinCalories: confirmedTotal === null ? null : confirmedTotal / averages.calories.days,
+  };
 }
 
 export function mealHistoryPhotoUris(meal: MealRecord) {

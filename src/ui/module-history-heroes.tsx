@@ -29,7 +29,11 @@ export function MealHistoryHero({ stats, calorieTarget }: { stats: ReturnType<ty
   const { color } = useTheme();
   const st = useThemedStyles(createStyles);
   const calories = stats.averages.calories;
-  const evaluation = evaluateCalorieTarget(calories.range, calorieTarget ?? null, stats.caloriesIncomplete);
+  const excludesToday = stats.excludesToday.has('calories');
+  const evaluation = evaluateCalorieTarget(calories.range, calorieTarget ?? null, stats.caloriesIncomplete, {
+    unconfirmedOnly: stats.unconfirmedOnly, hasSuggestedOnly: stats.hasSuggestedOnly,
+    confirmedMinCalories: stats.confirmedMinCalories,
+  });
   const { midpoint: mean, target, remaining } = evaluation;
   const deltaLabel = !evaluation.incomplete && remaining !== null && mean !== target
     ? remaining === 0 ? '日均接近目标' : `日均低于目标 ${remaining} kcal`
@@ -40,7 +44,7 @@ export function MealHistoryHero({ stats, calorieTarget }: { stats: ReturnType<ty
     <SectionHeader tone="meal" title="营养概览" subtitle={`${stats.days} 天 · ${stats.meals} 餐`} />
     <View style={st.mainReading}>
       <View style={st.readingBody}>
-        <Text style={st.readingLabel}>日均已记录热量</Text>
+        <Text style={st.readingLabel}>{excludesToday ? '已完结日均（不含今日）' : '日均已记录热量'}</Text>
         <Text testID="history-meal-average-calories" style={[st.reading, { color: color.mealText }]}>
           {mean === null ? '—' : historyNumber(mean, 0)}<Text style={st.readingUnit}> kcal</Text>
         </Text>
@@ -52,8 +56,8 @@ export function MealHistoryHero({ stats, calorieTarget }: { stats: ReturnType<ty
       </View>
       <View style={[st.countBox, { backgroundColor: color.mealTint }]}>
         <Text testID="history-meal-valid-days" style={[st.countNumber, { color: color.mealText }]}>{calories.days}<Text style={st.countUnit}> 天</Text></Text>
-        <Text style={st.countLabel}>有有效热量</Text>
-        <Text style={st.countDetail}>{stats.incompleteMeals} 餐营养待补全</Text>
+        <Text style={st.countLabel}>计入热量日均</Text>
+        <Text style={st.countDetail}>{stats.incompleteMeals} 餐待核对或补全</Text>
       </View>
     </View>
     <View style={st.targetSection}>
@@ -65,17 +69,20 @@ export function MealHistoryHero({ stats, calorieTarget }: { stats: ReturnType<ty
       </View>
       <RangeCalorieBar evaluation={{ ...evaluation, deltaLabel }} testID="history-meal-target-bar" />
       {deltaLabel && <Text style={[st.metricLabel, { color: targetColor }]}>{deltaLabel}</Text>}
+      {stats.hasSuggestedOnly && <Text style={st.metricLabel}>含按目标建议量预填 · 待核对克数</Text>}
       {evaluation.state === 'unknown' && <Text style={st.metricLabel}>暂无可对比的热量数据</Text>}
     </View>
     <View style={st.metrics}>
       {macros.map(([key, label]) => {
         const average = stats.averages[key];
         return <Metric key={key} testID={`history-meal-average-${key}`} label={`日均${label}`}
-          value={average.range ? nutritionRangeLabel(average.range, key) : '—'} unit="g" detail={`${average.days} 天有值`} />;
+          value={average.range ? nutritionRangeLabel(average.range, key) : '—'} unit="g"
+          detail={`${average.days} 天有值${stats.excludesToday.has(key) ? ' · 不含今日' : ''}`} />;
       })}
     </View>
     <InfoDisclosure label="口径说明" testID="history-meal-method">
-      <Text style={st.footnote}>各项日均只计算有该项数值的日期，缺项时统计已知小计。热量占比按日均区间的中点计算。区间跨过目标为可能超出，下界超过目标才计为超标。</Text>
+      <Text style={st.footnote}>各项日均只计算有值日期。近 7 天和近 30 天优先汇总已完结日期，仅今日有值时计入今日。缺项时统计已知小计。</Text>
+      <Text style={st.footnote}>热量占比取日均区间中点。超标以区间下界高于目标 5% 以上为准，含未核对建议量时暂缓判定。</Text>
     </InfoDisclosure>
   </Card>;
 }

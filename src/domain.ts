@@ -1,4 +1,4 @@
-import type { AppData, DailySummary, MealRecord, NutrientRange, NutrientRanges, SleepRecord, TrainingExercise, TrainingRecord, WeightRecord } from './types';
+import type { AppData, DailySummary, MealAnalysis, MealRecord, NutrientRange, NutrientRanges, SleepRecord, TrainingExercise, TrainingRecord, WeightRecord } from './types';
 import { evaluateCalorieTarget } from './calorie-status';
 import { latestWeightRecord, syncProfileWeight } from './weight-records';
 
@@ -42,6 +42,28 @@ export function sleepStats(record: Pick<SleepRecord, 'fellAsleepAt' | 'wokeAt' |
   // Missing optional waking time does not invalidate the entered sleep interval.
   // Keep the raw null in storage; subtract waking minutes only when supplied.
   return { intervalMinutes, asleepMinutes: intervalMinutes - (awake ?? 0) };
+}
+
+function validSleepStats(record: SleepRecord): ReturnType<typeof sleepStats> | null {
+  try {
+    const stats = sleepStats(record);
+    return Number.isFinite(stats.asleepMinutes) ? stats : null;
+  } catch {
+    return null;
+  }
+}
+
+export function dailySleepHours(sleeps: readonly SleepRecord[]): number | null {
+  let minutes: number | null = null;
+  for (const record of sleeps) {
+    const stats = validSleepStats(record);
+    if (stats) minutes = (minutes ?? 0) + stats.asleepMinutes;
+  }
+  return minutes === null ? null : minutes / 60;
+}
+
+function sleepsOnDate(sleeps: readonly SleepRecord[], date: string): SleepRecord[] {
+  return sleeps.filter((record) => Number.isFinite(Date.parse(record.wokeAt)) && recordLocalDate(record) === date);
 }
 
 const minutesInDay = 1440;
@@ -278,22 +300,36 @@ function progressionSummary(record: TrainingRecord, history: TrainingRecord[], l
   return { headline, items };
 }
 
-export function sessionProgressionSummary(record: TrainingRecord, history: TrainingRecord[]): { headline: string; items: ExerciseAdviceResult[] } {
-  return progressionSummary(record, history);
+function trainingRecoveryHint(items: ExerciseAdviceResult[], recentSleepHours?: number | null): string | null {
+  if (recentSleepHours == null || recentSleepHours < 0 || recentSleepHours >= 6 || !Number.isFinite(recentSleepHours)) return null;
+  return items.some(({ status }) => status === 'increase-weight' || status === 'increase-reps')
+    ? '本次睡眠不足 6 小时，下次训练可先维持当前重量并观察恢复状态。'
+    : null;
 }
 
-export function trainingAdvice(record: TrainingRecord, history: TrainingRecord[]): string {
+export function sessionProgressionSummary(
+  record: TrainingRecord, history: TrainingRecord[], recentSleepHours?: number | null,
+): { headline: string; items: ExerciseAdviceResult[] } {
+  const { headline, items } = progressionSummary(record, history);
+  const recovery = trainingRecoveryHint(items, recentSleepHours);
+  return { headline: recovery ? `${headline} ${recovery}` : headline, items };
+}
+
+export function trainingAdvice(record: TrainingRecord, history: TrainingRecord[], recentSleepHours?: number | null): string {
   const { headline, items } = progressionSummary(record, history, !record.exercises?.length);
   const text = (item: ExerciseAdviceResult) => [item.message, item.nextHint, item.previousSummary].filter(Boolean).join(' ');
   if (!items.length) return headline;
-  if (items.length === 1) return text(items[0]);
-  return [headline, ...items.map((item) => `${item.exerciseName}：${text(item)}`)].join(' ');
+  const advice = items.length === 1 ? text(items[0]) : [headline, ...items.map((item) => `${item.exerciseName}：${text(item)}`)].join(' ');
+  const recovery = trainingRecoveryHint(items, recentSleepHours);
+  return recovery ? `${advice} ${recovery}` : advice;
 }
 
 export type MealNutrient = keyof NutrientRanges;
 export type MealNutritionStatus = Record<MealNutrient, NutrientRange | null> & {
   hasCalories: boolean;
   hasAnyNutrient: boolean;
+  hasUnconfirmedSuggestedQuantity: boolean;
+  allSuggestedOnly: boolean;
   isIncomplete: boolean;
   missingLabels: string[];
   countedDishes: number;
@@ -302,6 +338,18 @@ export type MealNutritionStatus = Record<MealNutrient, NutrientRange | null> & {
 };
 
 const quantityNutritionMethods = new Set(['user-quantity-v2', 'ai-per100g-v3', 'reference-quantity-v1']);
+export const UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION = '热量仍沿用按目标建议量预填，尚未核对实际克数。';
+
+export function isQuantityBasedMealAnalysis(analysis?: MealAnalysis): boolean {
+  return quantityNutritionMethods.has(analysis?.nutritionSource?.method ?? '');
+}
+
+export function hasSuggestedMealCalories(analysis?: MealAnalysis): boolean {
+  return (analysis?.nutritionSource?.method === 'manual-total-v1'
+    && (analysis.assumptions?.includes(UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION) ?? false))
+    || (isQuantityBasedMealAnalysis(analysis)
+      && (analysis?.components?.some(({ userQuantity }) => userQuantity?.origin === 'estimated') ?? false));
+}
 
 /** Only the latest analysis of the saved revision can contribute to today's totals. */
 export function mealNutritionStatus(meal: MealRecord): MealNutritionStatus {
@@ -310,13 +358,17 @@ export function mealNutritionStatus(meal: MealRecord): MealNutritionStatus {
   const coverage = analysis?.coverage;
   const components = analysis?.components?.length ?? 0;
   const totalDishes = coverage?.total ?? components;
-  const quantityBased = quantityNutritionMethods.has(analysis?.nutritionSource?.method ?? '');
+  const quantityBased = isQuantityBasedMealAnalysis(analysis);
   const countedDishes = coverage?.counted ?? (analysis?.status === 'estimated' && !quantityBased ? totalDishes : 0);
   const missingQuantity = coverage?.missingQuantityLabels ?? [];
   const unknownNutrition = coverage?.unknownNutritionLabels ?? [];
   const analysisIsCountable = analysis?.status === 'estimated'
     || (analysis?.status === 'approximate' && countedDishes > 0);
   const estimate = meal.estimateStatus === 'estimated' ? meal.estimate : undefined;
+  const quantities = quantityBased && !estimate
+    ? analysis?.components?.flatMap(({ userQuantity }) => userQuantity ? [userQuantity] : []) ?? []
+    : [];
+  const hasEstimatedQuantity = quantities.some(({ origin }) => origin === 'estimated');
   const range = (nutrient: MealNutrient): NutrientRange | null => {
     if (estimate) {
       const value = estimate[nutrient];
@@ -325,6 +377,8 @@ export function mealNutritionStatus(meal: MealRecord): MealNutritionStatus {
     return analysisIsCountable ? analysis?.[nutrient] ?? null : null;
   };
   const calories = range('calories');
+  const preservedSuggestedCalories = !estimate && calories !== null && analysis?.nutritionSource?.method === 'manual-total-v1'
+    && hasSuggestedMealCalories(analysis);
   const protein = range('protein');
   const carbs = range('carbs');
   const fat = range('fat');
@@ -332,6 +386,8 @@ export function mealNutritionStatus(meal: MealRecord): MealNutritionStatus {
     calories, protein, carbs, fat,
     hasCalories: calories !== null,
     hasAnyNutrient: [calories, protein, carbs, fat].some((value) => value !== null),
+    hasUnconfirmedSuggestedQuantity: preservedSuggestedCalories || hasEstimatedQuantity,
+    allSuggestedOnly: preservedSuggestedCalories || (hasEstimatedQuantity && quantities.every(({ origin }) => origin === 'estimated')),
     isIncomplete: quantityBased && (analysis?.nutritionSource?.coverage === 'incomplete' || missingQuantity.length > 0 || unknownNutrition.length > 0),
     missingLabels: quantityBased ? [...new Set([...missingQuantity, ...unknownNutrition])] : [],
     countedDishes,
@@ -348,41 +404,68 @@ export function mealCalories(meal: MealRecord): NutrientRange | null {
   return mealNutrientRange(meal, 'calories');
 }
 
+function sumMealNutrient(nutrition: MealNutritionStatus[], nutrient: MealNutrient): NutrientRange | null {
+  return nutrition.reduce<NutrientRange | null>((total, status) => {
+    const range = status[nutrient];
+    if (!range) return total;
+    return { min: (total?.min ?? 0) + range.min, max: (total?.max ?? 0) + range.max };
+  }, null);
+}
+
+export function sumConfirmedMealMinCalories(nutrition: readonly MealNutritionStatus[]): number | null {
+  let total: number | null = null;
+  for (const status of nutrition) {
+    if (status.hasCalories && status.calories && !status.hasUnconfirmedSuggestedQuantity) {
+      total = (total ?? 0) + status.calories.min;
+    }
+  }
+  return total;
+}
+
+function evaluateDailyMealCalories(nutrition: MealNutritionStatus[], target: number | null) {
+  const known = nutrition.filter((status) => status.hasCalories);
+  const confirmedMinCalories = sumConfirmedMealMinCalories(nutrition);
+  const unconfirmedOnly = known.length > 0 && known.every((status) => status.allSuggestedOnly);
+  const calorieStatus = evaluateCalorieTarget(
+    sumMealNutrient(nutrition, 'calories'), target, known.length < nutrition.length || nutrition.some((status) => status.isIncomplete),
+    { unconfirmedOnly, hasSuggestedOnly: !unconfirmedOnly && known.some((status) => status.hasUnconfirmedSuggestedQuantity), confirmedMinCalories },
+  );
+  return { calorieStatus, confirmedMinCalories, knownMeals: known.length };
+}
+
 export function todayFocusMessage(data: AppData, date = localDate()): string {
   const training = data.trainings.filter((record) => recordLocalDate(record) === date);
   if (training.some((record) => record.pain === 'yes')) return '训练时有疼痛，暂停增加负荷，先评估不适原因。';
-  const sleep = data.sleeps.filter((record) => recordLocalDate(record) === date);
+  const hours = dailySleepHours(sleepsOnDate(data.sleeps, date));
   const nutrition = data.meals.filter((record) => recordLocalDate(record) === date).map(mealNutritionStatus);
-  if (!training.length && !sleep.length && !nutrition.length) {
+  if (!training.length && hours === null && !nutrition.length) {
     const weightOnly = data.weights?.some((record) => recordLocalDate(record) === date);
     return `今天暂无${weightOnly ? '饮食、训练或睡眠' : ''}记录，可从一餐、一次训练或一段睡眠开始。`;
   }
-  if (nutrition.length && nutrition.every((status) => !status.hasAnyNutrient)) {
+  const unconfirmedMeals = nutrition.filter((status) => status.hasUnconfirmedSuggestedQuantity).length;
+  if (!unconfirmedMeals && nutrition.length && nutrition.every((status) => !status.hasAnyNutrient)) {
     return '补充本餐食用量或确认识别结果，即可实时查看今日热量与三大营养素。';
   }
-  const known = nutrition.map((status) => status.calories).filter((range) => range !== null);
   const partial = nutrition.filter((status) => status.isIncomplete);
-  const range = known.length ? {
-    min: known.reduce((sum, value) => sum + value.min, 0),
-    max: known.reduce((sum, value) => sum + value.max, 0),
-  } : null;
-  const target = data.profile.calorieTarget ?? null;
-  const calorieStatus = evaluateCalorieTarget(range, target, partial.length > 0 || known.length < nutrition.length);
+  const { calorieStatus, confirmedMinCalories, knownMeals } = evaluateDailyMealCalories(nutrition, data.profile.calorieTarget ?? null);
+  const { range, target } = calorieStatus;
   let calorieFocus: string | undefined;
   if (calorieStatus.state === 'over' && range && target !== null) {
     const overage = range.min === range.max
       ? (calorieStatus.overBy === 0 ? '已略微超出目标（不足 1 kcal）' : `已超出目标约 ${calorieStatus.overBy} kcal`)
       : calorieStatus.deltaLabel;
-    calorieFocus = `今日已知热量${overage}，下一餐可适当控制份量。`;
-    if (range.min - target > target / 10) return calorieFocus;
+    const statusLabel = calorieStatus.hasSuggestedOnly ? `今日${calorieStatus.deltaLabel}` : `今日已知热量${overage}`;
+    calorieFocus = `${statusLabel}，下一餐可适当控制份量。`;
+    if (confirmedMinCalories !== null && confirmedMinCalories - target > target / 10) return calorieFocus;
   }
-  const latestSleep = sleep.reduce<SleepRecord | undefined>((latest, record) =>
-    !latest || Date.parse(record.wokeAt) > Date.parse(latest.wokeAt) ? record : latest, undefined);
-  if (latestSleep) {
-    const hours = sleepStats(latestSleep).asleepMinutes / 60;
-    if (hours < 6) return `本次估算睡眠偏短（${hours.toFixed(1)} 小时），今晚尽量提前安排休息。`;
+  if (hours !== null && hours < 6) return `本次估算睡眠偏短（${hours.toFixed(1)} 小时），今晚尽量提前安排休息。`;
+  if (unconfirmedMeals) {
+    return `有 ${unconfirmedMeals} 餐目前按目标建议量预填，核对实际克数后热量与达标判断会更准确。`;
   }
-  if (nutrition.length && !sleep.length) return '补充睡眠记录，回顾休息是否充足。';
+  if (knownMeals >= 2 && !calorieStatus.incomplete && range && target !== null && range.max < Math.min(900, target * 0.45)) {
+    return '今日已记录热量偏低，请确认是否漏记餐食或摄入过少。';
+  }
+  if (nutrition.length && hours === null) return '补充睡眠记录，回顾休息是否充足。';
   if (partial.length) {
     const reason = partial.every((status) => status.countedDishes > 0 && status.needsPortionInput)
       ? '尚未填写食用量' : '尚未填写食用量或缺少有效营养参考';
@@ -391,19 +474,42 @@ export function todayFocusMessage(data: AppData, date = localDate()): string {
   return calorieFocus ?? '根据身体感受安排饮食、活动与休息。';
 }
 
-export function summaryMarkdown(data: AppData, date = localDate()): string {
+export function summaryMarkdown(data: AppData, date = localDate(), { includeFocus = true }: { includeFocus?: boolean } = {}): string {
   const meals = data.meals.filter((r) => recordLocalDate(r) === date);
   const training = data.trainings.filter((r) => recordLocalDate(r) === date);
-  const sleep = data.sleeps.filter((r) => recordLocalDate(r) === date);
+  const sleep = sleepsOnDate(data.sleeps, date);
+  const recentSleepHours = dailySleepHours(sleep);
+  const sleepLines = sleep.flatMap((record) => {
+    const stats = validSleepStats(record);
+    if (!stats) return [];
+    return [[`- 时间区间 ${(stats.intervalMinutes / 60).toFixed(1)} 小时`, `估算睡眠 ${(stats.asleepMinutes / 60).toFixed(1)} 小时`,
+      ...(record.awakeMinutes === null ? [] : [`清醒 ${record.awakeMinutes} 分钟`]),
+      ...(record.quality === undefined ? [] : [`主观质量 ${record.quality}/5`]),
+      ...(record.note ? [`备注：${record.note}`] : [])].join('；')];
+  });
   const weight = latestWeightRecord((data.weights ?? []).filter((r) => recordLocalDate(r) === date));
   const nutrition = meals.map(mealNutritionStatus);
-  const known = nutrition.map((status) => status.calories).filter((v) => v !== null);
-  const partial = nutrition.filter((status) => status.isIncomplete);
-  const min = known.reduce((sum, r) => sum + r.min, 0);
-  const max = known.reduce((sum, r) => sum + r.max, 0);
+  const { calorieStatus, knownMeals } = evaluateDailyMealCalories(nutrition, data.profile.calorieTarget ?? null);
+  const missingCalories = nutrition.length - knownMeals;
+  const partialMeals = nutrition.filter((status) => status.isIncomplete).length;
+  const unconfirmedMeals = nutrition.filter((status) => status.hasUnconfirmedSuggestedQuantity).length;
+  const calories = calorieStatus.range;
+  const macros = ([['protein', '蛋白质'], ['carbs', '碳水'], ['fat', '脂肪']] as const).flatMap(([nutrient, label]) => {
+    const range = sumMealNutrient(nutrition, nutrient);
+    return range ? [`${label} ${Number(range.min.toFixed(1))}～${Number(range.max.toFixed(1))} g`] : [];
+  });
+  const mealSummary = [
+    `${meals.length} 餐`,
+    calories ? `已填写菜品小计 ${Math.floor(calories.min)}～${Math.ceil(calories.max)} kcal` : '热量未记录',
+    ...macros,
+  ].join('，');
   const lines = [
     `# ${date} 健康摘要`, '', '## 饮食',
-    meals.length ? `${meals.length} 餐，${known.length ? `已填写菜品小计 ${Math.floor(min)}～${Math.ceil(max)} kcal` : '热量未记录'}。${meals.length > known.length ? ` ${meals.length - known.length} 餐未记录热量或可计算的食用量。` : ''}${partial.length ? ` ${partial.length} 餐数据不完整，有菜品缺少实际食用数量或有效营养参考。` : ''}` : '未记录',
+    meals.length ? [
+      `${mealSummary}${unconfirmedMeals ? `（含 ${unconfirmedMeals} 餐按目标建议量预填、尚未核对克数）` : ''}。`,
+      ...(missingCalories ? [`${missingCalories} 餐未记录热量或可计算的食用量。`] : []),
+      ...(partialMeals ? [`${partialMeals} 餐数据不完整，有菜品缺少实际食用数量或有效营养参考。`] : []),
+    ].join(' ') : '未记录',
     ...meals.map((r, index) => {
       const { missingLabels: missing } = nutrition[index];
       return [`- ${r.mealType}：${r.foodName}${r.portion ? ` ${r.portion}` : ''}`,
@@ -418,18 +524,11 @@ export function summaryMarkdown(data: AppData, date = localDate()): string {
       ...(r.controlled === 'unknown' ? [] : [`动作可控：${r.controlled === 'yes' ? '是' : '否'}`]),
       ...(r.rir === 'unknown' ? [] : [`最少剩余次数：${r.rir}`]),
       ...(r.note ? [`备注：${r.note}`] : []),
-    ].join('；') + `\n  训练参考：${trainingAdvice(r, data.trainings)}`) : ['未记录']),
+    ].join('；') + `\n  训练参考：${trainingAdvice(r, data.trainings, recentSleepHours)}`) : ['未记录']),
     '', '## 睡眠',
-    ...(sleep.length ? sleep.map((r) => {
-      const s = sleepStats(r);
-      return [`- 时间区间 ${(s.intervalMinutes / 60).toFixed(1)} 小时`, `估算睡眠 ${(s.asleepMinutes / 60).toFixed(1)} 小时`,
-        ...(r.awakeMinutes === null ? [] : [`清醒 ${r.awakeMinutes} 分钟`]),
-        ...(r.quality === undefined ? [] : [`主观质量 ${r.quality}/5`]),
-        ...(r.note ? [`备注：${r.note}`] : [])].join('；');
-    }) : ['未记录']),
+    ...(sleepLines.length ? sleepLines : ['未记录']),
     ...(weight ? ['', '## 体重', `体重：${weight.weightKg} kg`] : []),
-    '', '## 今日关注',
-    todayFocusMessage(data, date),
+    ...(includeFocus ? ['', '## 今日关注', todayFocusMessage(data, date)] : []),
     '', '来源：本地记录与规则整理。',
   ];
   return lines.join('\n');
@@ -461,14 +560,13 @@ export function summaryInputSnapshot(data: AppData, date: string): NonNullable<D
 }
 
 const byKey = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
-const normalizedProfile = (profile: AppData['profile']) =>
-  JSON.stringify(Object.fromEntries(Object.entries(profile).sort(([a], [b]) => byKey(a, b))));
+const summaryProfileFields = ['goal', 'calorieTarget', 'calorieTargetSource', 'heightCm', 'sex', 'ageYears'] as const;
 
 export function isAiSummaryCurrent(summary: DailySummary, data: AppData): boolean {
   const input = summary.inputSnapshot;
   if (!input) return summary.sourceVersion === data.sourceVersion;
   const current = summaryInputSnapshot(data, summary.date);
-  if (input.date !== current.date || normalizedProfile(input.profile) !== normalizedProfile(current.profile)
+  if (input.date !== current.date || summaryProfileFields.some((field) => input.profile[field] !== current.profile[field])
     || input.recordVersions.length !== current.recordVersions.length) return false;
   const sortVersions = (versions: typeof input.recordVersions) =>
     [...versions].sort((a, b) => byKey(a.id, b.id) || byKey(a.version, b.version));

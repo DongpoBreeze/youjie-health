@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createBackupArchive } from '../src/backup';
+import { calculateMealNutrition } from '../src/nutrition';
 import { emptyData, type AppData, type MealAnalysis, type MealRecord } from '../src/types';
 
 function legacyMeal(id: string, nutrition: Pick<MealAnalysis, 'calories' | 'protein' | 'carbs' | 'fat'>, now = new Date().toISOString()): MealRecord {
@@ -99,7 +100,8 @@ test('A 今日所有营养未知时不补写为零', async ({ page }, testInfo) 
 for (const { name, range, missingCalories, status, percent, lower, upper } of [
   { name: '已知小计', range: { min: 700, max: 900 }, missingCalories: true, status: '已知小计未超', percent: '80%', lower: 0.56, upper: 0.72 },
   { name: '跨过目标', range: { min: 900, max: 1100 }, missingCalories: false, status: '可能超出目标', percent: '100%', lower: 0.72, upper: 0.88 },
-  { name: '下界超出', range: { min: 1050, max: 1200 }, missingCalories: false, status: '至少超出 50 kcal', percent: '112.5%', lower: 0.84, upper: 0.96 },
+  { name: '下界处于 5% 容差内', range: { min: 1050, max: 1200 }, missingCalories: false, status: '略高 50 kcal（5% 容差内）', percent: '112.5%', lower: 0.84, upper: 0.96 },
+  { name: '下界超出 5% 容差', range: { min: 1060, max: 1200 }, missingCalories: false, status: '至少超出 60 kcal', percent: '113%', lower: 0.848, upper: 0.96 },
 ]) {
   test(`A 热量区间与目标比较显示${name}`, async ({ page }) => {
     const now = '2026-11-30T04:00:00.000Z';
@@ -115,7 +117,7 @@ for (const { name, range, missingCalories, status, percent, lower, upper } of [
     const card = page.getByTestId('today-nutrition');
     await expect(card.getByTestId('today-target-delta')).toHaveText(status);
     await expect(card.getByTestId('today-target-percent')).toHaveText(percent);
-    await expect(card.getByTestId('today-target-progress')).toHaveAttribute('aria-valuetext', new RegExp(status));
+    await expect(card.getByTestId('today-target-progress')).toHaveAttribute('aria-valuetext', `${range.min}～${range.max} kcal，目标 1000 kcal，占目标 ${percent}，${status}`);
     const fills = await card.getByTestId('today-target-progress-fill').evaluate((element) => {
       const track = element.parentElement!;
       const trackWidth = track.getBoundingClientRect().width;
@@ -152,7 +154,9 @@ test('A 今日节律可按类型与小时筛选，饮食入口打开历史', asy
   const noon = matrix.getByTestId('rhythm-hour-12');
   await expect(noon).toHaveAccessibleName(/12:00～13:00：饮食，当前小时/);
   await expect(matrix.getByTestId('rhythm-now')).toHaveText('现在 12:00');
-  await expect(timeline.getByTestId('today-count')).toHaveText('1');
+  await expect(page.getByTestId('today-count')).toHaveText('1');
+  await expect(page.getByText('今天已记 1 条记录', { exact: true })).toHaveCount(1);
+  await expect(timeline.getByTestId('today-count')).toHaveCount(0);
   await noon.click();
   await expect(timeline.getByText(/12:00 – 13:00 · 1 条记录/)).toBeVisible();
   await timeline.getByRole('radio', { name: '筛选 睡眠' }).click();
@@ -162,6 +166,58 @@ test('A 今日节律可按类型与小时筛选，饮食入口打开历史', asy
 
   await page.getByRole('button', { name: /查看饮食历史.*400 kcal/ }).click();
   await expect(page.getByTestId('history-meal-hero')).toBeVisible();
+});
+
+test('A 建议克数待核对，可从首页抵达，并在日均和摘要中保留估算口径', async ({ page }, info) => {
+  const now = '2026-11-30T04:00:00.000Z';
+  await page.clock.setFixedTime(new Date(now));
+  const meal = legacyMeal('suggested-chicken-rice', { calories: null, protein: null, carbs: null, fat: null }, now);
+  meal.foodName = '建议量鸡肉饭';
+  const version = meal.analyses![0];
+  version.analysis = calculateMealNutrition({
+    ...version.analysis,
+    foodName: meal.foodName,
+    components: [{
+      label: meal.foodName, foodId: null, grams: null, uncertainty: [],
+      userQuantity: { amount: 500, unit: 'g', origin: 'estimated' },
+      userNutritionPer100g: { calories: { min: 440, max: 440 }, protein: { min: 21, max: 21 }, carbs: { min: 50, max: 50 }, fat: { min: 17.2, max: 17.2 } },
+    }],
+  }, undefined, 'reference-quantity-v1');
+  await restoreData(page, { profile: { goal: 'health', ageYears: 32, heightCm: 175, weightKg: 70, calorieTarget: 2000 }, meals: [meal] });
+  const card = page.getByTestId('today-nutrition');
+  const notice = card.getByRole('button', { name: '核对建议量鸡肉饭的食用量' });
+  await expect(notice.getByText('含按目标建议量预填 · 核对克数后判定达标', { exact: true })).toBeVisible();
+  await expect(card.getByTestId('today-target-delta')).toContainText('核对克数后判定达标');
+  await expect(card.getByTestId('today-nutrient-protein')).toContainText('参考 84–112 g');
+  await card.getByRole('button', { name: '口径说明' }).click();
+  await expect(card.getByText(/肾功能异常请遵医嘱/)).toBeVisible();
+  const pending = page.getByTestId(`today-incomplete-meal-${meal.id}`);
+  await expect(pending).toContainText('按目标建议量预填 · 待核对克数');
+  if (info.project.name === 'mobile') {
+    const trainingMetrics = page.getByTestId('today-kpi-training');
+    await expect(pending).toBeVisible();
+    await expect(trainingMetrics).toBeVisible();
+    expect((await pending.boundingBox())!.y).toBeLessThan((await trainingMetrics.boundingBox())!.y);
+  }
+  await page.getByRole('button', { name: '查看完整摘要' }).click();
+  await expect(page.getByText('今日关注', { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('today-focus-message')).toContainText('按目标建议量预填');
+  await expect(page.getByText('记饮食', { exact: true })).toHaveCount(1);
+
+  await page.getByTestId('today-kpi-meal').click();
+  const history = page.getByTestId('history-meal-hero');
+  await expect(history.getByText('日均已记录热量', { exact: true })).toBeVisible();
+  await expect(history.getByText('含按目标建议量预填 · 待核对克数')).toBeVisible();
+  await expect(page.getByTestId(`history-meal-card-${meal.id}`)).toContainText('按目标建议量 · 待核对');
+  await page.getByTestId('history-back').click();
+  await page.getByRole('tab', { name: '趋势', exact: true }).click();
+  await expect(page.getByTestId('trends-food-chart-day-2026-11-30')).toHaveAccessibleName(/待核对克数/);
+  await expect(page.getByTestId('trends-food-mean')).toHaveText('2200 kcal');
+  await expect(page.getByTestId('trends-food-over-target-count')).toHaveText('0 天');
+
+  await page.getByRole('tab', { name: '今天', exact: true }).click();
+  await notice.click();
+  await expect(page.getByTestId('ai-meal-review')).toBeVisible();
 });
 
 test('A 体重卡显示历史体重，记录今日体重时显示减弱动效的成功提示', async ({ page }) => {

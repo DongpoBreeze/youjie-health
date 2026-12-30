@@ -165,6 +165,78 @@ test('完整响应进入独立确认页，确认后只回填可编辑营养值�
   expect(errors).toEqual([]);
 });
 
+test('核对页标明熟重与用油依据，窄屏底栏保留完整单位，热量提醒仍可保存', async ({ page }, info) => {
+  const ranges: Ranges = {
+    calories: { min: 539, max: 606 }, protein: { min: 57.1, max: 62.2 },
+    carbs: { min: 30, max: 42 }, fat: { min: 10, max: 12 },
+  };
+  const dish = original.components[0];
+  await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route, {
+    components: [{ ...dish, label: '鸡肉炒饭', cookingMethod: '炒', nutritionEstimate: {
+      ...dish.nutritionEstimate, per100g: ranges, recipeBasis: '按鸡肉炒饭的常见配方估算。', assumptions: ['每 100 g 成品估计吸收 8 g 烹调油。'],
+    } }], uncertainty: [],
+  }) });
+  await openMeal(page);
+  await uploadPhoto(page);
+  const review = page.getByTestId('ai-meal-review');
+  await review.getByLabel('菜品 1 食用量', { exact: true }).fill('100');
+  await expect(review.getByTestId('review-dish-1-quantity-control')).toContainText('可食用熟重');
+  await ensureDishReferenceExpanded(page, 1);
+  await expect(review.getByText(/每 100 g 营养按可食用熟重估算/)).toBeVisible();
+  await expect(review.getByText('配方依据：按鸡肉炒饭的常见配方估算。')).toBeVisible();
+  await expect(review.getByText('营养假设：每 100 g 成品估计吸收 8 g 烹调油。')).toBeVisible();
+
+  const total = review.getByTestId('review-nutrition-preview');
+  const viewport = page.viewportSize()!;
+  for (const width of info.project.name === 'mobile' ? [390, 360] : [viewport.width]) {
+    await page.setViewportSize({ ...viewport, width });
+    await expect(total).toContainText('热量 约 539～606 kcal');
+    expect(await total.textContent()).toContain('539～606\u00a0kcal');
+    const metrics = [];
+    for (const amount of ['57.1～62.2', '30.0～42.0', '10.0～12.0']) {
+      const value = total.getByText(`约 ${amount} g`, { exact: true });
+      expect(await value.textContent()).toBe(`约 ${amount}\u00a0g`);
+      metrics.push(await value.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const boxes = Array.from(range.getClientRects());
+        const column = element.parentElement!.getBoundingClientRect();
+        return { lines: new Set(boxes.map((box) => box.top)).size, top: boxes[0]?.top,
+          width: column.width, fits: boxes.every((box) => box.right <= column.right + 1) };
+      }));
+    }
+    for (const metric of metrics) {
+      expect(metric.lines, `${width}px`).toBe(1);
+      expect(metric.fits, `${width}px`).toBe(true);
+      expect(metric.top).toBe(metrics[0].top);
+      expect(Math.abs(metric.width - metrics[0].width)).toBeLessThan(1);
+    }
+    await expectNoOverflow(page);
+  }
+
+  const quantity = review.getByLabel('菜品 1 食用量', { exact: true });
+  await quantity.fill('2000');
+  const largeMacro = total.getByText('约 1142～1244 g', { exact: true });
+  await expect(largeMacro).toBeVisible();
+  expect(await largeMacro.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return new Set(Array.from(range.getClientRects(), (box) => box.top)).size;
+  })).toBe(1);
+  await quantity.fill('100');
+
+  const hint = review.getByTestId('review-dish-1-macro-hint');
+  await expect(hint).toHaveCount(0);
+  await setRanges(page, 1, { ...ranges, calories: { min: 130, max: 150 } });
+  await expect(hint).toContainText('三大营养素折算热量明显高于标称热量');
+  const save = review.getByRole('button', { name: '确认并保存', exact: true });
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(review).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByTestId('today-timeline')).toContainText('鸡肉炒饭');
+});
+
 test('逐键填写 0.5 时营养参考保持折叠，改名并填齐有效参考后可收起', async ({ page }) => {
   await installMockAiProvider(page, { onResponse: async (route) => fulfillProviderResponse(route, original) });
   await openMeal(page);

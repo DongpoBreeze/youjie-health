@@ -9,6 +9,7 @@ import * as mealBackground from '../src/meal-background';
 import { upsertProfileWithWeight } from '../src/record-updates';
 import { emptyData, type AppData, type DailySummary, type MealRecord } from '../src/types';
 import type { BackgroundMealJob } from '../src/ui/app-types';
+import type { ToastProps } from '../src/ui/toast';
 import * as weightRecords from '../src/weight-records';
 
 function compile(path: string) {
@@ -150,10 +151,12 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function lifecycle(initial: AppData, ready = true, readFailure = false) {
+function lifecycle(initial: AppData, ready = true, readFailure = false, aiConfigured = true) {
   const dataRef = { current: initial };
   const epoch = { current: 0 };
   const toasts: string[] = [];
+  const toastOptions: (Pick<ToastProps, 'tone' | 'durationMs' | 'actionLabel' | 'onAction'> | undefined)[] = [];
+  const openedMeals: string[] = [];
   const errors: string[] = [];
   const requests: { signal: AbortSignal; result: ReturnType<typeof deferred<mealBackground.BackgroundMealAnalysisInput>> }[] = [];
   let settingsVersion = 1;
@@ -172,7 +175,10 @@ function lifecycle(initial: AppData, ready = true, readFailure = false) {
   };
   const options = {
     dataRef, ready, readFailure,
-    showToast: (message: string) => { toasts.push(message); },
+    showToast: (message: string, options?: (typeof toastOptions)[number]) => {
+      toasts.push(message);
+      toastOptions.push(options);
+    },
     onError: (message: string) => { errors.push(message); },
     commit: (change: (current: AppData) => AppData, bump = true) => {
       const next = queue.then(() => {
@@ -188,7 +194,7 @@ function lifecycle(initial: AppData, ready = true, readFailure = false) {
     react, '../domain': domain, '../meal-background': mealBackground, './format': format,
     './useAiSettings': { aiServiceHost: () => 'example.test' },
     '../ai': {
-      isAiConfigured: () => true,
+      isAiConfigured: () => aiConfigured,
       getAiSettingsVersion: () => settingsVersion,
       analyzeMeal: (_meal: MealRecord, _profile: AppData['profile'], signal: AbortSignal) => {
         const result = deferred<mealBackground.BackgroundMealAnalysisInput>();
@@ -198,16 +204,16 @@ function lifecycle(initial: AppData, ready = true, readFailure = false) {
     },
   });
   return {
-    epoch, dataRef, requests, toasts, errors, jobs: () => jobs, flush: () => queue,
+    epoch, dataRef, requests, toasts, toastOptions, openedMeals, errors, jobs: () => jobs, flush: () => queue,
     changeSettings: () => { settingsVersion += 1; },
     pauseWrites: () => {
       const gate = deferred<void>();
       queue = queue.then(() => gate.promise);
       return gate.resolve;
     },
-    background: () => useBackgroundMeals({
+    background: (onOpenAiSettings?: () => void) => useBackgroundMeals({
       ...options, epoch, aiSettings: null, aiSettingsIssue: '', requestAiConsent: (_title, _detail, confirm) => confirm(),
-      openMealForCompletion: () => undefined,
+      openMealForCompletion: (id) => { openedMeals.push(id); }, onOpenAiSettings,
     }),
     demo: (query = false) => loadDemoModule(react, () => query).useDemoData({
       ...options, data: dataRef.current, beforeLoad: () => undefined, beforeClear: () => undefined,
@@ -225,6 +231,47 @@ test('startup restores persisted placeholders only after a successful read', asy
     await session.flush();
     assert.equal(session.dataRef.current.meals[0].foodName, expected);
   }
+});
+
+test('starting and retrying background recognition without AI can open settings', async () => {
+  const meal = placeholder('unconfigured');
+  const session = lifecycle({ ...emptyData(), meals: [meal] }, true, false, false);
+  let settingsOpened = 0;
+  const onOpenAiSettings = () => { settingsOpened += 1; };
+  const hook = session.background(onOpenAiSettings);
+  await hook.startBackgroundMealAnalysis(meal);
+  hook.retryBackgroundMeal(meal.id);
+
+  assert.equal(session.requests.length, 0);
+  assert.equal(session.toastOptions.length, 2);
+  for (const options of session.toastOptions) {
+    assert.deepEqual(options, { tone: 'info', durationMs: 4200, actionLabel: '去设置', onAction: onOpenAiSettings });
+    options?.onAction?.();
+  }
+  assert.equal(settingsOpened, 2);
+  assert.equal(session.dataRef.current.meals[0].foodName, '午餐（待识别）');
+
+  session.background().retryBackgroundMeal(meal.id);
+  assert.deepEqual(session.toastOptions.at(-1), { tone: 'info', durationMs: 4200 });
+});
+
+test('background estimates ask users to verify actual grams before counting toward their target', async () => {
+  const meal = placeholder('verify-portion');
+  const session = lifecycle({ ...emptyData(), profile: demo.profile });
+  const hook = session.background();
+  session.dataRef.current = { ...session.dataRef.current, meals: [meal] };
+  const result = demo.meals.flatMap((entry) => entry.analyses ?? []).find((version) => version.model === 'demo/vision-sample')!;
+  const analyzing = hook.startBackgroundMealAnalysis(meal);
+  session.requests[0].result.resolve(result);
+  await analyzing;
+
+  const saved = session.dataRef.current.meals[0];
+  const calories = domain.mealCalories(saved);
+  assert.ok(calories);
+  assert.equal(session.toasts.at(-1), `「${saved.foodName}」已识别菜品并按目标建议量预填（约 ${Math.round((calories.min + calories.max) / 2)} kcal），核对实际克数后计入达标判断`);
+  assert.equal(session.toastOptions.at(-1)?.actionLabel, '去核对');
+  session.toastOptions.at(-1)?.onAction?.();
+  assert.deepEqual(session.openedMeals, [meal.id]);
 });
 
 test('cancel blocks an already queued AI result and abort-all preserves photos for the other meal', async () => {

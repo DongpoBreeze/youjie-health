@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { localDate, mealCalories, parseSleepTimes, recordLocalDate, refreshSummaries, removeRecord, sleepStats, summaryInputSnapshot, summaryMarkdown, trainingAdvice } from '../src/domain';
-import { emptyData, MealRecord, TrainingRecord } from '../src/types';
+import { dailySleepHours, localDate, mealCalories, mealNutritionStatus, parseSleepTimes, recordLocalDate, refreshSummaries, removeRecord,
+  sleepStats, sumConfirmedMealMinCalories, summaryInputSnapshot, summaryMarkdown, todayFocusMessage, trainingAdvice,
+  UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION } from '../src/domain';
+import { emptyData, type MealRecord, type SleepRecord, type TrainingRecord } from '../src/types';
 import { calculateMealNutrition } from '../shared/nutrition.mjs';
 
 test('sleep crosses midnight and uses entered times when optional waking duration is absent', () => {
@@ -32,6 +34,58 @@ test('sleep summaries use valid times and omit missing optional fields without c
 function training(reps = [12, 12, 12]): TrainingRecord {
   return { id: 'current', type: 'training', createdAt: '2026-10-10T10:00:00Z', occurredAt: '2026-10-10T10:00:00Z', exercise: '哑铃卧推', sets: reps.map((r) => ({ reps: r, weight: 20, unit: 'kg' })), note: '', pain: 'no', controlled: 'yes', rir: '2', targetSets: 3, targetMin: 8, targetMax: 12, increment: 2, weightBasis: 'per-hand' };
 }
+
+test('daily sleep sums valid records and an afternoon nap does not override a full night', () => {
+  const day = '2026-10-10';
+  const at = `${day}T08:00:00Z`;
+  const night: SleepRecord = { id: 'night', type: 'sleep', createdAt: at, occurredAt: at, timezone: 'UTC',
+    fellAsleepAt: `${day}T00:00:00Z`, wokeAt: at, awakeMinutes: null, note: '' };
+  const nap = { ...night, id: 'nap', fellAsleepAt: `${day}T14:00:00Z`, wokeAt: `${day}T14:30:00Z` };
+  const invalid = { ...nap, id: 'invalid', awakeMinutes: 90, note: '无效睡眠条目' };
+  const invalidTimestamp = { ...night, id: 'bad-timestamp', wokeAt: 'invalid' };
+  assert.equal(dailySleepHours([invalid, nap, invalidTimestamp, night]), 8.5);
+  assert.equal(dailySleepHours([invalid, invalidTimestamp]), null);
+  assert.equal(dailySleepHours([]), null);
+  assert.equal(dailySleepHours([{ ...nap, awakeMinutes: 30 }]), 0);
+
+  const prior = { ...training(), id: 'prior', occurredAt: '2026-10-09T10:00:00Z', timezone: 'UTC' };
+  const data = { ...emptyData(), trainings: [{ ...training(), timezone: 'UTC' }, prior], sleeps: [night, nap, invalid, invalidTimestamp] };
+  assert.doesNotMatch(todayFocusMessage(data, day), /睡眠偏短/);
+  const markdown = summaryMarkdown(data, day);
+  assert.match(markdown, /训练参考：.*22 kg/);
+  assert.match(markdown, /估算睡眠 0\.5 小时/);
+  assert.doesNotMatch(markdown, /睡眠不足|睡眠偏短|无效睡眠条目/);
+  const short = { ...data, sleeps: [{ ...night, awakeMinutes: 181 }, nap, invalid] };
+  assert.match(todayFocusMessage(short, day), /睡眠偏短（5\.5 小时）/);
+  assert.match(summaryMarkdown(short, day), /训练参考：.*睡眠不足 6 小时/);
+  const sixHours = { ...data, sleeps: [{ ...night, awakeMinutes: 150 }, nap] };
+  assert.doesNotMatch(summaryMarkdown(sixHours, day), /睡眠不足|睡眠偏短/);
+});
+
+test('the confirmed calorie subtotal excludes suggested and unknown meals and drives AI summary focus', () => {
+  const day = '2026-10-10';
+  const at = `${day}T12:00:00Z`;
+  const manual: MealRecord = { id: 'manual', type: 'meal', createdAt: at, occurredAt: at, timezone: 'UTC', mealType: '午餐',
+    foodName: '手填餐', portion: '', note: '', source: 'manual', estimateStatus: 'estimated',
+    estimate: { calories: 1101, protein: 25, carbs: 60, fat: 14 } };
+  const unknown: MealRecord = { ...manual, id: 'unknown', estimateStatus: 'unknown', estimate: undefined };
+  const suggested: MealRecord = { ...unknown, id: 'suggested', analyses: [{
+    id: 'suggested-analysis', sourceVersion: 1, model: 'local/manual-nutrition', createdAt: at,
+    analysis: { status: 'estimated', foodName: '建议餐', calories: { min: 450, max: 450 }, protein: null, carbs: null, fat: null,
+      nutritionSource: { provider: 'manual', method: 'manual-total-v1' }, assumptions: [UNCONFIRMED_SUGGESTED_CALORIES_ASSUMPTION], advice: '' },
+  }] };
+  const zero = { ...manual, id: 'zero', estimate: { ...manual.estimate!, calories: 0 } };
+  assert.equal(sumConfirmedMealMinCalories([suggested, unknown].map(mealNutritionStatus)), null);
+  assert.equal(sumConfirmedMealMinCalories([zero].map(mealNutritionStatus)), 0);
+  assert.equal(sumConfirmedMealMinCalories([manual, manual, suggested, unknown].map(mealNutritionStatus)), 2202);
+  const data = { ...emptyData(), profile: { calorieTarget: 1000 }, meals: [manual, suggested, unknown] };
+  const over = /今日已核对部分已至少超出 101 kcal/;
+  assert.match(todayFocusMessage(data, day), over);
+  assert.match(summaryMarkdown(data, day), over);
+  const boundary = { ...data, meals: [{ ...manual, estimate: { ...manual.estimate!, calories: 1100 } }, suggested] };
+  assert.match(todayFocusMessage(boundary, day), /核对实际克数/);
+});
+
 test('training increases only with comparable history and safe feedback', () => {
   const prior = { ...training(), id: 'prior', occurredAt: '2026-10-09T10:00:00Z' };
   assert.match(trainingAdvice(training(), [prior]), /22 kg/);

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Animated, AppState, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import type { AppData } from "../types";
 import { localDate } from "../domain";
-import { calculateProfileHealth } from "../profile-health";
+import { calculateProfileHealth, calculateProteinReference } from "../profile-health";
 import { Card, InfoDisclosure, SectionHeader, SegmentedControl } from "./components";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
@@ -10,7 +10,7 @@ import { formatWeight, formatWeightDelta, formatWeightNumber, weightUnitLabel, t
 import { usePreferences } from "./preferences-provider";
 import { PressScale, Reveal, useTween } from "./motion";
 import {
-  buildMealTrend, buildSleepTrend, buildTrainingTrends, buildWeightTrend, groupTrendRecords,
+  buildMealTrend, buildSleepTrend, buildTrainingTrends, buildWeightTrend, groupTrendRecords, rollingWeightAverageLabel,
   trendClockLabel, trendClockMinutes, trendRecordDate, type ActionTrend, type TrendDay, type TrendDot,
 } from "./trends-data";
 
@@ -55,11 +55,12 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
   }), [days, today]);
   const target = typeof data.profile.calorieTarget === "number" && Number.isFinite(data.profile.calorieTarget) && data.profile.calorieTarget > 0
     ? data.profile.calorieTarget : null;
-  const food = useMemo(() => buildMealTrend(data.meals, dates, foodMetric, target), [data.meals, dates, foodMetric, target]);
+  const food = useMemo(() => buildMealTrend(data.meals, dates, foodMetric, target, { excludeDate: today }), [data.meals, dates, foodMetric, target, today]);
   const training = useMemo(() => buildTrainingTrends(data.trainings, dates), [data.trainings, dates]);
   const sleep = useMemo(() => buildSleepTrend(data.sleeps, dates), [data.sleeps, dates]);
   const weight = useMemo(() => buildWeightTrend(data.weights ?? [], dates), [data.weights, dates]);
   const health = useMemo(() => calculateProfileHealth(data.profile), [data.profile]);
+  const proteinReference = foodMetric === "protein" ? calculateProteinReference(data.profile) : null;
   const activeAction = training.actions.find((action) => action.id === actionId) ?? training.actions[0];
   const strength = strengthMetric === "volume" ? training.strengthVolume : training.trainingCount;
   const strengthTotal = knownTotal(strength);
@@ -69,6 +70,9 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
   const sleepInRange = sleep.valid.length;
   const strengthUnit = strengthMetric === "volume" ? "kg · 次" : "次";
   const weightTone = moduleTone.weight;
+  const hasRollingWeightMean = weight.rolling7Days >= 2;
+  const weeklyWeightDelta = hasRollingWeightMean && weight.previousRolling7Days >= 2 ? weight.rolling7Delta : null;
+  const weightMean = hasRollingWeightMean ? weight.rolling7Mean : weight.inRangeDays >= 2 ? weight.mean : null;
   return (
     <ScrollView testID="trends-screen" contentContainerStyle={[contentStyle, st.screen]} showsVerticalScrollIndicator={false}>
       <Reveal index={0} onceKey="trends-0">
@@ -91,12 +95,13 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
           <SegmentedControl testID="trends-food-metric" value={foodMetric} onChange={setFoodMetric}
             options={[{ value: "calories", label: "热量" }, { value: "protein", label: "蛋白质" }]} />
           <View>
-            <Text style={st.small}>日均{foodName}</Text>
+            <Text style={st.small}>{food.excludesToday ? "已完结日均（不含今日）" : `日均${foodName}`}</Text>
             <Text testID="trends-food-mean" style={st.reading}>{food.mean === null ? "—" : formatNumber(food.mean, foodMetric === "calories" ? 0 : 1)}
               {food.mean !== null && <Text style={st.readingUnit}> {foodUnit}</Text>}
             </Text>
+            {proteinReference && <Text style={st.small}>参考 {proteinReference.minG}–{proteinReference.maxG} g/日</Text>}
             <View style={st.samples}>
-              <Text testID="trends-food-samples" style={st.small}>有值 {food.validDays}/{days} 天{food.partialDays > 0 ? ` · ${food.partialDays} 天为已知小计` : ""}</Text>
+              <Text testID="trends-food-samples" style={st.small}>有值 {food.validDays}/{days} 天{food.excludesToday ? ` · 日均按 ${food.meanDays} 天计算` : ""}{food.partialDays > 0 ? ` · ${food.partialDays} 天为已知小计` : ""}</Text>
               {foodMetric === "calories" && target !== null && <Text style={[st.small, food.overTargetDays > 0 && { color: color.overTarget }]}>
                 超出目标 <Text testID="trends-food-over-target-count">{food.overTargetDays} 天</Text>
               </Text>}
@@ -106,9 +111,9 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
             digits={foodMetric === "calories" ? 0 : 1} target={foodMetric === "calories" ? target : null}
             unknownLabel={(point) => `已记录 ${point.count} 餐，${foodName}未知${point.knownAny ? "，已有其他营养数值" : ""}`} />
           <InfoDisclosure label="口径说明" testID="trends-food-method">
-            <Text style={st.method}>数值取每日已知营养区间的中点，日均只计算有值日期。有缺项的日期显示已知小计。虚线槽表示该项未知，空白表示未记录。</Text>
+            <Text style={st.method}>数值取每日已知营养区间的中点。日均优先汇总已完结日期，仅今日有值时计入今日。有缺项的日期显示已知小计。虚线槽表示该项未知，空白表示未记录。</Text>
             {foodMetric === "calories" && <Text style={st.method}>
-              {target === null ? "设置每日热量目标后显示目标线。" : "横虚线为当前每日目标。区间跨过目标时为可能超出，仅区间下界超过目标才着超标色并计入超出天数。"}
+              {target === null ? "设置每日热量目标后显示目标线。" : "横虚线为当前每日目标。区间下界高于目标 5% 以上才计入超出天数，含未核对建议量的日期暂缓判定。"}
             </Text>}
           </InfoDisclosure>
         </Card>
@@ -211,24 +216,27 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
               <Text style={st.addText}>+ 记体重</Text>
             </PressScale>
           } />
-          <View>
-            <Text style={st.small}>最近一次测量</Text>
-            <Text testID="trends-weight-latest" style={[st.reading, { color: weightTone.text }]}>{weight.latest
-              ? formatWeightNumber(weight.latest.weightKg, weightUnit, 1) : "—"}
-              {weight.latest && <Text style={st.readingUnit}> {weightUnitLabel(weightUnit)}</Text>}
+          {weightMean !== null && <View>
+            <Text style={st.small}>{hasRollingWeightMean ? rollingWeightAverageLabel(weight.rolling7AnchorDate, today) : "区间均值"}</Text>
+            <Text testID="trends-weight-average" style={[st.reading, { color: weightTone.text }]}>
+              {formatWeightNumber(weightMean, weightUnit, 1)}<Text style={st.readingUnit}> {weightUnitLabel(weightUnit)}</Text>
             </Text>
-            <Text style={st.small}>{weight.latest ? weightTimestamp(weight.latest) : "还没有体重记录"}</Text>
+            {weeklyWeightDelta !== null && <Text style={st.small}>较前 7 日均值变化 <Text testID="trends-weight-delta">{formatWeightDelta(weeklyWeightDelta, weightUnit)}</Text></Text>}
+          </View>}
+          <View>
+            <Text style={st.small}>{weight.latest ? "最近一次测量 · 单点参考" : "还没有体重记录"}</Text>
+            <Text testID="trends-weight-latest" style={[weightMean === null ? st.reading : st.small, { color: weightTone.text }]}>
+              {weight.latest ? formatWeight(weight.latest.weightKg, weightUnit, 1) : "—"}
+            </Text>
+            {weight.latest && <Text style={st.small}>{weightTimestamp(weight.latest)}</Text>}
           </View>
-          <View style={st.samples}>
-            <Text style={st.small}>{weight.inRange.length} 次区间测量</Text>
-            <Text style={st.small}>首末变化 <Text testID="trends-weight-delta">{weight.delta === null ? "—"
-              : weightUnit === "kg" ? `${signed(weight.delta)} kg` : formatWeightDelta(weight.delta, weightUnit)}</Text></Text>
-            <Text style={st.small}>区间平均 <Text testID="trends-weight-average">{weight.mean === null ? "—"
-              : formatWeight(weight.mean, weightUnit, 1)}</Text></Text>
-          </View>
+          {weight.latest && <View style={st.samples}>
+            {weeklyWeightDelta === null && <Text style={st.small}>区间 {weight.inRangeDays} 天有测量</Text>}
+            <Text style={st.small}>近 7 日 {weight.rolling7Days} 天 · 前 7 日 {weight.previousRolling7Days} 天</Text>
+          </View>}
           <DotChart testID="trends-weight-chart" dates={dates} points={weight.points} title="体重测量" hue={weightTone.hue} weightUnit={weightUnit} />
           <InfoDisclosure label="口径说明">
-            <Text style={st.method}>每点为一次实际测量，纵轴按已有测量范围展示。均值按测量次数计算，至少 2 次区间测量后显示首末变化。</Text>
+            <Text style={st.method}>每点为一次实际测量。周均值以最近测量日期为截止，每天取最后一次测量。每周至少有 2 天样本才显示周均变化。区间均值按区间内测量次数计算。</Text>
           </InfoDisclosure>
         </Card>
           <View testID="trends-weight-goal" style={st.goalContext}>
@@ -306,7 +314,7 @@ function BarChart({ points, title, unit, hue, testID, digits = 1, target = null,
   const height = compact ? 72 : 104;
   const dense = points.length > 14;
   const statusLabel = (point: TrendDay) => point.calorieTargetState === "over" ? "，超出目标"
-    : point.calorieTargetState === "crossing" ? "，可能超出目标" : "";
+    : point.calorieTargetLabel ? `，${point.calorieTargetLabel}` : "";
   const dayLabel = (point: TrendDay, precision: "axis" | "detail") => {
     if (point.value === null) return point.state === "unknown" ? unknownLabel?.(point) ?? "有记录，数值未知" : "未记录";
     const value = precision === "detail" ? point.value.toLocaleString("zh-CN", { maximumFractionDigits: 3, useGrouping: false })

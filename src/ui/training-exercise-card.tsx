@@ -148,7 +148,7 @@ export function TrainingExerciseCard({
         <Text style={st.quickTimes}>×</Text>
         <View style={st.quickCell}>
           <View style={st.quickLabelRow}>
-            <Text style={st.quickLabel}>{bodyweight ? "自重" : "重量"}</Text>
+            <Text style={st.quickLabel}>重量</Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`${tag} 重量单位：${unit === "kg" ? "公斤" : "磅"}，点按切换`}
@@ -187,7 +187,7 @@ export function TrainingExerciseCard({
           style={({ pressed }) => [st.bodyweightToggle, bodyweight && st.bodyweightToggleOn, pressed && base.pressed]}
         >
           <Ionicons name="fitness-outline" size={15} color={bodyweight ? color.trainingText : color.inkSoft} />
-          <Text style={[st.bodyweightToggleText, bodyweight && st.bodyweightToggleTextOn]}>自重</Text>
+          <Text style={[st.bodyweightToggleText, bodyweight && st.bodyweightToggleTextOn]}>{bodyweight ? "改填重量" : "自重"}</Text>
         </Pressable>
       </View>
       {preview.showAdvice && (
@@ -327,7 +327,7 @@ const createStyles = ({ color, type }: ThemeTokens) => {
     blockIndex: {
       ...type.small, ...type.numeric, width: 24, height: 24, borderRadius: 12,
       backgroundColor: color.trainingTint, color: color.trainingText,
-      textAlign: "center", lineHeight: 24, fontWeight: "800", overflow: "hidden",
+      textAlign: "center", lineHeight: 24, fontWeight: "700", overflow: "hidden",
     },
     blockName: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, minHeight: 36 },
     blockNameText: { ...type.heading, flexShrink: 1 },
@@ -342,7 +342,7 @@ const createStyles = ({ color, type }: ThemeTokens) => {
     },
     chipOn: { backgroundColor: color.training },
     chipText: { ...type.label, color: color.inkSoft },
-    chipTextOn: { color: color.onTraining, fontWeight: "800" },
+    chipTextOn: { color: color.onTraining, fontWeight: "700" },
     customInput: {
       ...input, ...type.body, minHeight: 42, paddingHorizontal: space.md,
     },

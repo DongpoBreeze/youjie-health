@@ -158,7 +158,7 @@ function createStyles({ color, shadow }: ThemeTokens) {
       justifyContent: "center",
       paddingHorizontal: space.xs,
     },
-    actionText: { fontSize: 13, lineHeight: 18, fontWeight: "800" },
+    actionText: { fontSize: 13, lineHeight: 18, fontWeight: "700" },
     close: {
       width: 32,
       height: 32,

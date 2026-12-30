@@ -171,20 +171,20 @@ test('today target and all three module histories: navigation, range, search, pa
   await mealKpi.click();
   const mealHero = page.getByTestId('history-meal-hero');
   await expect(mealHero).toBeVisible();
-  await expect(page.getByTestId('history-meal-average-calories')).toContainText(/1[,.]?820/);
-  await expect(page.getByTestId('history-meal-valid-days')).toContainText('2');
-  await expect(page.getByTestId('history-meal-target-comparison')).toHaveText('约 91%');
-  await expect(page.getByTestId('history-meal-target-bar')).toHaveAttribute('aria-valuetext', /占目标 91%，已知小计未超/);
+  await expect(page.getByTestId('history-meal-average-calories')).toContainText(/1[,.]?280/);
+  await expect(page.getByTestId('history-meal-valid-days')).toContainText('1');
+  await expect(page.getByTestId('history-meal-target-comparison')).toHaveText('约 64%');
+  await expect(page.getByTestId('history-meal-target-bar')).toHaveAttribute('aria-valuetext', /占目标 64%，已知小计未超/);
   await expect(page.getByTestId('history-meal-target-bar-fill')).toHaveCSS('background-color', 'rgb(184, 118, 26)');
   const mealMethod = page.getByTestId('history-meal-method');
   await expect(mealMethod).toHaveAttribute('aria-expanded', 'false');
   await mealMethod.click();
   await expect(mealMethod).toHaveAttribute('aria-expanded', 'true');
-  await expect(mealHero.getByText(/下界超过目标才计为超标/)).toBeInViewport();
+  await expect(mealHero.getByText(/区间下界高于目标 5% 以上/)).toBeInViewport();
   await mealMethod.click();
   await expect(mealMethod).toHaveAttribute('aria-expanded', 'false');
   await noOverflow(page, mealHero, page.getByTestId('history-meal-card-large-meal'));
-  await uncutLabel(mealHero.getByText('日均已记录热量', { exact: true }), '12px');
+  await uncutLabel(mealHero.getByText('已完结日均（不含今日）', { exact: true }), '12px');
   await capture(page, info, 'history-meal-light', mealHero);
   const incomplete = page.getByTestId('history-meal-only-incomplete');
   await expect(incomplete).toContainText(/待补量/);
@@ -262,8 +262,11 @@ test('meal history describes the daily average against target in both recent win
   await expect(hero.getByText('日均接近目标', { exact: true })).toBeVisible();
   await expect(bar).toHaveAttribute('aria-valuetext', /日均接近目标/);
   await tab(page, '近 30 天').click();
+  await expect(hero.getByText('已完结日均（不含今日）', { exact: true })).toBeVisible();
+  await expect(hero.getByText('日均低于目标 400 kcal', { exact: true })).toBeVisible();
+  await expect(bar).toHaveAttribute('aria-valuetext', /日均低于目标 400 kcal/);
+  await tab(page, '全部').click();
   await expect(hero.getByText('日均低于目标 200 kcal', { exact: true })).toBeVisible();
-  await expect(bar).toHaveAttribute('aria-valuetext', /日均低于目标 200 kcal/);
 });
 
 test('saving sleep and adding, editing, deleting weight refreshes today, trends and archive', async ({ page }, info) => {
@@ -291,7 +294,7 @@ test('saving sleep and adding, editing, deleting weight refreshes today, trends 
   await noOverflow(page, page.getByTestId('weight-form-preview'), amount);
   await capture(page, info, 'weight-form-light', page.getByTestId('weight-form-preview'));
   await save(page);
-  await expect(page.getByText('已保存体重 69.5 kg（较上次 -0.3 kg），已同步更新身体参考。', { exact: true })).toBeVisible();
+  await expect(page.getByText('已保存体重 69.5 kg（近 7 日均值 69.83 kg），已同步更新身体参考体重。每日热量目标保持不变。', { exact: true })).toBeVisible();
   await page.getByTestId('me-weight-latest').click();
   await expect(amount).toHaveValue('69.5');
   await close(page);
@@ -310,7 +313,7 @@ test('saving sleep and adding, editing, deleting weight refreshes today, trends 
   await recent.click();
   await amount.fill('69.4');
   await save(page);
-  await expect(page.getByText(/已保存体重 69\.4 kg.*-0\.4 kg/)).toBeVisible();
+  await expect(page.getByText('已保存体重 69.4 kg（近 7 日均值 69.8 kg），已同步更新身体参考体重。每日热量目标保持不变。', { exact: true })).toBeVisible();
 
   await tab(page, '我的').click();
   await button(page, '全部记录').click();
@@ -342,7 +345,8 @@ test('trends switch real metrics and distinguish unknown from missing, in light 
   const weightCard = page.getByTestId('trends-weight');
   const readout = page.getByTestId('trends-food-mean');
   const goalLine = page.getByTestId('trends-food-chart-target-line');
-  await expect(readout).toHaveText(/1,?820\s*kcal/);
+  await expect(readout).toHaveText(/1,?280\s*kcal/);
+  await expect(food.getByText('已完结日均（不含今日）', { exact: true })).toBeVisible();
   await expect(goalLine).toHaveCSS('border-top-style', 'dashed');
   await expect(page.getByTestId('trends-food-over-target-count')).toHaveText('1 天');
   await expect(page.getByTestId('trends-food-chart-day-2026-11-30')).toHaveAccessibleName(/超出目标/);
@@ -368,6 +372,7 @@ test('trends switch real metrics and distinguish unknown from missing, in light 
   await capture(page, info, 'trends-energy-light', food, true);
   await page.getByTestId('trends-food-metric-protein').click();
   await expect(readout).toHaveText(/92\.0\s*g/);
+  await expect(food.getByText('参考 84–112 g/日', { exact: true })).toBeVisible();
   await expect(goalLine).toHaveCount(0);
   await expect(page.getByTestId('trends-food-samples')).toContainText('2/7');
   const volume = page.getByTestId('trends-strength-total');
@@ -390,7 +395,8 @@ test('trends switch real metrics and distinguish unknown from missing, in light 
   await expect(page.getByTestId('trends-bedtime-chart-day-2026-11-25')).toHaveAccessibleName(/未记录/);
   await expect(page.getByTestId('trends-weight-latest')).toHaveText('69.8 kg');
   await expect(page.getByTestId('trends-weight-average')).toHaveText('70.0 kg');
-  await expect(page.getByTestId('trends-weight-delta')).toHaveText(/[−-]0\.4 kg/);
+  await expect(weightCard.getByText('区间 2 天有测量', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('trends-weight-delta')).toHaveCount(0);
   await expect(page.getByTestId('trends-weight-chart-point-weight-last')).toHaveAccessibleName(/69\.8/);
   await expect(page.getByTestId('trends-weight-chart-day-2026-11-25')).toHaveAccessibleName(/未记录/);
   await noOverflow(page, food, training, sleep, weightCard);
@@ -430,6 +436,27 @@ test('trends switch real metrics and distinguish unknown from missing, in light 
   await tab(page, '趋势').click();
   await readable(readout);
   expect(errors).toEqual([]);
+});
+
+test('today uses total daily sleep and trends show weekly comparisons with sufficient sample days', async ({ page }) => {
+  const data = fixture();
+  data.trainings.push({ ...strength('today-strength', testDate, 60, '今日推日'), occurredAt: at(testDate, '11:00'), createdAt: at(testDate, '11:00') });
+  data.sleeps.push(night('early-sleep', '2026-11-29', '21:00', testDate, '04:00'),
+    night('recent-sleep', testDate, '05:00', testDate, '10:30'));
+  data.weights!.push(weight('weight-previous-first', '2026-11-16', 71.5), weight('weight-previous-last', '2026-11-22', 70.5));
+  await arrange(page, data);
+
+  await expect(page.getByTestId('today-sleep-value')).toHaveText('12.5 h');
+  const advice = page.getByTestId('today-training-advice');
+  await expect(advice).toContainText('62.5 kg');
+  await expect(advice).not.toContainText('本次睡眠不足 6 小时');
+  await tab(page, '趋势').click();
+  const weightCard = page.getByTestId('trends-weight');
+  await expect(weightCard.getByText('近 7 日均值', { exact: true })).toBeVisible();
+  await expect(weightCard.getByText('较前 7 日均值变化', { exact: false })).toContainText('-1.0 kg');
+  await expect(page.getByTestId('trends-weight-average')).toHaveText('70.0 kg');
+  await expect(weightCard.getByText('近 7 日 2 天 · 前 7 日 2 天', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('trends-weight-chart-point-weight-previous-first')).toHaveCount(0);
 });
 
 test('strength feedback and saved message reflect the same per-action progression', async ({ page }, info) => {

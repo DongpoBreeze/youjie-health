@@ -30,10 +30,10 @@ import {
   type WorkoutTemplate,
 } from "./src/types";
 import { exportBackup, exportDailyMarkdown, exportRawRecoverySnapshot, readRawSnapshotForRecovery } from "./src/storage";
-import { isAiSummaryCurrent, mealNutritionStatus, recordLocalDate, removeAiSummary, removeRecord, sessionProgressionSummary, uid } from "./src/domain";
+import { dailySleepHours, isAiSummaryCurrent, mealNutritionStatus, recordLocalDate, removeAiSummary, removeRecord, sessionProgressionSummary, uid } from "./src/domain";
 import { revertBackgroundMealPlaceholderName } from "./src/meal-background";
 import { latestWeightRecord } from "./src/weight-records";
-import { formatWeight, formatWeightDelta } from "./src/weight-unit";
+import { formatWeight } from "./src/weight-unit";
 import { initWebPwa } from "./src/pwa-web";
 import { useAppData } from "./src/ui/useAppData";
 import { aiServiceHost, useAiSettings } from "./src/ui/useAiSettings";
@@ -58,6 +58,7 @@ import { Today } from "./src/ui/today";
 import { Records } from "./src/ui/records";
 import { ModuleHistory } from "./src/ui/module-history";
 import { Trends } from "./src/ui/trends";
+import { buildWeightTrend, rollingWeightAverageLabel } from "./src/ui/trends-data";
 import { Me } from "./src/ui/me";
 import { Settings } from "./src/ui/settings-page";
 import { MealForm } from "./src/ui/meal-form";
@@ -161,6 +162,7 @@ function AppShell() {
     return () => animation.stop();
   }, [tabIndex, subPage, enter]);
   const [modal, setModal] = useState<ModalKind>(null);
+  const aiSettingsReturnRef = useRef<{ draftKey: string; editId?: string } | null>(null);
   const [formSession, setFormSession] = useState<FormSession | null>(null);
   const sessionRef = useRef<FormSession | null>(null);
   const sessionId = useRef(0);
@@ -239,14 +241,12 @@ function AppShell() {
     setMealEntry(undefined);
     setError("");
   }, [takeWarning]);
-  const close = (session: FormSession) => {
-    if (sessionRef.current === session) dismissForm();
-  };
-  const open = useCallback((kind: Exclude<ModalKind, null>, id?: string, entry?: "analyze" | "complete") => {
+  const open = useCallback((kind: Exclude<ModalKind, null>, id?: string, entry?: "analyze" | "complete", preservedDraftKey?: string) => {
+    if (kind !== "ai-settings") aiSettingsReturnRef.current = null;
     const session: FormSession = {
       id: ++sessionId.current,
       epoch: epoch.current,
-      mealDraftKey: kind === "meal" && !id ? `meal-new-${uid()}` : undefined,
+      mealDraftKey: kind === "meal" && !id ? preservedDraftKey ?? `meal-new-${uid()}` : undefined,
       trainingDraftKey: kind === "training" && !id ? `training-new-${uid()}` : undefined,
       isActive: () =>
         sessionRef.current === session && session.epoch === epoch.current,
@@ -258,6 +258,25 @@ function AppShell() {
     setMealEntry(kind === "meal" ? entry : undefined);
     setModal(kind);
   }, []);
+  const close = (session: FormSession) => {
+    if (sessionRef.current !== session) return;
+    if (modal === "ai-settings" && aiSettingsReturnRef.current) {
+      const target = aiSettingsReturnRef.current;
+      aiSettingsReturnRef.current = null;
+      open("meal", target.editId, undefined, target.draftKey);
+    } else dismissForm();
+  };
+  const openAiSettings = useCallback(() => {
+    aiSettingsReturnRef.current = null;
+    open("ai-settings");
+  }, [open]);
+  const openAiSettingsFromMeal = useCallback((target: { draftKey: string; editId?: string }) => {
+    aiSettingsReturnRef.current = target;
+    open("ai-settings");
+  }, [open]);
+  const showUnconfiguredAiToast = (message: string) => showToast(message, {
+    tone: "info", durationMs: 4200, actionLabel: "去设置", onAction: openAiSettings,
+  });
   const openWeight = (id?: string) => open("weight", id);
   const requireSession = (session: FormSession) => {
     if (!session.isActive() || session.epoch !== epoch.current)
@@ -290,10 +309,11 @@ function AppShell() {
     cancelBackgroundMeal, retryBackgroundMeal, abortAllBackgroundMeals, restoreOrphanedPlaceholders,
   } = useBackgroundMeals({
     dataRef, commit, ready, readFailure, epoch, aiSettings, aiSettingsIssue,
-    requestAiConsent, openMealForCompletion, onError: setError, showToast,
+    requestAiConsent, openMealForCompletion, onOpenAiSettings: openAiSettings, onError: setError, showToast,
   });
   const resetDataContext = useCallback(() => {
     epoch.current += 1;
+    aiSettingsReturnRef.current = null;
     abortAllBackgroundMeals();
     dismissForm();
   }, [abortAllBackgroundMeals, dismissForm]);
@@ -335,12 +355,13 @@ function AppShell() {
   };
   const saveAndAnalyzeMeal = async (
     draft: MealDraft,
+    photoAnalysis: PhotoAnalysisResult | undefined,
     session: FormSession,
     id?: string,
   ) => {
     const next = await commit((current) => {
       requireSession(session);
-      return upsertMeal(current, draft, id);
+      return upsertMeal(current, draft, id, photoAnalysis);
     });
     const saved = id ? next.meals.find((item) => item.id === id) : next.meals[0];
     if (!saved) return;
@@ -365,9 +386,13 @@ function AppShell() {
     const saved = id ? next.trainings.find((item) => item.id === id) : next.trainings[0];
     if (!saved || !session.isActive()) return;
     const date = recordLocalDate(saved);
-    const { headline, items } = sessionProgressionSummary(saved, next.trainings);
+    const sameDaySleeps = next.sleeps.filter((record) => Number.isFinite(Date.parse(record.wokeAt)) && recordLocalDate(record) === date);
+    const sleepTotal = dailySleepHours(sameDaySleeps);
+    const { headline, items } = sessionProgressionSummary(saved, next.trainings, sleepTotal);
+    const hasRecoveryAdvice = sleepTotal !== null && sleepTotal < 6
+      && items.some(({ status }) => status === "increase-weight" || status === "increase-reps");
     const prioritized = [...items].sort((a, b) => progressionPriority(a.status) - progressionPriority(b.status));
-    const guidance = prioritized.length
+    const guidance = prioritized.length && !hasRecoveryAdvice
       ? prioritized.slice(0, 2).map((item) => {
         const text = (item.nextHint || item.message).replace(/[。！？]$/, "");
         return prioritized.length === 1 && item.exerciseName === saved.exercise ? text : `${item.exerciseName}：${text}`;
@@ -417,15 +442,16 @@ function AppShell() {
     const weights = next.weights ?? [];
     const saved = id ? weights.find((item) => item.id === id) : weights[0];
     if (!saved || !session.isActive()) return;
-    const previous = latestWeightRecord(weights.filter((item) =>
-      item.id !== saved.id && Date.parse(item.occurredAt) <= Date.parse(saved.occurredAt),
-    ));
-    const delta = previous ? Number((saved.weightKg - previous.weightKg).toFixed(2)) : null;
-    const comparison = delta === null ? "" : delta === 0 ? "（与上次持平）" : `（较上次 ${formatWeightDelta(delta, weightUnit)}）`;
+    const weightTrend = buildWeightTrend(weights, []);
+    const todayDate = today();
+    const averageLabel = weightTrend.rolling7Days >= 2 && weightTrend.rolling7Mean !== null
+      ? `（${rollingWeightAverageLabel(weightTrend.rolling7AnchorDate, todayDate)} ${formatWeight(Number(weightTrend.rolling7Mean.toFixed(2)), weightUnit)}）`
+      : "";
     const date = recordLocalDate(saved);
-    const dateLabel = date === today() ? "" : `（${date}）`;
-    showToast(`已保存体重 ${formatWeight(saved.weightKg, weightUnit)}${comparison}${dateLabel}，${latestWeightRecord(weights)?.id === saved.id
-      ? "已同步更新身体参考" : "身体参考仍以最新记录为准"}。`, { tone: "success", durationMs: 4200 });
+    const dateLabel = date === todayDate ? "" : `（${date}）`;
+    const reference = latestWeightRecord(weights)?.id === saved.id
+      ? "已同步更新身体参考体重" : "身体参考体重以最新记录为准";
+    showToast(`已保存体重 ${formatWeight(saved.weightKg, weightUnit)}${averageLabel}${dateLabel}，${reference}。每日热量目标保持不变。`, { tone: "success", durationMs: 4200 });
   };
   const deleteOne = (kind: Kind | "weight", id: string) =>
     confirmAction(
@@ -524,7 +550,7 @@ function AppShell() {
     if (aiController.current) return;
     if (aiSettingsIssue) { showToast(aiSettingsIssue, { tone: "warning", durationMs: 4200 }); return; }
     if (!isAiConfigured()) {
-      showToast("AI 尚未配置。你仍可使用本地摘要、记录、编辑、导出和恢复。", { tone: "info", durationMs: 4200 });
+      showUnconfiguredAiToast("AI 尚未配置。你仍可使用本地摘要、记录、编辑、导出和恢复。");
       return;
     }
     const snapshot = dataRef.current;
@@ -588,7 +614,7 @@ function AppShell() {
     }
     if (aiSettingsIssue) { showToast(aiSettingsIssue, { tone: "warning", durationMs: 4200 }); return; }
     if (!isAiConfigured()) {
-      showToast("AI 尚未连接，已保存记录和本地摘要仍可使用。", { tone: "info", durationMs: 4200 });
+      showUnconfiguredAiToast("AI 尚未连接，已保存记录和本地摘要仍可使用。");
       return;
     }
     requestAiConsent(
@@ -608,7 +634,7 @@ function AppShell() {
     if (!meal) return;
     if (aiSettingsIssue) { showToast(aiSettingsIssue, { tone: "warning", durationMs: 4200 }); return; }
     if (!isAiConfigured()) {
-      showToast("AI 尚未配置。饮食记录已保留，可以继续手动补充营养。", { tone: "info", durationMs: 4200 });
+      showUnconfiguredAiToast("AI 尚未配置。饮食记录已保留，可以继续手动补充营养。");
       return;
     }
     const requestEpoch = epoch.current;
@@ -844,9 +870,9 @@ function AppShell() {
           onAiSettings={() => {
             if (!ai.ready) return;
             if (ai.error) ai.retry();
-            else open("ai-settings");
+            else openAiSettings();
           }}
-          onAiReconfigure={() => { if (ai.ready) open("ai-settings"); }}
+          onAiReconfigure={() => { if (ai.ready) openAiSettings(); }}
           aiSettings={aiSettings}
           aiSettingsReady={ai.ready}
           aiSettingsError={ai.error}
@@ -863,7 +889,13 @@ function AppShell() {
       </Animated.View>
       </View>
       {!isDesktop && <>
-        <View style={[styles.fade, { height: 110 + insets.bottom }]} pointerEvents="none" />
+        {Platform.OS === "web"
+          ? <View testID="app-bottom-fade" style={[styles.fade, { height: 48 + insets.bottom }]} pointerEvents="none" />
+          : <View testID="app-bottom-fade" style={[styles.fade, { height: 52 + insets.bottom }]} pointerEvents="none">
+            <View style={{ height: 12, backgroundColor: color.paper, opacity: 0.35 }} />
+            <View style={{ height: 12, backgroundColor: color.paper, opacity: 0.78 }} />
+            <View style={{ flex: 1, backgroundColor: color.paper, opacity: 1 }} />
+          </View>}
         <TabBar tab={tab} bottom={18 + insets.bottom} onChange={setTab} />
       </>}
       {toast && (
@@ -896,6 +928,8 @@ function AppShell() {
           <MealForm
             key={formSession.id}
             profile={data.profile}
+            recentMeals={data.meals}
+            onOpenAiSettings={openAiSettingsFromMeal}
             aiSettingsIssue={aiSettingsIssue}
             session={formSession}
             initial={
@@ -907,8 +941,8 @@ function AppShell() {
             onSave={(draft, photoAnalysis) =>
               saveMeal(draft, formSession, editId, photoAnalysis)
             }
-            onSaveAndAnalyze={(draft) =>
-              saveAndAnalyzeMeal(draft, formSession, editId)
+            onSaveAndAnalyze={(draft, photoAnalysis) =>
+              saveAndAnalyzeMeal(draft, photoAnalysis, formSession, editId)
             }
             requestAiConsent={requestAiConsent}
             onAnalyzePhoto={analyzePhotoForMeal}
@@ -1017,7 +1051,7 @@ function createStyles({ color, type }: ThemeTokens) {
   fade: {
     position: "absolute", left: 0, right: 0, bottom: 0,
     ...(Platform.OS === "web"
-      ? { backgroundImage: `linear-gradient(to bottom, transparent, ${color.paper} 55%)` }
+      ? { backgroundImage: `linear-gradient(to bottom, transparent, ${color.paper} 82%)` }
       : { backgroundColor: "transparent" }),
   } as ViewStyle,
   });

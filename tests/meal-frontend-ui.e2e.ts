@@ -16,6 +16,27 @@ const wire = {
   ], uncertainty: ['照片边缘部分遮挡。'],
 };
 
+test('餐食时间可手填或选择，未配置 AI 时可从拍照卡片直达设置', async ({ page }) => {
+  await page.goto('/');
+  await page.getByText('记饮食', { exact: true }).click();
+  const time = page.getByLabel('发生时间（YYYY-MM-DD HH:mm）', { exact: true });
+  await time.fill('2026-12-10 12:30');
+  await page.getByRole('button', { name: '选择发生时间', exact: true }).click();
+  await page.getByRole('button', { name: '选择日期 2026-12-11', exact: true }).click();
+  await page.getByRole('button', { name: '确定时间', exact: true }).click();
+  await expect(time).toHaveValue('2026-12-11 12:30');
+
+  const picker = page.waitForEvent('filechooser');
+  await page.getByText('选择照片', { exact: true }).click();
+  await (await picker).setFiles({ name: 'unconfigured.png', mimeType: 'image/png', buffer: png });
+  await expect(page.getByTestId('meal-save-and-analyze')).toBeDisabled();
+  await expect(page.getByLabel('备注（可选）', { exact: true })).toHaveAttribute('placeholder', '补充菜名、烹调方式或少油去皮等信息（选填）');
+  const settings = page.getByTestId('meal-open-ai-settings');
+  await expect(settings).toHaveText('去配置 AI');
+  await settings.click();
+  await expect(page.getByRole('dialog').getByLabel('API 地址', { exact: true })).toBeVisible();
+});
+
 test('生产餐食入口在识别页本地计算数量，确认后回填精简营养值并隐藏分析过程', async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -71,6 +92,8 @@ test('生产餐食入口在识别页本地计算数量，确认后回填精简�
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: /米饭、红色饮品 午餐/ }).click();
   await expect(page.getByTestId('current-meal-analysis').getByText(/每 100 g：热量 130～150 kcal/)).toBeVisible();
+  await expect(page.getByTestId('current-meal-analysis').getByText('配方依据：按熟米饭的典型含水量估计可食用成品。')).toBeVisible();
+  await expect(page.getByTestId('current-meal-analysis').getByText('营养假设：未额外加油。')).toBeVisible();
   await page.getByRole('button', { name: '填写菜品数量', exact: true }).click();
   await page.getByLabel('菜品 1 食用量', { exact: true }).fill('250');
   await page.getByRole('button', { name: '保存营养校正', exact: true }).click();

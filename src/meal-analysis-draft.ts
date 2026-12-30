@@ -1,7 +1,11 @@
 import { z } from 'zod';
+import { hasSuggestedMealCalories } from './domain';
 import { mealAnalysisSchema, mealComponentSchema } from './nutrition-schema';
 import { buildMealReviewAnalysis, type MealReviewRow } from './meal-review';
-import { createManualNutritionAnalysis, exactNutritionEstimate, nutritionFieldsFromAnalysis, parseMealNutritionFields, type MealNutritionFields } from './meal-nutrition-fields';
+import {
+  createManualNutritionAnalysis, exactNutritionEstimate, nutritionFieldsFromAnalysis, parseMealNutritionFields,
+  type MealNutritionFields, type MealNutritionReuseSource,
+} from './meal-nutrition-fields';
 import type { MealRecord } from './types';
 import type { PhotoAnalysisResult, PhotoAnalysisSnapshot } from './ui/app-types';
 
@@ -9,6 +13,7 @@ export type MealAnalysisDraft = {
   version: 1;
   /** The record against which this form was opened, not a new input revision. */
   base?: { id: string; revision: number };
+  reusedFrom?: MealNutritionReuseSource;
   confirmed: PhotoAnalysisSnapshot | null;
   history: PhotoAnalysisSnapshot[];
   preserveEstimatedQuantities: boolean;
@@ -47,6 +52,7 @@ const rowSchema = z.object({
 export const mealAnalysisDraftSchema = z.object({
   version: z.literal(1),
   base: z.object({ id: string.min(1).max(256), revision: z.number().int().positive() }).strict().optional(),
+  reusedFrom: z.object({ date: z.iso.date(), origin: z.enum(['manual', 'ai-verified']) }).strict().optional(),
   confirmed: snapshotSchema.nullable(), history: z.array(snapshotSchema),
   preserveEstimatedQuantities: z.boolean(),
   review: z.object({
@@ -123,18 +129,22 @@ export function prepareMealAnalysisForSave(
     .every((key) => fields[key].trim() === sourceFields[key]);
   let estimate: MealRecord['estimate'];
   let hasEffectiveVersion = Boolean(source);
-  if (unchanged) {
+  if (unchanged && !state.reusedFrom) {
     if (!state.confirmed && initial?.estimateStatus === 'estimated' && initial.estimate
       && (['calories', 'protein', 'carbs', 'fat'] as const).every((key) => fields[key].trim() === String(initial.estimate![key])))
       estimate = initial.estimate;
   } else {
     const ranges = parseMealNutritionFields(fields);
-    estimate = source ? undefined : exactNutritionEstimate(ranges);
+    estimate = source || state.reusedFrom?.origin === 'ai-verified' ? undefined : exactNutritionEstimate(ranges);
     hasEffectiveVersion ||= ranges !== null;
     if (source || ranges) {
       const createdAt = new Date().toISOString();
+      const preserveSuggestedCalories = hasSuggestedMealCalories(source?.analysis)
+        && Boolean(sourceFields?.calories) && fields.calories.trim() === sourceFields?.calories;
       versions.push({ model: 'local/manual-nutrition', createdAt,
-        analysis: createManualNutritionAnalysis(source?.analysis, ranges, fields.foodName, createdAt) });
+        analysis: createManualNutritionAnalysis(source?.analysis, ranges, fields.foodName, createdAt, {
+          reusedFrom: state.reusedFrom, preserveSuggestedCalories,
+        }) });
     }
   }
   const final = hasEffectiveVersion ? versions.at(-1) : undefined;

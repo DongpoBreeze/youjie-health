@@ -68,8 +68,10 @@ function createStyles({ color, shadow, type }: ThemeTokens) {
     },
     nav: {
       width: "100%", maxWidth: 440, height: 64, flexDirection: "row", alignItems: "center",
-      paddingHorizontal: space.xs, borderRadius: radius.card, backgroundColor: color.navBg, ...shadow.card,
-      ...(Platform.OS === "web" ? { backdropFilter: "blur(12px)" } : {}),
+      paddingHorizontal: space.xs, borderRadius: radius.card, ...shadow.card,
+      ...(Platform.OS === "web"
+        ? { backgroundColor: color.navBg, backdropFilter: "blur(12px)" }
+        : { backgroundColor: color.surface, borderWidth: 1, borderColor: color.lineStrong }),
     } as ViewStyle,
     rail: {
       width: 96, alignSelf: "stretch", flexShrink: 0, paddingVertical: space.xl,

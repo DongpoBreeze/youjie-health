@@ -1,6 +1,6 @@
 # CLAUDE.md — 日常有节 (`youjie-health`) 项目同步与协作指南
 
-> 最后同步日期：2026-12-30（分支 `codex/health-recording-updates`，`v0.2.0 / code 10` 包含 Wave P0 + Wave P1 及两轮 Claude Code `claude-opus-5-6` / `xhigh` 独立代码审查收口）。
+> 最后同步日期：2026-12-30（分支 `codex/health-recording-updates`，`v0.2.0 / code 10` 包含 Wave P0 + Wave P1 + 路线 1 营养诚实性与体验加固，经多轮 Claude Code `claude-opus-5-6` / `xhigh` 独立代码审查收口）。
 
 ## 1. 项目定位与技术栈
 
@@ -31,6 +31,11 @@
    - 餐食核对页（`meal-review.tsx`）：每 100 g 营养参考默认折叠，仅在营养参考缺失、非法或改名/改做法过期时自动展开（逐键输入小数份数不误触展开），底部常驻本餐合计；
    - 表单拆分：`training-form.tsx` 拆出 `src/ui/training-form-state.ts` 与 `src/ui/training-exercise-card.tsx`；`weight-form.tsx` 显式使用 `tone="weight"`；
    - 桌面与动效：`App.tsx` 与 `tab-bar.tsx` 在 `width >= 840` 启用左侧 `NavigationRail`（含左侧安全区留白）+ 首页双栏布局；`motion.tsx` 提供响应式 `useReducedMotion()` 并接入 `App.tsx`、`Reveal` 与 `Toast`；`deploy-pages.yml` 部署前先跑离线门禁。
+
+### D. 路线 1 营养诚实性、减脂体验与 UI 细节加固
+1. **营养诚实性与热量口径**：区分「按目标建议量预填（`origin: 'estimated'`）」与「用户核对/手填」，未核对建议量不再误判超标或记入超标天数，同时当已核对部分单独超过 `target × 1.05` 时保留超标判定；新增 5% 超标容差带与「克数无误」原值确认按钮；「再吃一次」严格拒绝对不完整小计或未核对记录复用营养，并忠实标注复用自 AI 核对记录的来源；`applyBackgroundMealAnalysis` 在已有已确认营养时仅将识别结果存入审计历史且仍替换占位菜名；补齐蛋白质参考区间（`calculateProteinReference`）与每 100 g 热量-三大宏量非阻塞一致性提醒。
+2. **核心体验与趋势统计**：新增新建饮食「再吃一次」快捷复用（保留当前餐次与用户手写备注）与 `DateTimeField` 进食时间选择；新建餐食跳转「去配置 AI」前持久化草稿并在设置关闭后回到原草稿；日均热量/蛋白质排除尚未结束的今天（仅今天有值时回退）；体重趋势与保存 Toast 统一按日取最后一次测量的 7 日滚动均值（超 6 天未称重改为「截至 MM-DD 的 7 日均值」）；称重不再暗改热量目标或使早期 AI 总结失效；训练恢复提示与当日睡眠采用当日有效睡眠总时长，避免午睡误报。
+3. **UI 细节与原生底栏修复**：全面清除 `src/ui/` 残留的 `fontWeight: "800"`（避免 Windows Segoe UI 跳变 Black 900），加深浅色训练主按钮对比度至 `#1F6F62`；饮食核对底栏改为两行布局并避免四位数折行；移动 Web 底部渐隐遮罩缩至 `48 + insets.bottom`，Android/iOS 原生端底栏改用不透明表面 + 边框并补齐零依赖三段遮罩，消除悬浮底栏穿透与下缘漏字。
 
 ## 3. 代码结构与重点文件
 

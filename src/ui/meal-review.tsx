@@ -6,9 +6,11 @@ import { buildMealReviewAnalysis, type MealReviewRow } from "../meal-review";
 import type { MealPortionReference } from "../meal-portion-reference";
 import { nutritionDataset } from "../nutrition";
 import { parseCorrectionRange } from "../nutrition-correction";
+import { checkMacroCalorieConsistency } from "../profile-health";
 import { resolveAiHouseholdMeasure } from "../../shared/nutrition.mjs";
 import { Banner, Card, Field, SmallButton, useBaseStyles } from "./components";
 import { AnalysisWaitTime } from "./analysis-wait-time";
+import { MealRecipeBasis } from "./meal-analysis";
 import { MEAL_ANALYSIS_STAGE_TIMEOUT_MS } from "../ai-provider";
 import { nutritionRangeLabel } from "./format";
 import { radius, space, type ThemeTokens } from "./theme";
@@ -19,15 +21,16 @@ const nutrients = [
   ["carbs", "碳水", "g"], ["fat", "脂肪", "g"],
 ] as const;
 
-function hasValidReference(row: MealReviewRow) {
+function parseReference(row: MealReviewRow) {
   try {
     const [calories, protein, carbs, fat] = nutrients.map(([key, label]) => {
       const { min, max } = row.nutrients[key];
       return parseCorrectionRange(min, max, key === "calories" ? 900 : 100, label);
     });
-    return Boolean(calories && protein && carbs && fat && protein.min + carbs.min + fat.min <= 100);
+    return calories && protein && carbs && fat && protein.min + carbs.min + fat.min <= 100
+      ? { calories, protein, carbs, fat } : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -60,7 +63,7 @@ export function MealReviewPage(props: Props) {
   const base = useBaseStyles();
   const st = useThemedStyles(createStyles);
   const reference = props.portionReference;
-  const hasEstimatedQuantity = props.rows.some((row) => row.quantity.trim() && row.quantityOrigin === 'estimated');
+  const unconfirmedCount = props.rows.filter((row) => row.quantity.trim() && row.quantityOrigin === "estimated").length;
   const hasEligibleBlankQuantity = props.rows.some((row) => !row.quantity.trim() && !row.quantityEdited && !row.component.userQuantityCleared);
   const hasNewEstimatedQuantity = props.rows.some((row) => row.quantity.trim() && row.quantityOrigin === 'estimated'
     && (!row.component.userQuantity || row.component.userQuantity.amount !== Number(row.quantity)
@@ -112,7 +115,9 @@ export function MealReviewPage(props: Props) {
         } catch (e) {
           inputError = e instanceof Error ? e.message : "请检查本菜的食用量和每 100 g 营养。";
         }
-        const needsReference = !hasValidReference(row);
+        const per100g = parseReference(row);
+        const needsReference = !per100g;
+        const macroHint = per100g ? checkMacroCalorieConsistency(per100g) : null;
         const referenceStale = needsReference && (!unchanged || row.component.nutritionReferenceStale === true);
         const estimatedQuantity = row.quantityOrigin === "estimated" ? row.quantity.trim() : "";
         const quantityHint = estimatedQuantity ? `估计食用量 ${estimatedQuantity} g，可修改。`
@@ -132,6 +137,7 @@ export function MealReviewPage(props: Props) {
             <Field label={`${prefix} 做法`} value={row.cookingMethod} disabled={props.busy} onChangeText={(cookingMethod) => props.onChange(row.id, { cookingMethod })} placeholder="例如：蒸、煮、炒；未知可留空" />
           </View>
           <View testID={`review-dish-${index + 1}-quantity-control`}>
+            <Text style={st.quantityBasis}>食用量按可食用熟重填写。</Text>
             <Field label={`${prefix} ${row.quantityUnit === "g" ? "食用量" : "食用份数"}`} value={row.quantity} disabled={props.busy} keyboardType="numeric"
               labelAccessory={measure ? <View testID={`review-dish-${index + 1}-quantity-unit`} style={st.unitControl}>
                 {([["g", "克（g）"], ["household", "家用份数"]] as const).map(([unit, label]) => <Pressable key={unit}
@@ -143,6 +149,13 @@ export function MealReviewPage(props: Props) {
               </View> : <Text style={st.unitText}>克（g）</Text>}
               placeholder={row.quantityUnit === "g" ? "克（g），留空不计入" : "份数，例如 0.5"} onChangeText={(quantity) => props.onChange(row.id, { quantity })} />
             <View style={st.quickQuantities}>
+              {estimatedQuantity ? <Pressable testID={`review-dish-${index + 1}-confirm-quantity`}
+                accessibilityRole="button" accessibilityLabel={`确认菜品 ${index + 1} 克数无误`}
+                accessibilityState={{ disabled: props.busy }} disabled={props.busy}
+                onPress={() => props.onChange(row.id, { quantity: row.quantity })}
+                style={({ pressed }) => [st.quickQuantity, st.quickQuantitySelected, pressed && base.pressed, props.busy && base.dim]}>
+                <Text style={st.quickQuantityText}>克数无误</Text>
+              </Pressable> : null}
               {[50, 100, 150, 200, 300].map((grams) => <Pressable key={grams}
                 accessibilityRole="button" accessibilityLabel={`${grams} g`} disabled={props.busy}
                 accessibilityState={{ selected: row.quantityUnit === "g" && Number(row.quantity) === grams, disabled: props.busy }}
@@ -170,8 +183,9 @@ export function MealReviewPage(props: Props) {
             </View>
             {dishHint ? <Text style={[st.previewHint, inputError && st.errorText]}>{dishHint}</Text> : null}
           </View>
+          {macroHint && <Text testID={`review-dish-${index + 1}-macro-hint`} style={st.macroHint}>{macroHint}</Text>}
           <DishReference row={row} index={index + 1} busy={props.busy} needsAttention={needsReference}
-            stale={referenceStale} onChange={props.onChange} />
+            stale={referenceStale} outdatedBasis={!unchanged || row.nutritionEdited} onChange={props.onChange} />
         </Card>;
       })}
       <SmallButton icon="add-outline" label="添加菜品" onPress={props.onAdd} disabled={props.busy || props.rows.length >= 20} />
@@ -181,15 +195,21 @@ export function MealReviewPage(props: Props) {
     </ScrollView>
     <View style={st.footer}>
       <View testID="review-nutrition-preview" style={st.summary} accessibilityLiveRegion="polite">
-        <Text style={st.summaryTitle}>{missingQuantities?.length || unknownNutrition?.length ? "已计入菜品小计" : hasEstimatedQuantity ? "本餐营养估计" : "本餐营养"}</Text>
+        <View style={st.summaryHeader}>
+          <Text style={st.summaryTitle}>{missingQuantities?.length || unknownNutrition?.length ? "已计入菜品小计" : unconfirmedCount > 0 ? "本餐营养估计" : "本餐营养"}</Text>
+          <Text style={st.summaryLabel}>热量 <Text style={st.summaryCalories}>
+            {props.preview?.calories ? `约 ${nutritionRangeLabel(props.preview.calories, "calories", "\u00A0kcal")}` : "—"}
+          </Text></Text>
+        </View>
         <View style={st.summaryRow}>
-          {nutrients.map(([key, label, unit]) => <Text key={key} style={[st.summaryValues, st.summaryMetric, key === "calories" && st.summaryCalories]}>
+          {nutrients.slice(1).map(([key, label, unit]) => <Text key={key} style={[st.summaryValues, st.summaryMetric]}>
             <Text style={st.summaryLabel}>{label}{"\n"}</Text>
-            {props.preview?.[key] ? `约 ${nutritionRangeLabel(props.preview[key], key, ` ${unit}`)}` : "—"}
+            <Text>{props.preview?.[key] ? `约 ${nutritionRangeLabel(props.preview[key], key, `\u00A0${unit}`)}` : "—"}</Text>
           </Text>)}
         </View>
         {!props.preview ? <Text numberOfLines={2} style={st.errorText}>{props.rows.length > 0 ? "暂无法计算本餐营养，请检查菜品预览。" : props.previewHint || "请添加菜品后预览。"}</Text>
           : !props.preview.calories ? <Text style={st.summaryValues}>补全食用量和营养参考后可计算合计。</Text> : null}
+        {unconfirmedCount > 0 && <Text style={st.summaryLabel}>{`仍有 ${unconfirmedCount} 道建议量未核对，保存后继续待核对`}</Text>}
       </View>
       <View style={st.secondaryActions}>
         <Pressable accessibilityRole="button" accessibilityState={{ disabled: props.busy }} disabled={props.busy}
@@ -210,12 +230,13 @@ export function MealReviewPage(props: Props) {
   </KeyboardAvoidingView>;
 }
 
-function DishReference({ row, index, busy, needsAttention, stale, onChange }: {
+function DishReference({ row, index, busy, needsAttention, stale, outdatedBasis, onChange }: {
   row: MealReviewRow;
   index: number;
   busy: boolean;
   needsAttention: boolean;
   stale: boolean;
+  outdatedBasis: boolean;
   onChange: Props["onChange"];
 }) {
   const { color } = useTheme();
@@ -238,7 +259,8 @@ function DishReference({ row, index, busy, needsAttention, stale, onChange }: {
     </Pressable>
     {expanded && <View style={st.references}>
       {stale && <Text style={st.previewHint}>菜名或做法已修改，请填写新参考或用「AI 复核」。</Text>}
-      <Text style={st.help}>确定值的上下限可填相同数字。未知时全部留空。</Text>
+      <Text style={st.help}>每 100 g 营养按可食用熟重估算。确定值的上下限可填相同数字。未知时全部留空。</Text>
+      <MealRecipeBasis component={row.component} outdated={outdatedBasis} />
       {nutrients.map(([key, label, unit]) => <View key={key} style={st.rangeRow}>
         <Field label={`菜品 ${index} 每100g${label}下限`} value={row.nutrients[key].min} disabled={busy} keyboardType="numeric" placeholder={`${label}下限 ${unit}`}
           onChangeText={(min) => onChange(row.id, { nutrients: { ...row.nutrients, [key]: { ...row.nutrients[key], min } } })} />
@@ -269,23 +291,26 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   quickQuantitySelected: { borderColor: color.meal, backgroundColor: color.mealTint },
   quickQuantityText: { ...type.small, ...type.numeric, fontWeight: "700", color: color.ink },
   quantityHint: { ...type.small, marginTop: space.xs },
+  quantityBasis: { ...type.small, marginBottom: space.xs },
   dishPreview: { padding: space.md, marginVertical: space.sm, borderRadius: radius.inner, backgroundColor: color.mealTint },
   previewTitle: { ...type.small, color: color.mealText, fontWeight: "700", marginBottom: space.sm },
   previewGrid: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
   previewItem: { flexGrow: 1, flexBasis: "45%", minWidth: 0 },
   previewValue: { ...type.label, ...type.numeric },
   previewHint: { ...type.small, color: color.mealText, marginTop: space.sm },
+  macroHint: { ...type.small, color: color.mealText, backgroundColor: color.mealTint, borderRadius: radius.input, paddingHorizontal: space.sm, paddingVertical: space.xs },
   referenceToggle: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, paddingHorizontal: space.sm, borderRadius: radius.pill },
   referenceTogglePressed: { backgroundColor: color.pressed },
   referenceLabel: { ...type.label, color: color.primary },
   references: { paddingHorizontal: space.sm },
   summary: { backgroundColor: color.mealTint, borderRadius: radius.inner, paddingHorizontal: space.md, paddingVertical: space.sm },
-  summaryTitle: { ...type.small, fontWeight: "700", color: color.mealText, marginBottom: space.xs },
+  summaryHeader: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: space.sm, marginBottom: space.xs },
+  summaryTitle: { ...type.small, fontWeight: "700", color: color.mealText },
   summaryRow: { flexDirection: "row", gap: space.xs },
   summaryValues: { ...type.small, ...type.numeric, color: color.ink },
   summaryMetric: { flex: 1, minWidth: 0 },
-  summaryCalories: { flex: 1.3 },
-  summaryLabel: { color: color.mealText },
+  summaryCalories: { ...type.label, ...type.numeric },
+  summaryLabel: { ...type.small, color: color.mealText },
   errorText: { ...type.small, color: color.danger },
   footer: { width: "100%", maxWidth: 680, alignSelf: "center", gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: color.line, backgroundColor: color.paper },
   secondaryActions: { flexDirection: "row", gap: space.md },

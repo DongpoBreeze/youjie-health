@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import JSZip from 'jszip';
 import {
-  BMI_SCALE, bmiMarkerRatio, bmiSegmentMarkerRatio, bmiStatus, bmiWeightBreakpoints, calculateProfileHealth, effectiveCalorieTarget,
+  BMI_SCALE, bmiMarkerRatio, bmiSegmentMarkerRatio, bmiStatus, bmiWeightBreakpoints, calculateProfileHealth,
+  calculateProteinReference, checkMacroCalorieConsistency, effectiveCalorieTarget,
   formatBmiDisplay, initialCalorieTargetMode, profileAgeGroup, profileAgeReference, profileAgeValidationError, profileFromForm, profileInputNumber,
 } from '../src/profile-health';
 import { BackupError, createBackupArchive, mergeBackupData, parseBackupArchive, validateAppData } from '../src/backup';
@@ -11,6 +12,42 @@ import { summaryInputSnapshot } from '../src/domain';
 import { emptyData, type Profile } from '../src/types';
 
 const ready = (changes: Partial<Profile> = {}) => calculateProfileHealth({ goal: 'health', heightCm: 170, weightKg: 70, ...changes });
+
+test('protein reference uses actual weight and selects a range by goal', () => {
+  const profile = { ageYears: 18, heightCm: 175, weightKg: 70 };
+  const general = { minG: 84, maxG: 112, basisWeightKg: 70, adjusted: false, note: '一般成人参考（肾功能异常请遵医嘱）' };
+  assert.deepEqual(calculateProteinReference({ ...profile, goal: 'health' }), general);
+  assert.deepEqual(calculateProteinReference({ weightKg: 70 }), general);
+  assert.deepEqual(calculateProteinReference({ ...profile, heightCm: 99 }), general);
+  for (const goal of ['fat-loss', 'muscle-gain'] as const) {
+    assert.deepEqual(calculateProteinReference({ ...profile, goal }), { ...general, minG: 112, maxG: 154 });
+  }
+  assert.equal(calculateProteinReference({ heightCm: 200, weightKg: 96 })?.adjusted, false);
+});
+
+test('protein reference adjusts the weight above BMI 24 and preserves adult applicability limits', () => {
+  const profile = { heightCm: 170, weightKg: 100, goal: 'fat-loss' as const };
+  assert.deepEqual(calculateProteinReference({ ...profile, ageYears: 64 }), {
+    minG: 116, maxG: 160, basisWeightKg: 72.7, adjusted: true, note: '一般成人参考（肾功能异常请遵医嘱）',
+  });
+  for (const ageYears of [17, 65, 121]) assert.equal(calculateProteinReference({ ...profile, ageYears }), null);
+  for (const weightKg of [undefined, NaN, Infinity, 19.9, 300.1]) {
+    assert.equal(calculateProteinReference({ ...profile, weightKg }), null);
+  }
+});
+
+test('macro-calorie consistency uses the two interval boundaries and treats alcohol as a possible explanation', () => {
+  const macros = { protein: { min: 20, max: 25 }, carbs: { min: 20, max: 30 }, fat: { min: 10, max: 20 } };
+  const consistent = { ...macros, calories: { min: 250, max: 400 } };
+  assert.equal(checkMacroCalorieConsistency(consistent), null);
+  for (const nutrient of ['calories', 'protein', 'carbs', 'fat'] as const) {
+    assert.equal(checkMacroCalorieConsistency({ ...consistent, [nutrient]: null }), null);
+  }
+  assert.equal(checkMacroCalorieConsistency({ ...macros, calories: { min: 100, max: 180 } }), null);
+  assert.match(checkMacroCalorieConsistency({ ...macros, calories: { min: 100, max: 179.9 } }) ?? '', /建议核对克数或每 100 g 参考/);
+  assert.equal(checkMacroCalorieConsistency({ ...macros, calories: { min: 580, max: 600 } }), null);
+  assert.match(checkMacroCalorieConsistency({ ...macros, calories: { min: 580.1, max: 600 } }) ?? '', /酒精或未列成分可能带来额外热量/);
+});
 
 test('Chinese adult BMI boundaries classify the raw value before display rounding', () => {
   for (const [bmi, status] of [

@@ -15,13 +15,14 @@ type Options = Pick<ReturnType<typeof useAppData>, "dataRef" | "commit" | "ready
   aiSettingsIssue: string;
   requestAiConsent: (title: string, detail: string, onConfirm: () => void) => void;
   openMealForCompletion: (mealId: string) => void;
+  onOpenAiSettings?: () => void;
   onError: (message: string) => void;
   showToast: (message: string, options?: Pick<ToastProps, "tone" | "durationMs" | "actionLabel" | "onAction">) => void;
 };
 
 export function useBackgroundMeals({
   dataRef, commit, ready, readFailure, epoch, aiSettings, aiSettingsIssue,
-  requestAiConsent, openMealForCompletion, onError, showToast,
+  requestAiConsent, openMealForCompletion, onOpenAiSettings, onError, showToast,
 }: Options) {
   const [bgMealJobs, setBgMealJobs] = useState<Record<string, BackgroundMealJob>>({});
   const controllers = useRef(new Map<string, AbortController>());
@@ -73,9 +74,11 @@ export function useBackgroundMeals({
   useEffect(() => () => abortAllBackgroundMeals(), [abortAllBackgroundMeals]);
 
   const startBackgroundMealAnalysis = useCallback(async (meal: MealRecord) => {
-    if (aiSettingsIssue || !isAiConfigured()) {
+    const configured = isAiConfigured();
+    if (aiSettingsIssue || !configured) {
       showToast(aiSettingsIssue || "AI 尚未配置。照片已保存，配置后可重新识别。", {
         tone: aiSettingsIssue ? "warning" : "info", durationMs: 4200,
+        ...(!configured && onOpenAiSettings ? { actionLabel: "去设置", onAction: onOpenAiSettings } : {}),
       });
       await restoreOrphanedPlaceholders();
       return;
@@ -112,9 +115,13 @@ export function useBackgroundMeals({
       if (!outcome || !requestIsCurrent()) return;
       const { updated, autoEstimated, estimatedCalories } = outcome;
       const onAction = () => openMealForCompletion(meal.id);
-      if (autoEstimated && estimatedCalories !== null) {
-        showToast(`「${updated.foodName}」识别完成：约 ${Math.round(estimatedCalories)} kcal（AI 估算，可随时微调）`, {
-          tone: "success", durationMs: 5500, actionLabel: "去微调", onAction,
+      if (outcome.preservedConfirmedNutrition) {
+        showToast(`「${updated.foodName}」已完成 AI 菜品识别，已保留你填写的营养数据。`, {
+          tone: "info", durationMs: 5500, actionLabel: "去查看", onAction,
+        });
+      } else if (autoEstimated && estimatedCalories !== null) {
+        showToast(`「${updated.foodName}」已识别菜品并按目标建议量预填（约 ${Math.round(estimatedCalories)} kcal），核对实际克数后计入达标判断`, {
+          tone: "success", durationMs: 5500, actionLabel: "去核对", onAction,
         });
       } else {
         showToast(`「${updated.foodName}」已识别菜品，补充食用量后计入今日营养。`, {
@@ -143,7 +150,7 @@ export function useBackgroundMeals({
       }
       await restoreOrphanedPlaceholders();
     }
-  }, [aiSettingsIssue, commit, dataRef, epoch, openMealForCompletion, removeJob, restoreOrphanedPlaceholders, showToast]);
+  }, [aiSettingsIssue, commit, dataRef, epoch, onOpenAiSettings, openMealForCompletion, removeJob, restoreOrphanedPlaceholders, showToast]);
 
   const cancelBackgroundMeal = useCallback((mealId: string) => {
     void abortBackgroundMeal(mealId).then((restored) => {
@@ -153,12 +160,12 @@ export function useBackgroundMeals({
 
   const retryBackgroundMeal = useCallback((mealId: string) => {
     if (!dataRef.current.meals.some((item) => item.id === mealId)) return;
-    if (aiSettingsIssue) {
-      showToast(aiSettingsIssue, { tone: "warning", durationMs: 4200 });
-      return;
-    }
-    if (!isAiConfigured()) {
-      showToast("AI 尚未配置。请先在“设置 → AI 服务设置”中连接 AI。", { tone: "info", durationMs: 4200 });
+    const configured = isAiConfigured();
+    if (aiSettingsIssue || !configured) {
+      showToast(aiSettingsIssue || "AI 尚未配置。请先在“设置 → AI 服务设置”中连接 AI。", {
+        tone: aiSettingsIssue ? "warning" : "info", durationMs: 4200,
+        ...(!configured && onOpenAiSettings ? { actionLabel: "去设置", onAction: onOpenAiSettings } : {}),
+      });
       return;
     }
     const requestEpoch = epoch.current;
@@ -172,7 +179,7 @@ export function useBackgroundMeals({
         if (latest) void startBackgroundMealAnalysis(latest);
       },
     );
-  }, [aiSettings, aiSettingsIssue, dataRef, epoch, requestAiConsent, showToast, startBackgroundMealAnalysis]);
+  }, [aiSettings, aiSettingsIssue, dataRef, epoch, onOpenAiSettings, requestAiConsent, showToast, startBackgroundMealAnalysis]);
 
   return {
     bgMealJobs, startBackgroundMealAnalysis, abortBackgroundMeal, cancelBackgroundMeal,

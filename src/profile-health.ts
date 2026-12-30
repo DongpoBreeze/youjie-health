@@ -1,4 +1,4 @@
-import type { Goal, Profile } from './types';
+import type { Goal, NutrientRange, Profile } from './types';
 
 export type BmiStatus = '偏瘦' | '正常' | '超重' | '肥胖';
 export type CalorieTargetMode = 'recommended' | 'manual';
@@ -118,6 +118,45 @@ export function profileAgeReference(ageYears: unknown): ProfileAgeReference {
         ? `${profileAgeValidationError(ageYears)}核对前暂不使用普通成人分类或自动建议。`
         : null;
   return { group, label: labels[group], adultApplicable: group === 'unknown' || group === 'adult', reason };
+}
+
+export function calculateProteinReference(profile: Profile): {
+  minG: number;
+  maxG: number;
+  basisWeightKg: number;
+  adjusted: boolean;
+  note: string;
+} | null {
+  const { ageYears, heightCm, weightKg, goal } = profile;
+  if (!profileAgeReference(ageYears).adultApplicable || !within(weightKg, PROFILE_BODY_BOUNDS.weightKg)) return null;
+
+  const squareMetres = within(heightCm, PROFILE_BODY_BOUNDS.heightCm) ? (heightCm / 100) ** 2 : null;
+  const adjusted = squareMetres !== null && weightKg / squareMetres > 24;
+  const referenceWeight = adjusted ? 22 * squareMetres : weightKg;
+  const basis = referenceWeight + 0.25 * (weightKg - referenceWeight);
+  const [minFactor, maxFactor] = goal === 'fat-loss' || goal === 'muscle-gain' ? [1.6, 2.2] : [1.2, 1.6];
+  return {
+    minG: Math.round(basis * minFactor),
+    maxG: Math.round(basis * maxFactor),
+    basisWeightKg: Number(basis.toFixed(1)),
+    adjusted,
+    note: '一般成人参考（肾功能异常请遵医嘱）',
+  };
+}
+
+export function checkMacroCalorieConsistency(nutrients: {
+  calories: NutrientRange | null;
+  protein: NutrientRange | null;
+  carbs: NutrientRange | null;
+  fat: NutrientRange | null;
+}): string | null {
+  const { calories, protein, carbs, fat } = nutrients;
+  if (!calories || !protein || !carbs || !fat) return null;
+  const macroMin = protein.min * 4 + carbs.min * 4 + fat.min * 9;
+  const macroMax = protein.max * 4 + carbs.max * 4 + fat.max * 9;
+  if (macroMin > calories.max * 1.25 + 25) return '三大营养素折算热量明显高于标称热量，建议核对克数或每 100 g 参考。';
+  if (calories.min > macroMax * 1.35 + 40) return '标称热量明显高于三大营养素折算热量，酒精或未列成分可能带来额外热量，可核对营养数据。';
+  return null;
 }
 
 function validGoal(goal: unknown): goal is Goal {

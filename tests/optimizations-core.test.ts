@@ -24,6 +24,11 @@ function meal(id = 'meal', changes: Partial<MealRecord> = {}): MealRecord {
 }
 
 const components = ['鸡肉', '米饭', '配菜'].map((label) => ({ label, foodId: null, grams: null, uncertainty: [] }));
+const suggestedComponents: NonNullable<MealAnalysis['components']> = [
+  { ...components[0], userQuantity: { amount: 120, unit: 'g', origin: 'estimated' } },
+  { ...components[1], userQuantity: { amount: 90, unit: 'g', origin: 'estimated' } },
+  { ...components[2], userQuantity: null },
+];
 function analysis(changes: Partial<MealAnalysis> = {}): MealAnalysis {
   return {
     status: 'approximate', foodName: '鸡肉饭', ...nutrients, assumptions: [], advice: '', components,
@@ -80,6 +85,7 @@ function aiSummary(data: AppData, id = 'ai'): DailySummary {
 test('meal nutrition status and per-nutrient reader handle complete, partial and unknown coverage', () => {
   const complete = analysedMeal();
   assert.deepEqual(mealNutritionStatus(complete), { ...nutrients, hasCalories: true, hasAnyNutrient: true,
+    hasUnconfirmedSuggestedQuantity: false, allSuggestedOnly: false,
     isIncomplete: false, missingLabels: [], countedDishes: 3, totalDishes: 3, needsPortionInput: false });
 
   const partial = mealNutritionStatus(partialMeal());
@@ -112,6 +118,7 @@ test('meal nutrition status and per-nutrient reader handle complete, partial and
 test('manual nutrition remains authoritative, zero is known, and stale meal analysis contributes nothing', () => {
   const old = { ...partialMeal(), revision: 2 };
   assert.deepEqual(mealNutritionStatus(old), { calories: null, protein: null, carbs: null, fat: null, hasCalories: false,
+    hasUnconfirmedSuggestedQuantity: false, allSuggestedOnly: false,
     hasAnyNutrient: false, isIncomplete: false, missingLabels: [], totalDishes: 0, countedDishes: 0, needsPortionInput: false });
   const manual = { ...old, estimateStatus: 'estimated' as const, estimate: { calories: 350, protein: 20, carbs: 40, fat: 0 } };
   assert.deepEqual(mealCalories(manual), range(350));
@@ -123,6 +130,28 @@ test('manual nutrition remains authoritative, zero is known, and stale meal anal
   const override = analysedMeal(analysis({ status: 'estimated', fat: null, nutritionSource: { provider: 'manual', method: 'manual-total-v1' } }));
   assert.equal(mealNutritionStatus(override).fat, null);
   assert.equal(mealNutritionStatus(override).hasAnyNutrient, true);
+});
+
+test('meal nutrition distinguishes pure suggestions, mixed and confirmed quantities, and skips inactive analyses', () => {
+  const suggested = analysedMeal(analysis({ components: suggestedComponents }));
+  const flags = (record: MealRecord) => {
+    const { hasUnconfirmedSuggestedQuantity, allSuggestedOnly } = mealNutritionStatus(record);
+    return [hasUnconfirmedSuggestedQuantity, allSuggestedOnly];
+  };
+  assert.deepEqual(flags(suggested), [true, true]);
+  for (const origin of ['user', undefined] as const) {
+    const confirmedDish = { ...components[0], userQuantity: { amount: 120, unit: 'g' as const, origin } };
+    assert.deepEqual(flags(analysedMeal(analysis({ components: [confirmedDish, ...suggestedComponents.slice(1)] }))), [true, false]);
+    assert.deepEqual(flags(analysedMeal(analysis({ components: [confirmedDish] }))), [false, false]);
+  }
+  assert.deepEqual(flags({ ...suggested, revision: 2 }), [false, false]);
+  assert.deepEqual(flags({
+    ...suggested, analyses: [...suggested.analyses!, ...analysedMeal().analyses!],
+  }), [false, false]);
+  assert.deepEqual(flags(analysedMeal(analysis({ components: suggestedComponents, status: 'estimated', nutritionSource: undefined }))), [false, false]);
+  assert.deepEqual(flags({
+    ...suggested, estimateStatus: 'estimated', estimate: { calories: 400, protein: 20, carbs: 35, fat: 10 },
+  }), [false, false]);
 });
 
 test('daily focus applies each priority in order and reuses its exact sentence in Markdown', () => {
@@ -166,6 +195,50 @@ test('daily focus does not claim an overage on the 110% boundary or from uncerta
   assert.doesNotMatch(todayFocusMessage({ ...emptyData(), sleeps: [boundarySleep] }, date), /睡眠偏短/);
 });
 
+test('focus prioritizes checking suggested grams on both pure and mixed days after pain and short sleep', () => {
+  const suggested = analysedMeal(analysis({ components: suggestedComponents }), 'suggested');
+  const confirmed = analysedMeal(analysis({ calories: range(440) }));
+  const data = { ...emptyData(), profile: { calorieTarget: 400 }, meals: [suggested] };
+  assert.match(todayFocusMessage(data, date), /有 1 餐目前按目标建议量预填，核对实际克数/);
+  assert.match(todayFocusMessage({ ...data, meals: [suggested, confirmed] }, date), /有 1 餐目前按目标建议量预填，核对实际克数/);
+  assert.match(todayFocusMessage({ ...data, meals: [suggested, analysedMeal()] }, date), /已核对部分已至少超出 80 kcal/);
+  assert.match(todayFocusMessage({ ...data, sleeps: [sleep('short', { awakeMinutes: 150 })] }, date), /睡眠偏短/);
+  assert.match(todayFocusMessage({ ...data, trainings: [{ ...legacyTraining('pain'), pain: 'yes' }] }, date), /暂停增加负荷/);
+});
+
+test('focus warns about low logged energy only with at least two checked meals, complete calories and a valid target', () => {
+  const confirmed = (id: string, max: number) => analysedMeal(analysis({ calories: { min: 200, max } }), id);
+  const first = confirmed('first', 400);
+  const second = confirmed('second', 499);
+  const data = { ...emptyData(), profile: { calorieTarget: 2500 }, meals: [first, second] };
+  const low = /今日已记录热量偏低，请确认是否漏记餐食或摄入过少/;
+  assert.match(todayFocusMessage(data, date), low);
+  assert.match(todayFocusMessage({ ...data, profile: { calorieTarget: 1600 }, meals: [first, confirmed('second', 319)] }, date), low);
+  for (const changes of [
+    { meals: [first] },
+    { meals: [first, second, meal('unknown')] },
+    { meals: [first, second, partialMeal()] },
+    { meals: [first, confirmed('second', 500)] },
+    { profile: { calorieTarget: 1600 }, meals: [first, confirmed('second', 320)] },
+    { profile: { calorieTarget: 0 } },
+  ]) assert.doesNotMatch(todayFocusMessage({ ...data, ...changes }, date), low);
+});
+
+test('daily Markdown includes known macro ranges and labels suggested meals even without the focus section', () => {
+  const suggested = analysedMeal(analysis({ components: suggestedComponents, calories: { min: 460, max: 480 },
+    protein: { min: 24, max: 25 }, carbs: { min: 55.5, max: 60 }, fat: { min: 14, max: 15 } }), 'suggested');
+  const confirmed = analysedMeal(analysis({ calories: null, protein: { min: 9, max: 11 }, carbs: null, fat: range(0) }));
+  const data = { ...emptyData(), meals: [suggested, confirmed] };
+  const defaultMarkdown = summaryMarkdown(data, date);
+  const noFocus = summaryMarkdown(data, date, { includeFocus: false });
+  assert.match(noFocus, /## 饮食\n2 餐，已填写菜品小计 460～480 kcal，蛋白质 33～36 g，碳水 55\.5～60 g，脂肪 14～15 g（含 1 餐按目标建议量预填、尚未核对克数）/);
+  assert.match(noFocus, /1 餐未记录热量/);
+  assert.match(defaultMarkdown, /## 今日关注\n有 1 餐目前按目标建议量预填/);
+  assert.doesNotMatch(noFocus, /今日关注|目前按目标建议量预填/);
+  assert.match(noFocus, /来源：本地记录与规则整理。/);
+  assert.equal(defaultMarkdown, summaryMarkdown(data, date, { includeFocus: true }));
+});
+
 test('snapshots ignore unrelated date changes and normalize profile keys and record order', () => {
   const current = session('current', at, pullUp(), row());
   const referencedPullUp = legacyTraining('prior-pull', priorAt);
@@ -193,6 +266,10 @@ test('same-day edits, new or edited reference history and profile edits make an 
   const data = { ...emptyData(), profile: { heightCm: 175, weightKg: 70 }, meals: [analysedMeal()],
     trainings: [session('current', at, pullUp(), row()), prior, priorRow], sleeps: [sleep()] };
   const summary = aiSummary(data);
+  const profileChanges: Partial<Profile>[] = [
+    { goal: 'health' }, { calorieTarget: 1800 }, { calorieTargetSource: 'manual' },
+    { heightCm: 176 }, { sex: 'female' }, { ageYears: 30 },
+  ];
   for (const changed of [
     upsertMeal(data, { ...data.meals[0], note: '修改备注' }, data.meals[0].id),
     { ...data, meals: [...data.meals, meal('added')] },
@@ -202,7 +279,7 @@ test('same-day edits, new or edited reference history and profile edits make an 
     upsertTraining(data, { ...priorRow, sets: row([11, 10, 9]).sets }, priorRow.id),
     { ...data, trainings: [...data.trainings, legacyTraining('closer-pull', `${date}T09:00:00Z`)] },
     { ...data, trainings: data.trainings.filter((r) => r.id !== priorRow.id) },
-    { ...data, profile: { ...data.profile, weightKg: 70.2 } },
+    ...profileChanges.map((profileChange) => ({ ...data, profile: { ...data.profile, ...profileChange } })),
   ]) {
     assert.equal(isAiSummaryCurrent(summary, changed), false);
     assert.equal(refreshSummaries({ ...changed, summaries: [summary] }).summaries.find((r) => r.id === summary.id)?.status, 'stale');
@@ -211,6 +288,7 @@ test('same-day edits, new or edited reference history and profile edits make an 
     assert.equal(removeRecord({ ...data, summaries: [summary] }, kind, id).summaries.some((r) => r.id === summary.id), false);
   }
   const stale = { ...summary, status: 'stale' as const };
+  assert.equal(isAiSummaryCurrent(summary, { ...data, profile: { ...data.profile, weightKg: 70.2 } }), true);
   assert.equal(isAiSummaryCurrent(stale, data), true);
   assert.equal(refreshSummaries({ ...data, summaries: [stale] }).summaries.find((r) => r.id === summary.id)?.status, 'stale');
   const legacy = { ...summary, inputSnapshot: undefined };
@@ -315,6 +393,24 @@ test('training session advice is per exercise, applies fallbacks and preserves w
   assert.equal(sessionProgressionSummary({ ...record, mode: 'cardio' }, []).items.length, 0);
 });
 
+test('short total daily sleep adds one recovery hint to strength progression and Markdown', () => {
+  const recovery = '本次睡眠不足 6 小时，下次训练可先维持当前重量并观察恢复状态。';
+  const history = [legacyTraining('prior-pull', priorAt), session('prior-row', earlierAt, row())];
+  const short = sleep('short', { awakeMinutes: 150 });
+  const adequate = sleep('adequate', { wokeAt: `${date}T08:00:00Z` });
+  const nap = sleep('nap', { fellAsleepAt: `${date}T13:00:00Z`, wokeAt: `${date}T13:30:00Z` });
+  for (const current of [legacyTraining('legacy-progress'), session('session-progress', at, row([12, 10, 11]))]) {
+    assert.ok(trainingAdvice(current, history, 5.5).endsWith(recovery));
+    assert.ok(sessionProgressionSummary(current, history, 5.5).headline.endsWith(recovery));
+    for (const hours of [6, undefined, null]) assert.ok(!trainingAdvice(current, history, hours).includes(recovery));
+    assert.ok(!trainingAdvice(current, [], 5.5).includes(recovery));
+    assert.ok(!trainingAdvice({ ...current, mode: 'cardio' }, history, 5.5).includes(recovery));
+    const data = { ...emptyData(), trainings: [current, ...history], sleeps: [short, nap] };
+    assert.ok(summaryMarkdown(data, date).split('\n').find((line) => line.includes('训练参考'))?.endsWith(recovery));
+    assert.ok(!summaryMarkdown({ ...data, sleeps: [adequate, nap] }, date).includes(recovery));
+  }
+});
+
 const weigh = (weightKg: number, occurredAt = at) => ({ weightKg, occurredAt, timezone: 'UTC', note: '起床后' });
 const profile: Profile = { goal: 'health', ageYears: 30, heightCm: 175, weightKg: 70, calorieTarget: 2100, calorieTargetSource: 'recommended' };
 
@@ -324,7 +420,7 @@ test('weight create, edit and delete synchronize by measurement date, not insert
   const record = first.weights![0];
   assert.equal(record.type, 'weight');
   assert.equal(first.profile.weightKg, 68.4);
-  assert.equal(first.profile.calorieTarget, calculateProfileHealth(first.profile).calories.target);
+  assert.equal(first.profile.calorieTarget, profile.calorieTarget);
   const withBackfill = upsertWeight(first, weigh(69, earlierAt));
   assert.equal(withBackfill.profile.weightKg, 68.4);
 
@@ -339,14 +435,14 @@ test('weight create, edit and delete synchronize by measurement date, not insert
 
   const removedLatest = removeRecord(reedited, 'weight', record.id);
   assert.equal(removedLatest.profile.weightKg, 69);
-  assert.equal(removedLatest.profile.calorieTarget, calculateProfileHealth(removedLatest.profile).calories.target);
+  assert.equal(removedLatest.profile.calorieTarget, profile.calorieTarget);
   const removedAll = removeRecord(removedLatest, 'weight', removedLatest.weights![0].id);
   assert.deepEqual(removedAll.weights, []);
   assert.deepEqual(removedAll.profile, removedLatest.profile);
   assert.equal(first.weights?.[0].weightKg, 68.4);
 });
 
-test('weight validation and synchronization respect manual goals and reference applicability', () => {
+test('weight validation and synchronization leave calorie targets and their sources intact', () => {
   for (const value of [NaN, Infinity, 19.99, 300.01]) assert.throws(() => upsertWeight(emptyData(), weigh(value)), /20–300 kg/);
   for (const value of [20, 300]) assert.equal(upsertWeight(emptyData(), weigh(value)).profile.weightKg, value);
   assert.throws(() => upsertWeight(emptyData(), weigh(68, 'bad-date')), /时间无效/);
@@ -354,10 +450,10 @@ test('weight validation and synchronization respect manual goals and reference a
   const recorded = upsertWeight(emptyData(), weigh(69)).weights!;
   for (const ageYears of [17, 65, 121]) {
     const synced = syncProfileWeight({ ...profile, ageYears }, recorded);
-    assert.equal(synced.calorieTarget, undefined);
+    assert.equal(synced.calorieTarget, profile.calorieTarget);
     assert.equal(synced.calorieTargetSource, 'recommended');
   }
-  assert.equal(upsertWeight({ ...emptyData(), profile }, weigh(130)).profile.calorieTarget, undefined);
+  assert.equal(upsertWeight({ ...emptyData(), profile }, weigh(130)).profile.calorieTarget, profile.calorieTarget);
   for (const calorieTargetSource of ['manual', undefined] as const) {
     const synced = syncProfileWeight({ ...profile, calorieTargetSource, calorieTarget: 1950 }, recorded);
     assert.equal(synced.weightKg, 69);
@@ -400,6 +496,19 @@ test('weight-only dates get local summaries and body weight participates in snap
   const deleted = removeRecord({ ...data, summaries: [summary] }, 'weight', measured.id);
   assert.equal(deleted.summaries.some((r) => r.id === summary.id), false);
   assert.equal(deleted.profile.weightKg, 68.8);
+});
+
+test('editing today’s weight invalidates only the same-day AI summary even when a new calorie recommendation would change', () => {
+  const data = upsertWeight({ ...emptyData(), profile }, weigh(70));
+  const today = aiSummary(data, 'today');
+  const yesterday = { ...today, id: 'yesterday', date: priorAt.slice(0, 10), inputSnapshot: summaryInputSnapshot(data, priorAt.slice(0, 10)) };
+  const edited = upsertWeight({ ...data, summaries: [today, yesterday] }, weigh(70.9), data.weights![0].id);
+  assert.equal(edited.profile.weightKg, 70.9);
+  assert.equal(edited.profile.calorieTarget, 2100);
+  assert.equal(calculateProfileHealth(edited.profile).calories.target, 2150);
+  const refreshed = refreshSummaries({ ...edited, sourceVersion: data.sourceVersion + 1 }, new Date(at));
+  assert.equal(refreshed.summaries.find(({ id }) => id === today.id)?.status, 'stale');
+  assert.equal(refreshed.summaries.find(({ id }) => id === yesterday.id)?.status, 'current');
 });
 
 test('sleep regularity crosses midnight and excludes unknown quality and invalid durations from their averages', () => {

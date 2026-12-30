@@ -1,5 +1,5 @@
 import type { AnalysisVersion, AppData, MealRecord, Profile } from './types';
-import { uid } from './domain';
+import { mealNutritionStatus, uid } from './domain';
 import { applyEstimatedMealQuantities, buildMealReviewAnalysis, createMealReviewRows } from './meal-review';
 import { LOCAL_REVIEW_MODEL, withPortionAssumption } from './meal-review-refresh';
 
@@ -12,6 +12,7 @@ export type BackgroundMealAnalysisResult = {
   updated: MealRecord;
   estimatedCalories: number | null;
   autoEstimated: boolean;
+  preservedConfirmedNutrition?: boolean;
   skippedReason?: 'stale_revision';
 };
 
@@ -60,6 +61,26 @@ export function applyBackgroundMealAnalysis(
     sourceVersion: expectedRevision,
     analysis: rawResult.analysis,
   };
+  const existing = meal.analyses ?? [];
+  const existingStatus = mealNutritionStatus(meal);
+  const hasConfirmedNutrition = existingStatus.hasAnyNutrient && !existingStatus.hasUnconfirmedSuggestedQuantity;
+  if (hasConfirmedNutrition) {
+    const latest = existing.at(-1);
+    const analyses = latest?.sourceVersion === expectedRevision
+      ? [...existing.slice(0, -1), rawVersion, latest]
+      : [...existing, rawVersion];
+    const recognizedName = rawResult.analysis.foodName.trim();
+    const replaceName = isBackgroundPlaceholderName(meal.foodName) && Boolean(recognizedName);
+    const updated: MealRecord = {
+      ...meal,
+      ...(replaceName ? { foodName: recognizedName, foodNameSource: 'analysis' as const } : {}),
+      analyses,
+      nutritionRevision: (meal.nutritionRevision ?? 0) + 1,
+      updatedAt: new Date().toISOString(),
+    };
+    return { updated, estimatedCalories: null, autoEstimated: false, preservedConfirmedNutrition: true };
+  }
+
   let estimatedVersion: AnalysisVersion | undefined;
   let estimatedCalories: number | null = null;
   let reviewedFoodName = '';
@@ -91,7 +112,7 @@ export function applyBackgroundMealAnalysis(
   const recognizedName = reviewedFoodName || rawResult.analysis.foodName;
   const replaceName = (meal.foodNameSource !== 'user' || isBackgroundPlaceholderName(meal.foodName))
     && Boolean(recognizedName.trim());
-  const analyses = [...(meal.analyses ?? []), rawVersion, ...(estimatedVersion ? [estimatedVersion] : [])];
+  const analyses = [...existing, rawVersion, ...(estimatedVersion ? [estimatedVersion] : [])];
   const updated: MealRecord = {
     ...meal,
     ...(replaceName ? { foodName: recognizedName, foodNameSource: 'analysis' as const } : {}),

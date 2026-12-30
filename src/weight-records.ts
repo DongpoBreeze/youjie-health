@@ -32,5 +32,5 @@ export function refreshRecommendedCalorieTarget(profile: Profile): Profile {
 
 export function syncProfileWeight(profile: Profile, weights: WeightRecord[]): Profile {
   const latest = latestWeightRecord(weights);
-  return latest ? refreshRecommendedCalorieTarget({ ...profile, weightKg: latest.weightKg }) : profile;
+  return latest ? { ...profile, weightKg: latest.weightKg } : profile;
 }

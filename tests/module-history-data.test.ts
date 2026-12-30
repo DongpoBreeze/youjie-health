@@ -2,14 +2,14 @@
 import test from 'node:test';
 import { evaluateCalorieTarget } from '../src/calorie-status';
 import { sleepRegularityStats } from '../src/domain';
-import type { MealAnalysis, MealRecord, SleepRecord, TrainingExercise, TrainingRecord } from '../src/types';
+import type { MealAnalysis, MealRecord, SleepRecord, TrainingExercise, TrainingRecord, WeightRecord } from '../src/types';
 import {
   effectiveExercise, exerciseHistoryInsight, exerciseNameKey, exerciseVolume, groupHistory,
   historyMatchesSearch, historyMealNutrition, historyRecordDate, historyTimeLabel, inHistoryRange,
   mealHistoryPhotoUris, mealHistoryStats, sleepHistoryHours, sleepHistoryTimeline, sortHistory,
   trainingActionOptions, trainingHistoryStats, trainingMatchesAction,
 } from '../src/ui/module-history-data';
-import { buildMealTrend } from '../src/ui/trends-data';
+import { buildMealTrend, buildWeightTrend, rollingWeightAverageLabel } from '../src/ui/trends-data';
 
 const at = '2026-12-01T12:00:00Z';
 const range = (value: number) => ({ min: value, max: value });
@@ -122,7 +122,7 @@ test('trend calorie bars distinguish crossing, strict overage, missing and parti
     analysedMeal('within', { calories: { min: 1500, max: 2000 } }),
     { ...analysedMeal('first', { calories: { min: 1000, max: 1200 } }), occurredAt: '2026-11-30T12:00:00Z' },
     { ...analysedMeal('second', { calories: { min: 1000, max: 1200 } }), occurredAt: '2026-11-30T12:00:00Z' },
-    { ...analysedMeal('over', { calories: { min: 2001, max: 2300 } }), occurredAt: '2026-11-29T12:00:00Z' },
+    { ...analysedMeal('over', { calories: { min: 2101, max: 2300 } }), occurredAt: '2026-11-29T12:00:00Z' },
     meal('partial-unknown', { occurredAt: '2026-11-29T14:00:00Z' }),
     meal('unknown', { occurredAt: '2026-11-28T12:00:00Z' }),
   ];
@@ -130,7 +130,7 @@ test('trend calorie bars distinguish crossing, strict overage, missing and parti
   assert.deepEqual(trend.points.map(({ state, value, calorieTargetState }) => [state, value, calorieTargetState]), [
     ['unlogged', null, 'unknown'],
     ['unknown', null, 'unknown'],
-    ['value', 2150.5, 'over'],
+    ['value', 2200.5, 'over'],
     ['value', 2200, 'crossing'],
     ['value', 1750, 'within'],
   ]);
@@ -138,6 +138,110 @@ test('trend calorie bars distinguish crossing, strict overage, missing and parti
   assert.equal(trend.partialDays, 1);
   assert.equal(buildMealTrend(records, dates, 'calories').points[2].calorieTargetState, 'no-target');
   assert.equal(buildMealTrend(records, dates, 'protein', 2000).overTargetDays, 0);
+});
+
+test('meal trends keep today on the chart and exclude it from each daily mean when another day has a value', () => {
+  const today = '2026-12-01';
+  const dates = ['2026-11-29', '2026-11-30', today];
+  const recent = analysedMeal('today', { calories: range(200), protein: range(10) });
+  const prior = { ...analysedMeal('earlier', { calories: range(1600), protein: null }), occurredAt: '2026-11-30T12:00:00Z' };
+  const options = { excludeDate: today };
+  const trend = buildMealTrend([recent, prior], dates, 'calories', null, options);
+  assert.deepEqual(trend.points.map((point) => point.value), [null, 1600, 200]);
+  assert.equal(trend.validDays, 2);
+  assert.equal(trend.mean, 1600);
+  assert.equal(trend.meanDays, 1);
+  assert.equal(trend.excludesToday, true);
+
+  const protein = buildMealTrend([recent, prior], dates, 'protein', null, options);
+  assert.equal(protein.mean, 10);
+  assert.equal(protein.meanDays, 1);
+  assert.equal(protein.excludesToday, false);
+  assert.equal(buildMealTrend([recent, prior], dates, 'calories').mean, 900);
+
+  const history = mealHistoryStats([recent, prior], options);
+  assert.deepEqual(history.averages.calories, { days: 1, range: range(1600) });
+  assert.deepEqual(history.averages.protein, { days: 1, range: range(10) });
+  assert.equal(history.excludesToday.has('calories'), true);
+  assert.equal(history.excludesToday.has('protein'), false);
+  assert.equal(history.meals, 2);
+});
+
+test('pure and mixed suggested quantities count as over target only when confirmed calories alone exceed the threshold', () => {
+  const suggested = analysedMeal('pure', {
+    status: 'approximate',
+    calories: range(2200),
+    nutritionSource: { provider: 'model', method: 'ai-per100g-v3' },
+    coverage: { total: 1, counted: 1, matched: 1, unknownLabels: [] },
+    components: [{ label: '鸡肉饭', foodId: null, grams: null, uncertainty: [], userQuantity: { amount: 220, unit: 'g', origin: 'estimated' } }],
+  });
+  const confirmed = { ...analysedMeal('confirmed', { calories: range(2200) }), occurredAt: '2026-11-29T12:00:00Z' };
+  const mixedDay = '2026-11-30T12:00:00Z';
+  const belowThreshold = [
+    { ...suggested, occurredAt: mixedDay, analyses: suggested.analyses!.map((version) => ({
+      ...version, analysis: { ...version.analysis, calories: range(1200) },
+    })) },
+    { ...analysedMeal('mixed-confirmed-below', { calories: range(1200) }), occurredAt: mixedDay },
+  ];
+  const overThreshold = [
+    { ...suggested, id: 'mixed-suggested-over', occurredAt: confirmed.occurredAt, analyses: suggested.analyses!.map((version) => ({
+      ...version, analysis: { ...version.analysis, calories: range(500) },
+    })) },
+    confirmed,
+  ];
+  const dates = ['2026-11-29', '2026-11-30', '2026-12-01'];
+  const trend = buildMealTrend([suggested, ...belowThreshold, ...overThreshold], dates, 'calories', 2000);
+  assert.deepEqual(trend.points.map((point) => point.calorieTargetState), ['over', 'crossing', 'crossing']);
+  assert.deepEqual(trend.points.map((point) => point.value), [2700, 2400, 2200]);
+  assert.equal(trend.overTargetDays, 1);
+  for (const [records, confirmedMinCalories, state] of [
+    [belowThreshold, 1200, 'crossing'], [overThreshold, 2200, 'over'],
+    [[...belowThreshold, ...overThreshold], 1700, 'crossing'],
+  ] as const) {
+    const stats = mealHistoryStats(records);
+    assert.equal(stats.confirmedMinCalories, confirmedMinCalories);
+    assert.equal(evaluateCalorieTarget(stats.averages.calories.range, 2000, stats.caloriesIncomplete, stats).state, state);
+  }
+
+  const withFallback = mealHistoryStats([suggested], { excludeDate: '2026-12-01' });
+  assert.equal(withFallback.unconfirmedOnly, true);
+  assert.equal(withFallback.hasSuggestedOnly, true);
+  assert.equal(withFallback.incompleteMeals, 1);
+  assert.equal(evaluateCalorieTarget(withFallback.averages.calories.range, 2000, withFallback.caloriesIncomplete, withFallback).state, 'crossing');
+  const completed = mealHistoryStats([suggested, confirmed], { excludeDate: '2026-12-01' });
+  assert.equal(completed.hasSuggestedOnly, false);
+  assert.equal(completed.confirmedMinCalories, 2200);
+  assert.equal(evaluateCalorieTarget(completed.averages.calories.range, 2000, completed.caloriesIncomplete, completed).state, 'over');
+});
+
+test('weight trend compares two adjacent seven-day windows with one latest measurement per calendar day', () => {
+  function weight(id: string, occurredAt: string, weightKg: number): WeightRecord {
+    return { id, type: 'weight', occurredAt, createdAt: occurredAt, timezone: 'UTC', weightKg, note: '' };
+  }
+  const latest = weight('latest', at, 68);
+  const dates = ['2026-11-25', '2026-12-01'];
+  const trend = buildWeightTrend([
+    latest,
+    weight('recent-start', '2026-11-25T12:00:00Z', 70),
+    weight('same-day-earlier', '2026-12-01T08:00:00Z', 80),
+    weight('previous-end', '2026-11-24T12:00:00Z', 72),
+    weight('previous-start', '2026-11-18T12:00:00Z', 74),
+    weight('outside-both', '2026-11-17T12:00:00Z', 90),
+    weight('invalid', '2026-12-02T12:00:00Z', -1),
+  ], dates);
+  assert.equal(trend.rolling7Mean, 69);
+  assert.equal(trend.rolling7AnchorDate, '2026-12-01');
+  assert.equal(rollingWeightAverageLabel(trend.rolling7AnchorDate, '2026-12-07'), '近 7 日均值');
+  assert.equal(rollingWeightAverageLabel(trend.rolling7AnchorDate, '2026-12-08'), '截至 12-01 的 7 日均值');
+  assert.equal(trend.previousRolling7Mean, 73);
+  assert.equal(trend.rolling7Delta, -4);
+  assert.equal(trend.rolling7Days, 2);
+  assert.equal(trend.previousRolling7Days, 2);
+  assert.equal(trend.points.length, 3);
+  assert.equal(buildWeightTrend([latest], dates).rolling7Mean, 68);
+  assert.equal(buildWeightTrend([latest], dates).previousRolling7Mean, null);
+  assert.equal(buildWeightTrend([latest], dates).rolling7Delta, null);
+  assert.equal(buildWeightTrend([], dates).rolling7Mean, null);
 });
 
 test('incomplete dishes remain partial even when all four nutrient subtotals have values', () => {

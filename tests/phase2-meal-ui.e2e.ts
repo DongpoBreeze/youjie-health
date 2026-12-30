@@ -154,8 +154,9 @@ test('暂不能计算时说明缺项，返回主表单展示琥珀待确认预�
   const toggle = page.getByTestId('review-dish-1-toggle-reference');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await portionQuantity(page).fill('1.');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByTestId('review-nutrition-preview')).toContainText('暂无法计算预览');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('review-dish-1-preview')).toContainText('实际食用数量请填写大于 0 且不超过 100000 的完整数字');
+  await expect(page.getByTestId('review-nutrition-preview')).toContainText('暂无法计算本餐营养，请检查菜品预览。');
   await portionQuantity(page).fill('');
   await expect(page.getByTestId('review-dish-1-preview')).toContainText('填写食用量后预览');
   await page.getByTestId('review-dish-1').getByRole('button', { name: '150 g', exact: true }).click();

@@ -428,7 +428,7 @@ export function Choice<T extends string>({
               <Text
                 style={[
                   s.chipText,
-                  on && (joined ? { color: activeText, fontWeight: "800" } : { color: foreground, fontWeight: "700" }),
+                  on && { color: joined ? activeText : foreground, fontWeight: "700" },
                 ]}
                 numberOfLines={1}
               >
@@ -747,7 +747,7 @@ function createBaseStyles({ color, type, shadow }: ThemeTokens) {
   },
   bannerDanger: { backgroundColor: color.dangerTint, borderColor: color.dangerTint },
   bannerText: { flex: 1, color: color.pine, fontSize: 13, lineHeight: 19 },
-  bannerAction: { fontSize: 13, fontWeight: "800" },
+  bannerAction: { fontSize: 13, fontWeight: "700" },
   sheet: { flex: 1, backgroundColor: color.paper },
   sheetEdge: { height: 4 },
   sheetHeader: {
@@ -759,14 +759,14 @@ function createBaseStyles({ color, type, shadow }: ThemeTokens) {
   sheetCapRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   sheetChip: { width: 7, height: 7, borderRadius: 2 },
   sheetCap: { ...type.small, flexShrink: 1 },
-  sheetTitle: { fontSize: 20, lineHeight: 26, fontWeight: "800", color: color.ink, letterSpacing: -0.3, marginTop: 1 },
+  sheetTitle: { fontSize: 20, lineHeight: 26, fontWeight: "600", color: color.ink, letterSpacing: -0.3, marginTop: 1 },
   saveButton: {
     minHeight: 40, paddingHorizontal: 22, marginRight: space.sm, borderRadius: radius.pill,
 
     backgroundColor: color.pine, alignItems: "center", justifyContent: "center",
   },
   saveButtonOff: { backgroundColor: color.sunken },
-  saveText: { color: color.onInk, fontSize: 14, fontWeight: "800" },
+  saveText: { color: color.onInk, fontSize: 14, fontWeight: "700" },
   saveTextOff: { color: color.inkFaint },
   form: {
     width: "100%", maxWidth: 680, alignSelf: "center",
@@ -814,7 +814,7 @@ function createBaseStyles({ color, type, shadow }: ThemeTokens) {
   primary: {
     minHeight: 50, borderRadius: radius.pill, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, paddingHorizontal: space.lg,
   },
-  primaryText: { color: color.onInk, fontSize: 15, fontWeight: "800" },
+  primaryText: { color: color.onInk, fontSize: 15, fontWeight: "700" },
   checkRow: { flexDirection: "row", alignItems: "center", paddingVertical: 10, gap: space.md, minHeight: 44 },
   checkBox: {
     width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: color.lineStrong,

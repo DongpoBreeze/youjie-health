@@ -8,6 +8,7 @@ import * as photos from '../../src/meal-photos';
 import * as nutritionFields from '../../src/meal-nutrition-fields';
 import * as analysisDraft from '../../src/meal-analysis-draft';
 import * as mealBackground from '../../src/meal-background';
+import * as domain from '../../src/domain';
 import * as sharedNutrition from '../../shared/nutrition.mjs';
 import { validateFormDrafts } from '../../src/backup';
 import type { MealRecord, Profile } from '../../src/types';
@@ -108,7 +109,7 @@ export function mealFormHarness(options: Options = {}) {
   const color = new Proxy({}, { get: () => '#000000' });
   const tokens = { color, type: new Proxy({}, { get: () => ({}) }) };
   const formModule = execute(formCode, {
-    react, 'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 } },
+    react, 'react-native': { Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View', StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 } },
     'expo-image-picker': {
       MediaTypeOptions: { Images: 'images' },
       requestCameraPermissionsAsync: async () => ({ granted: true }),
@@ -120,9 +121,10 @@ export function mealFormHarness(options: Options = {}) {
     '../ai-provider': { MEAL_ANALYSIS_STAGE_TIMEOUT_MS: 120_000 },
     '../meal-review': review, '../meal-portion-reference': portions, '../meal-review-refresh': reviewRefresh, '../meal-photos': photos,
     '../../shared/nutrition.mjs': sharedNutrition, '../meal-nutrition-fields': nutritionFields,
-    '../meal-analysis-draft': analysisDraft, '../meal-background': mealBackground, './useFormDraft': hooks,
+    '../domain': domain, '../meal-analysis-draft': analysisDraft, '../meal-background': mealBackground, './useFormDraft': hooks,
     '../meal-time': { defaultMealTypeForNow: () => options.defaultMealType ?? '午餐' },
     './components': { ...components, useBaseStyles: () => ({}) },
+    './date-time-field': { DateTimeField: 'DateTimeField' },
     './meal-analysis': { MealAnalysisList: 'MealAnalysisList' }, './meal-review': { MealReviewPage: 'MealReviewPage' },
     './analysis-wait-time': { AnalysisWaitTime: 'AnalysisWaitTime' },
     './format': {

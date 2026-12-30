@@ -89,8 +89,24 @@ function reliableHouseholdMeasure(component: MealComponent) {
   return resolveAiHouseholdMeasure(nutritionDataset, component);
 }
 
+export function MealRecipeBasis({ component, outdated = false }: { component: MealComponent; outdated?: boolean }) {
+  const base = useBaseStyles();
+  const source = component.source;
+  if (source?.provider !== "model" || (!source.recipeBasis && !source.assumptions?.length)) return null;
+  const original = outdated || component.nutritionReferenceStale || component.userNutritionPer100g !== undefined;
+  return <View>
+    {original && <Text style={base.helper}>原 AI 营养参考的依据</Text>}
+    {source.recipeBasis ? <Text style={base.helper}>配方依据：{source.recipeBasis}</Text> : null}
+    {source.assumptions?.map((assumption, index) => <Text key={index} style={base.helper}>营养假设：{assumption}</Text>)}
+  </View>;
+}
+
 /** Production compact rows show only dish, nutrition and quantity fields. */
-export function MealNutritionReference({ component, compact = false }: { component: MealComponent; compact?: boolean }) {
+export function MealNutritionReference({ component, compact = false, showRecipeBasis = false }: {
+  component: MealComponent;
+  compact?: boolean;
+  showRecipeBasis?: boolean;
+}) {
   const base = useBaseStyles();
   const st = useThemedStyles(createStyles);
   const source = component.source;
@@ -109,6 +125,7 @@ export function MealNutritionReference({ component, compact = false }: { compone
       </Text> : <Text style={base.helper}>每 100 g：—</Text>}
       {measure ? <Text style={base.helper}>参考份数：{measure.label} ≈ {measure.grams} g</Text> : null}
       {component.userQuantity ? <Text style={base.helper}>{component.userQuantity.origin === 'estimated' ? '估计食用量' : '已填数量'}：{component.userQuantity.amount} {component.userQuantity.unit === "g" ? "g" : `× ${measure?.label ?? "家用单位"}`}</Text> : null}
+      {showRecipeBasis && <MealRecipeBasis component={component} />}
     </View>;
   }
   return <View style={st.referenceRow}>
@@ -137,8 +154,7 @@ export function MealNutritionBasis({ component }: { component: MealComponent }) 
     <Text style={base.helper}>来源：{componentSourceLabel(component)}</Text>
     {source?.provider === "model" ? <>
       <Text style={base.helper}>营养置信度：{confidenceLabel(source.confidence)}</Text>
-      <Text style={base.helper}>配方依据：{source.recipeBasis}</Text>
-      {source.assumptions?.map((assumption, index) => <Text key={`recipe-${index}`} style={base.helper}>营养假设：{assumption}</Text>)}
+      <MealRecipeBasis component={component} />
       <Text style={base.helper}>生成模型：{source.model}{source.reasoningEffort ? ` · 推理强度 ${source.reasoningEffort}` : ""} · {localDateTime(source.generatedAt)}</Text>
     </> : <>
       <Text style={base.helper}>食用比例：{fractionToPercent(component.consumedFraction ?? component.eatenFraction ?? component.edibleFraction)}</Text>
@@ -195,7 +211,7 @@ export function MealAnalysisList({ meal, onSaveCorrection }: {
               <Macro label={manualTotal ? "碳水" : "碳水小计"} value={a.carbs} nutrient="carbs" unit="g" />
               <Macro label={manualTotal ? "脂肪" : "脂肪小计"} value={a.fat} nutrient="fat" unit="g" />
             </View>
-            {components.map((component, index) => <MealNutritionReference key={`reference-${item.id}-${index}`} component={component} compact />)}
+            {components.map((component, index) => <MealNutritionReference key={`reference-${item.id}-${index}`} component={component} compact showRecipeBasis />)}
             {!manualTotal && a.coverage?.missingQuantityLabels?.length ? <Text style={st.partial}>未计入菜品：{a.coverage.missingQuantityLabels.map((label) => label || "待确认菜品").join("、")}</Text> : null}
             {!manualTotal && a.coverage?.unknownNutritionLabels?.length ? <Text style={st.partial}>营养值未知：{a.coverage.unknownNutritionLabels.map((label) => label || "待确认菜品").join("、")}</Text> : null}
           </Card>

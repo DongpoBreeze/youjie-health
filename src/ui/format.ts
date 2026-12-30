@@ -84,7 +84,7 @@ export function nutritionRangeLabel(
   unit = "",
 ) {
   if (!value) return "未知";
-  const digits = nutrient === "calories" ? 0 : 1;
+  const digits = nutrient === "calories" || value.min >= 1000 || value.max >= 1000 ? 0 : 1;
   const factor = 10 ** digits;
   const lower = Math.floor(value.min * factor + 1e-9) / factor;
   const upper = Math.ceil(value.max * factor - 1e-9) / factor;

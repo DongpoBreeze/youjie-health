@@ -1,4 +1,4 @@
-import { mealNutritionStatus, recordLocalDate, sleepRegularityStats, sleepStats, trainingExercises } from "../domain";
+import { mealNutritionStatus, recordLocalDate, sleepRegularityStats, sleepStats, sumConfirmedMealMinCalories, trainingExercises } from "../domain";
 import { evaluateCalorieTarget, type CalorieTargetState } from "../calorie-status";
 import type { MealRecord, NutrientRange, SleepRecord, TrainingRecord, WeightRecord } from "../types";
 import { isValidWeightKg } from "../weight-records";
@@ -11,6 +11,7 @@ export type TrendDay = {
   partial?: boolean;
   knownAny?: boolean;
   calorieTargetState?: CalorieTargetState;
+  calorieTargetLabel?: string;
 };
 type DatedRecord = MealRecord | TrainingRecord | SleepRecord | WeightRecord;
 
@@ -39,7 +40,10 @@ export function trendMean(points: readonly TrendDay[]): number | null {
 }
 
 /** Sum meals first; each recorded date contributes once to the daily mean. */
-export function buildMealTrend(meals: readonly MealRecord[], dates: readonly string[], metric: "calories" | "protein", target: number | null = null) {
+export function buildMealTrend(
+  meals: readonly MealRecord[], dates: readonly string[], metric: "calories" | "protein", target: number | null = null,
+  { excludeDate }: { excludeDate?: string } = {},
+) {
   const grouped = groupTrendRecords(meals);
   const points: TrendDay[] = dates.map((date) => {
     const records = grouped.get(date) ?? [];
@@ -49,7 +53,13 @@ export function buildMealTrend(meals: readonly MealRecord[], dates: readonly str
     const upper = ranges.reduce((sum, value) => sum + value.max, 0);
     const partial = ranges.length > 0 && (ranges.length < records.length || nutrition.some((status) => status.isIncomplete));
     const subtotal = ranges.length ? { min: lower, max: upper } : null;
-    const calorieEvaluation = metric === "calories" ? evaluateCalorieTarget(subtotal, target, partial) : null;
+    const knownCalories = nutrition.filter((status) => validRange(status.calories));
+    const unconfirmedOnly = knownCalories.length > 0 && knownCalories.every((status) => status.allSuggestedOnly);
+    const hasSuggestedOnly = nutrition.some((status) => status.hasUnconfirmedSuggestedQuantity);
+    const calorieEvaluation = metric === "calories"
+      ? evaluateCalorieTarget(subtotal, target, partial, {
+        unconfirmedOnly, hasSuggestedOnly, confirmedMinCalories: sumConfirmedMealMinCalories(nutrition),
+      }) : null;
     const value = calorieEvaluation ? calorieEvaluation.midpoint : subtotal && lower + (upper - lower) / 2;
     return {
       date, count: records.length,
@@ -58,10 +68,16 @@ export function buildMealTrend(meals: readonly MealRecord[], dates: readonly str
       knownAny: nutrition.some((status) => status.hasAnyNutrient),
       partial,
       calorieTargetState: calorieEvaluation?.state,
+      calorieTargetLabel: hasSuggestedOnly ? "含按目标建议量预填，待核对克数"
+        : calorieEvaluation?.state === "crossing" ? calorieEvaluation.deltaLabel ?? undefined : undefined,
     };
   });
+  const valid = points.filter((point) => point.value !== null);
+  const completed = excludeDate === undefined ? [] : valid.filter((point) => point.date !== excludeDate);
+  const excludesToday = completed.length > 0;
+  const meanPoints = excludesToday ? completed : valid;
   return {
-    points, mean: trendMean(points), validDays: points.filter((point) => point.value !== null).length,
+    points, mean: trendMean(meanPoints), meanDays: meanPoints.length, excludesToday, validDays: valid.length,
     unknownDays: points.filter((point) => point.state === "unknown").length,
     overTargetDays: points.filter((point) => point.calorieTargetState === "over").length,
     partialDays: points.filter((point) => point.partial).length,
@@ -192,9 +208,34 @@ export function buildWeightTrend(weights: readonly WeightRecord[], dates: readon
     .sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt) || Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
   const inRange = valid.filter((record) => inRangeDates.has(trendRecordDate(record)!));
   const points: TrendDot[] = inRange.map((record) => ({ id: record.id, date: trendRecordDate(record)!, value: record.weightKg, label: `${record.weightKg.toFixed(1)} kg` }));
+  // Use the last valid measurement on each saved calendar date, then give each date equal weight.
+  // Anchor the two seven-day windows to the latest recorded date, regardless of the chart range.
+  const daily = new Map(valid.map((record) => [trendRecordDate(record)!, record.weightKg]));
+  const latestDay = [...daily.keys()].sort().at(-1) ?? null;
+  const recentWeek: number[] = [];
+  const previousWeek: number[] = [];
+  if (latestDay) {
+    const latestDayMs = Date.parse(latestDay);
+    for (const [date, value] of daily) {
+      const daysAgo = (latestDayMs - Date.parse(date)) / 86_400_000;
+      if (daysAgo <= 6) recentWeek.push(value);
+      else if (daysAgo <= 13) previousWeek.push(value);
+    }
+  }
+  const rolling7Mean = recentWeek.length ? recentWeek.reduce((sum, value) => sum + value, 0) / recentWeek.length : null;
+  const previousRolling7Mean = previousWeek.length ? previousWeek.reduce((sum, value) => sum + value, 0) / previousWeek.length : null;
   return {
     valid, inRange, points, latest: valid.at(-1), recent: valid.slice(-3).reverse(),
     mean: inRange.length ? inRange.reduce((sum, record) => sum + record.weightKg, 0) / inRange.length : null,
     delta: inRange.length >= 2 ? inRange.at(-1)!.weightKg - inRange[0].weightKg : null,
+    inRangeDays: new Set(points.map((point) => point.date)).size,
+    rolling7AnchorDate: latestDay, rolling7Mean, previousRolling7Mean,
+    rolling7Delta: rolling7Mean !== null && previousRolling7Mean !== null ? rolling7Mean - previousRolling7Mean : null,
+    rolling7Days: recentWeek.length, previousRolling7Days: previousWeek.length,
   };
+}
+
+export function rollingWeightAverageLabel(anchorDate: string | null, todayDate: string) {
+  return anchorDate && (Date.parse(todayDate) - Date.parse(anchorDate)) / 86_400_000 > 6
+    ? `截至 ${anchorDate.slice(5)} 的 7 日均值` : "近 7 日均值";
 }
