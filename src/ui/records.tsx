@@ -3,6 +3,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, t
 import { Ionicons } from "@expo/vector-icons";
 import type { AppData } from "../types";
 import { mealCalories, trainingExercises } from "../domain";
+import { ModuleIconBadge } from "./atmosphere";
 import { Card, SectionHeader, SegmentedControl, SummaryVersions, useBaseStyles } from "./components";
 import { rangeLabel, recordDate, sleepHours, timeLabel } from "./format";
 import { radius, space, type ThemeTokens } from "./theme";
@@ -147,9 +148,7 @@ export function Records({
                   {r.imageUri ? (
                     <Image source={{ uri: r.imageUri }} style={st.thumb} />
                   ) : (
-                    <View style={[st.icon, { backgroundColor: tone.tint }]}>
-                      <Ionicons name={tone.icon} size={17} color={tone.text} />
-                    </View>
+                    <ModuleIconBadge kind={r.kind} size={44} iconSize={20} />
                   )}
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <View style={st.rowTitleLine}>
@@ -163,10 +162,10 @@ export function Records({
                   <Pressable
                     accessibilityRole="button"
                     onPress={() => onAi(r.id)}
-                    style={({ pressed }) => [st.action, pressed && base.pressed]}
+                    style={({ pressed }) => [st.action, st.mealAction, pressed && base.pressed]}
                     accessibilityLabel="请求饮食分析"
                   >
-                    <Ionicons name="sparkles-outline" size={17} color={color.inkSoft} />
+                    <Ionicons name="sparkles-outline" size={17} color={color.mealText} />
                   </Pressable>
                 )}
                 <Pressable
@@ -177,7 +176,7 @@ export function Records({
                   accessibilityLabel="删除记录"
                   accessibilityHint={`删除${tone.name}记录：${r.title}`}
                 >
-                  <Ionicons name="trash-outline" size={17} color={color.inkFaint} />
+                  <Ionicons name="trash-outline" size={17} color={color.inkSoft} />
                 </Pressable>
               </View>
             );
@@ -187,9 +186,9 @@ export function Records({
       )) : (
         <Reveal key={"empty-" + filter} index={2}>
         <Card style={st.empty}>
-          <View style={st.emptyIcon}>
-            <Ionicons name={filter === "all" ? "albums-outline" : moduleTone[filter].icon} size={22} color={filter === "all" ? color.inkSoft : moduleTone[filter].text} />
-          </View>
+          {filter === "all" ? <View style={st.emptyIcon}>
+            <Ionicons name="albums-outline" size={22} color={color.inkSoft} />
+          </View> : <ModuleIconBadge kind={filter} size={48} iconSize={24} />}
           <Text style={type.heading}>暂无记录</Text>
           <Text style={[type.bodySoft, { textAlign: "center" }]}>
             {filter === "all" ? "在“今天”页记下第一餐、一次训练或一晚睡眠。" : `还没有${moduleTone[filter].name}记录。`}
@@ -211,14 +210,15 @@ export function Records({
 const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   screen: { gap: 14 },
   back: {
-    alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 2, minHeight: 36,
-    paddingLeft: 6, paddingRight: 12, marginLeft: -6, marginBottom: space.sm, borderRadius: radius.pill, backgroundColor: color.sunken,
+    alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 44,
+    paddingLeft: space.sm, paddingRight: space.md, marginBottom: space.sm, borderRadius: radius.pill,
+    backgroundColor: color.softSurface, borderWidth: 1, borderColor: color.line,
   },
   backText: { ...type.label },
   title: { ...type.display, marginTop: space.xs },
-  entriesCard: { paddingVertical: space.sm, paddingHorizontal: space.lg },
+  entriesCard: { paddingVertical: space.sm, paddingHorizontal: space.lg, backgroundColor: color.glassSurface },
   groupHead: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8, paddingHorizontal: 4 },
-  groupDot: { width: 8, height: 8, borderRadius: 4, borderWidth: 2, borderColor: color.ink },
+  groupDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: color.primary },
   groupRule: { flex: 1, height: 1, backgroundColor: color.line },
   groupTitle: { ...type.label },
   groupCount: { ...type.small, ...type.numeric },
@@ -229,11 +229,14 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   swatch: { width: 7, height: 7, borderRadius: 2 },
   rowTitle: { ...type.label, ...type.numeric, flex: 1, minWidth: 0 },
   rowDetail: { ...type.small, ...type.numeric, marginTop: 2 },
-  thumb: { width: 44, height: 44, borderRadius: 14, backgroundColor: color.sunken },
-  icon: { width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center" },
-  action: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: color.sunken, marginLeft: 6 },
-  empty: { alignItems: "center", gap: 6, paddingVertical: space.xxl, paddingHorizontal: space.xl },
-  emptyIcon: { width: 52, height: 52, borderRadius: 26, backgroundColor: color.sunken, alignItems: "center", justifyContent: "center", marginBottom: 4 },
-  summaryCard: { gap: space.sm },
+  thumb: { width: 44, height: 44, borderRadius: radius.badge, backgroundColor: color.mealSurface, borderWidth: 1, borderColor: color.mealBorder },
+  action: {
+    width: 44, height: 44, borderRadius: radius.input, alignItems: "center", justifyContent: "center",
+    backgroundColor: color.softSurface, borderWidth: 1, borderColor: color.line, marginLeft: 6,
+  },
+  mealAction: { borderRadius: radius.pill, backgroundColor: color.mealSurface, borderColor: color.mealBorder },
+  empty: { alignItems: "center", gap: space.sm, paddingVertical: space.xxl, paddingHorizontal: space.xl, backgroundColor: color.glassSurface },
+  emptyIcon: { width: 48, height: 48, borderRadius: radius.badge, backgroundColor: color.softSurface, borderWidth: 1, borderColor: color.line, alignItems: "center", justifyContent: "center" },
+  summaryCard: { gap: space.sm, backgroundColor: color.glassSurface },
 
 });

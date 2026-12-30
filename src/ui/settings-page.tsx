@@ -29,7 +29,7 @@ function Setting({ icon, title, detail, onPress, danger = false, last = false }:
       style={({ pressed }) => [st.setting, !last && st.settingLine, pressed && base.pressed]}
     >
       <View style={[st.settingIcon, danger && { backgroundColor: color.dangerTint }]}>
-        <Ionicons name={icon} size={17} color={danger ? color.danger : color.ink} />
+        <Ionicons name={icon} size={17} color={danger ? color.danger : color.inkSoft} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={[type.label, danger && { color: color.danger }]}>{title}</Text>
@@ -68,14 +68,14 @@ function AppearanceSettings() {
                 accessibilityState={{ checked: selected, disabled }}
                 disabled={disabled}
                 onPress={() => { void setMode(option.mode).catch(() => undefined); }}
-                style={({ pressed }) => [st.option, index < appearanceOptions.length - 1 && st.settingLine,
+                style={({ pressed }) => [st.option, index < appearanceOptions.length - 1 && st.optionLine,
                   selected && st.optionSelected, pressed && base.pressed]}
               >
-                <View style={st.settingIcon}>
-                  <Ionicons name={option.icon} size={17} color={color.ink} />
+                <View style={[st.settingIcon, selected && st.settingIconSelected]}>
+                  <Ionicons name={option.icon} size={17} color={selected ? color.onPrimary : color.inkSoft} />
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={type.label}>{option.label}</Text>
+                  <Text style={[type.label, selected && st.optionLabelSelected]}>{option.label}</Text>
                   <Text style={type.small}>{option.detail}</Text>
                 </View>
                 <View style={[st.radio, selected && st.radioSelected]}>
@@ -155,7 +155,8 @@ export function Settings({
               accessibilityLabel="发送给 AI 前每次询问" aria-checked={aiConsent.askEveryTime}
               accessibilityState={{ checked: aiConsent.askEveryTime }}
               onPress={() => { void setAskConsentEveryTime(!aiConsent.askEveryTime); }}
-              style={[st.switchTrack, aiConsent.askEveryTime && st.switchTrackOn]}>
+              hitSlop={{ top: 8, bottom: 8 }}
+              style={({ pressed }) => [st.switchTrack, aiConsent.askEveryTime && st.switchTrackOn, pressed && base.pressed]}>
               <View style={[st.switchThumb, aiConsent.askEveryTime && st.switchThumbOn]} />
             </Pressable>
           </View>
@@ -185,10 +186,10 @@ export function Settings({
                 accessibilityLabel={weightUnitTitle(unit)} aria-checked={selected}
                 accessibilityState={{ checked: selected }}
                 onPress={() => { void setWeightUnit(unit); }}
-                style={({ pressed }) => [st.option, index < WEIGHT_DISPLAY_UNITS.length - 1 && st.settingLine,
+                style={({ pressed }) => [st.option, index < WEIGHT_DISPLAY_UNITS.length - 1 && st.optionLine,
                   selected && st.optionSelected, pressed && base.pressed]}>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={st.consentTitle}>{weightUnitTitle(unit)}</Text>
+                  <Text style={[st.consentTitle, selected && st.optionLabelSelected]}>{weightUnitTitle(unit)}</Text>
                   <Text style={st.consentDetail}>{unit === "kg" ? "按公斤显示" : unit === "jin" ? "1 斤 = 0.5 kg" : "1 lb ≈ 0.4536 kg"}</Text>
                 </View>
                 <View style={[st.radio, selected && st.radioSelected]}>{selected && <View style={st.radioDot} />}</View>
@@ -223,23 +224,29 @@ function createStyles({ color, type }: ThemeTokens) {
     section: { gap: space.sm },
     title: { ...type.display },
     intro: { ...type.bodySoft, marginTop: space.xs },
-    panel: { paddingHorizontal: space.lg, paddingVertical: space.xs },
+    panel: { paddingHorizontal: space.lg, paddingVertical: space.sm, backgroundColor: color.glassSurface },
     setting: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 60, paddingVertical: space.sm },
     settingLine: { borderBottomWidth: 1, borderColor: color.line },
     consentRow: { minHeight: 68, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.sm },
     consentTitle: { ...type.label },
     consentDetail: { ...type.small, marginTop: 2 },
-    switchTrack: { width: 48, height: 28, padding: 3, borderRadius: radius.pill, backgroundColor: color.sunken, borderWidth: 1, borderColor: color.inputBorder, justifyContent: "center", flexShrink: 0 },
+    switchTrack: { width: 48, height: 28, padding: 3, borderRadius: radius.pill, backgroundColor: color.softSurface, borderWidth: 1, borderColor: color.inputBorder, justifyContent: "center", flexShrink: 0 },
     switchTrackOn: { backgroundColor: color.primary, borderColor: color.primary },
-    switchThumb: { width: 20, height: 20, borderRadius: radius.pill, backgroundColor: color.inputBorder },
+    switchThumb: { width: 20, height: 20, borderRadius: radius.pill, backgroundColor: color.inkSoft },
     switchThumbOn: { alignSelf: "flex-end", backgroundColor: color.onPrimary },
     consentClear: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.sm },
-    option: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 68, paddingVertical: space.sm, paddingHorizontal: space.sm, marginHorizontal: -space.sm },
-    optionSelected: { backgroundColor: color.primaryContainer, borderRadius: radius.inner, borderColor: "transparent" },
-    settingIcon: { width: 36, height: 36, borderRadius: radius.input, backgroundColor: color.sunken, alignItems: "center", justifyContent: "center" },
-    radio: { width: 22, height: 22, borderRadius: radius.pill, borderWidth: 2, borderColor: color.inputBorder, alignItems: "center", justifyContent: "center", marginLeft: space.xs },
-    radioSelected: { borderColor: color.primary },
-    radioDot: { width: 10, height: 10, borderRadius: radius.pill, backgroundColor: color.primary },
+    option: {
+      flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 68, padding: space.sm,
+      marginHorizontal: -space.sm, borderWidth: 1, borderColor: "transparent",
+    },
+    optionLine: { borderBottomColor: color.line },
+    optionSelected: { backgroundColor: color.primaryContainer, borderRadius: radius.inner, borderColor: color.lineStrong },
+    optionLabelSelected: { color: color.onPrimaryContainer },
+    settingIcon: { width: 36, height: 36, borderRadius: radius.badge, backgroundColor: color.softSurface, borderWidth: 1, borderColor: color.line, alignItems: "center", justifyContent: "center" },
+    settingIconSelected: { backgroundColor: color.primary, borderColor: color.primary },
+    radio: { width: 22, height: 22, borderRadius: radius.pill, backgroundColor: color.surface, borderWidth: 2, borderColor: color.inputBorder, alignItems: "center", justifyContent: "center", marginLeft: space.xs },
+    radioSelected: { backgroundColor: color.primary, borderColor: color.primary },
+    radioDot: { width: 8, height: 8, borderRadius: radius.pill, backgroundColor: color.onPrimary },
     appearanceStatus: { ...type.small, marginTop: space.sm, paddingHorizontal: space.xs },
     appearanceHint: { ...type.small, marginTop: space.xs, paddingHorizontal: space.xs },
     appearanceError: { ...type.small, color: color.danger, marginTop: space.xs, paddingHorizontal: space.xs },

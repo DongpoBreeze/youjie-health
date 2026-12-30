@@ -63,6 +63,7 @@
 !/src/nutrition-correction.ts
 !/src/nutrition-schema.ts
 !/src/nutrition.ts
+!/src/portion-ruler-math.ts
 !/src/profile-health.ts
 !/src/record-updates.ts
 !/src/sleep-time.ts
@@ -72,6 +73,8 @@
 !/src/types.ts
 !/src/ui/analysis-wait-time.tsx
 !/src/ui/app-types.ts
+!/src/ui/atmosphere.tsx
+!/src/ui/calorie-arc.tsx
 !/src/ui/components.tsx
 !/src/ui/date-time-field.tsx
 !/src/ui/format.ts
@@ -84,6 +87,7 @@
 !/src/ui/module-history-heroes.tsx
 !/src/ui/module-history.tsx
 !/src/ui/motion.tsx
+!/src/ui/portion-ruler.tsx
 !/src/ui/preferences-provider.tsx
 !/src/ui/profile-health.tsx
 !/src/ui/records.tsx
@@ -100,6 +104,7 @@
 !/src/ui/training-exercise-card.tsx
 !/src/ui/training-form-state.ts
 !/src/ui/training-form.tsx
+!/src/ui/trends-coverage.tsx
 !/src/ui/trends-data.ts
 !/src/ui/trends.tsx
 !/src/ui/useAiSettings.ts

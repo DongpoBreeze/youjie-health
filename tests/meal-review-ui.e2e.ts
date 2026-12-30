@@ -3,8 +3,9 @@ import { nutritionInput } from './helpers/meal-nutrition';
 import { ensureDishReferenceExpanded } from './helpers/meal-review-expand';
 import { readFile } from 'node:fs/promises';
 import { createBackupArchive, parseBackupArchive } from '../src/backup';
+import { calculateMealNutrition } from '../src/nutrition';
 import { emptyData, type MealRecord } from '../src/types';
-import { pointRanges, portionDish, setPortionProfile } from './helpers/meal-estimated-portion';
+import { pointRanges, portionDish, reopenPortionMeal, reopenPortionReview, restorePortionMeals, setPortionProfile } from './helpers/meal-estimated-portion';
 import {
   configureMockAi, fulfillProviderJson, fulfillProviderResponse, installMockAiProvider,
   MOCK_AI_MODEL,
@@ -493,6 +494,118 @@ test('快捷倍率始终基于预填克数，并在任何倍率确认后清除�
   expect(archive.data.meals[0].analyses!.at(-1)!.analysis.components![0].userQuantity)
     .toEqual({ amount: baseline, unit: 'g', origin: 'user' });
   expect(provider.responses()).toHaveLength(1);
+});
+
+test('食用量刻度尺保留原值和来源，区分横拖与纵滑，并安全调整边界克数', async ({ page }) => {
+  const errors = captureErrors(page);
+  const provider = await installMockAiProvider(page);
+  const now = new Date().toISOString();
+  const savedQuantities = [
+    ['熟米饭', 178, 'estimated'], ['糙米饭', 229, 'user'], ['小米饭', 3, 'user'],
+    ['燕麦饭', 5, 'estimated'], ['红米饭', 1200, 'user'], ['杂粮饭', null, null],
+  ] as const;
+  const meal: MealRecord = {
+    id: 'ruler-saved-quantities', type: 'meal', mealType: '午餐', createdAt: now, occurredAt: now,
+    revision: 1, foodName: '刻度尺测试餐', portion: '', note: '', source: 'ai', estimateStatus: 'estimated',
+    analyses: [{ id: 'ruler-saved-analysis', sourceVersion: 1, createdAt: now, model: MOCK_AI_MODEL, analysis: calculateMealNutrition({
+      status: 'unknown', foodName: '刻度尺测试餐', calories: null, protein: null, carbs: null, fat: null,
+      assumptions: [], advice: '核对食用量。', unresolved: [],
+      components: savedQuantities.map(([label, amount, origin]) => ({
+        foodId: null, label, cookingMethod: '蒸煮', grams: null, uncertainty: [], category: 'staple',
+        source: { provider: 'local-category', dataset: '刻度尺回归测试', per100gRange: originalRanges },
+        userQuantity: amount === null ? null : { amount, unit: 'g', origin },
+        userQuantityCleared: amount === null,
+      })),
+    }) }],
+  };
+  await restorePortionMeals(page, [meal]);
+  await reopenPortionMeal(page, meal.foodName);
+  await reopenPortionReview(page);
+  const review = page.getByTestId('ai-meal-review');
+  const control = (index: number) => review.getByTestId(`review-dish-${index}-quantity-control`);
+  const input = (index: number) => control(index).getByRole('textbox', { name: `菜品 ${index} 食用量`, exact: true });
+  const ruler = (index: number) => control(index).getByRole('slider', { name: `菜品 ${index} 食用量刻度尺`, exact: true });
+  const step = (index: number, direction: '增加' | '减少') => control(index).getByRole('button', { name: `${direction}菜品 ${index} 食用量`, exact: true });
+
+  await expect(input(1)).toHaveValue('178');
+  await expect(control(1).getByText('待核对', { exact: true })).toBeVisible();
+  await expect(ruler(1)).toHaveAttribute('aria-valuenow', '178');
+  await expect(input(2)).toHaveValue('229');
+  await expect(control(2).getByText('已核对', { exact: true })).toBeVisible();
+  await expect(ruler(2)).toHaveAttribute('aria-valuenow', '229');
+
+  const touch = await page.evaluate(() => navigator.maxTouchPoints > 0) ? await page.context().newCDPSession(page) : null;
+  const drag = async (target: Locator, dx: number, dy: number, useTouch = Boolean(touch)) => {
+    await target.scrollIntoViewIfNeeded();
+    const bounds = (await target.boundingBox())!;
+    const x = Math.round(bounds.x + bounds.width / 2);
+    const y = Math.round(bounds.y + bounds.height / 2);
+    if (useTouch && touch) {
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      for (let move = 1; move <= 6; move++) {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: Math.round(x + dx * move / 6), y: Math.round(y + dy * move / 6) }] });
+      }
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + dx, y + dy, { steps: 6 });
+      await page.mouse.up();
+    }
+  };
+  // Use the mouse for the 7 px move so Chromium's touch slop cannot mask the first step.
+  await drag(ruler(1), -7, 0, false);
+  await expect(input(1)).toHaveValue('180');
+  await expect(control(1).getByText('已核对', { exact: true })).toBeVisible();
+  if (touch) {
+    await drag(ruler(1), -48, 0);
+    await expect(input(1)).toHaveValue('210');
+    await drag(ruler(1), 48, 0);
+    await expect(input(1)).toHaveValue('180');
+  }
+
+  const scrollTop = () => ruler(1).evaluate((element) => {
+    for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      if (['auto', 'scroll'].includes(getComputedStyle(ancestor).overflowY) && ancestor.scrollHeight > ancestor.clientHeight) return ancestor.scrollTop;
+    }
+    throw new Error('核对页应恢复纵向滚动');
+  });
+  await ruler(1).scrollIntoViewIfNeeded();
+  const beforeSwipe = await scrollTop();
+  await drag(ruler(1), -12, -100);
+  if (touch) await expect.poll(scrollTop).toBeGreaterThan(beforeSwipe + 20);
+  await expect(input(1)).toHaveValue('180');
+
+  await expect(input(3)).toHaveValue('3');
+  await step(3, '减少').click();
+  await expect(input(3)).toHaveValue('3');
+  await expect(input(4)).toHaveValue('5');
+  await step(4, '减少').click();
+  await expect(input(4)).toHaveValue('5');
+  await expect(control(4).getByText('待核对', { exact: true })).toBeVisible();
+
+  await expect(input(5)).toHaveValue('1200');
+  await expect(control(5).getByTestId('review-dish-5-ruler-hint')).toContainText('超出刻度上限（1000 g）');
+  await drag(ruler(5), 9, 0, false);
+  await expect(input(5)).toHaveValue('1200');
+  await step(5, '减少').click();
+  await expect(input(5)).toHaveValue('1195');
+  await ruler(5).press('ArrowUp');
+  await expect(input(5)).toHaveValue('1200');
+  await ruler(5).press('ArrowDown');
+  await expect(input(5)).toHaveValue('1195');
+
+  await expect(input(6)).toHaveValue('');
+  await expect(ruler(6)).toHaveAttribute('aria-valuenow', '100');
+  await expect(control(6).getByText('留空不计入', { exact: true })).toBeVisible();
+  await step(6, '增加').click();
+  await expect(input(6)).toHaveValue('105');
+  await confirmReview(page, { editNutrition: false });
+  const archive = await saveAndExport(page);
+  expect(archive.data.meals[0].analyses!.at(-1)!.analysis.components!.map(({ userQuantity }) => userQuantity))
+    .toEqual([180, 229, 3, 5, 1195, 105].map((amount) => ({ amount, unit: 'g', origin: amount === 5 ? 'estimated' : 'user' })));
+  expect(provider.responses()).toHaveLength(0);
+  expect(errors).toEqual([]);
 });
 
 test('切换食物形态只重估所选菜，整餐确认一次核对所有预填克数', async ({ page }) => {

@@ -5,14 +5,25 @@ import { evaluateCalorieTarget } from '../calorie-status';
 import { sleepRegularityStats } from '../domain';
 import type { SleepRecord, TrainingRecord } from '../types';
 import { Card, InfoDisclosure, RangeCalorieBar, SectionHeader } from './components';
+import { ModuleIconBadge } from './atmosphere';
 import { nutritionRangeLabel } from './format';
 import { adviceStatusLabels } from './module-history-cards';
 import {
   basisLabel, exerciseHistoryInsight, exerciseSetSummary, historyNumber, historyTimeLabel,
   trainingHistoryStats, workSets, type mealHistoryStats,
 } from './module-history-data';
-import type { ThemeTokens } from './theme';
+import { radius, space, type PrimaryModuleKind, type ThemeTokens } from './theme';
 import { useTheme, useThemedStyles } from './theme-provider';
+
+function HeroHeading({ kind, title, subtitle }: { kind: PrimaryModuleKind; title: string; subtitle: string }) {
+  const st = useThemedStyles(createStyles);
+  return <View style={st.heroHeading}>
+    <ModuleIconBadge kind={kind} size={32} iconSize={16} />
+    <View style={st.heroHeadingText}>
+      <SectionHeader tone={kind} title={title} subtitle={subtitle} />
+    </View>
+  </View>;
+}
 
 function Metric({ label, value, unit, detail, color, testID }: {
   label: string; value: string; unit?: string; detail?: string; color?: string; testID?: string;
@@ -41,7 +52,7 @@ export function MealHistoryHero({ stats, calorieTarget }: { stats: ReturnType<ty
   const targetColor = evaluation.state === 'over' ? color.overTarget : color.mealText;
   const macros = [['protein', '蛋白质'], ['carbs', '碳水'], ['fat', '脂肪']] as const;
   return <Card testID="history-meal-hero" style={st.hero}>
-    <SectionHeader tone="meal" title="营养概览" subtitle={`${stats.days} 天 · ${stats.meals} 餐`} />
+    <HeroHeading kind="meal" title="营养概览" subtitle={`${stats.days} 天 · ${stats.meals} 餐`} />
     <View style={st.mainReading}>
       <View style={st.readingBody}>
         <Text style={st.readingLabel}>{excludesToday ? '已完结日均（不含今日）' : '日均已记录热量'}</Text>
@@ -93,14 +104,14 @@ export function TrainingHistoryHero({ trainings }: { trainings: TrainingRecord[]
   const stats = trainingHistoryStats(trainings);
   const duration = stats.cardioSessions > 0 && stats.missingCardioDuration === stats.cardioSessions ? '—' : historyNumber(stats.cardioMinutes);
   return <Card testID="history-training-hero" style={st.hero}>
-    <SectionHeader tone="training" title="训练累计" subtitle={`${trainings.length} 次训练`} />
+    <HeroHeading kind="training" title="训练累计" subtitle={`${trainings.length} 次训练`} />
     <View style={st.metrics}>
-      <View style={st.readingBody}>
+      <View style={[st.readingBody, st.readingSlot]}>
         <Text style={st.readingLabel}>力量工作组</Text>
         <Text testID="history-training-work-sets" style={[st.reading, { color: color.trainingText }]}>{stats.workSetCount}<Text style={st.readingUnit}> 组</Text></Text>
         <Text style={st.readingDetail}>{stats.strengthSessions} 次力量训练</Text>
       </View>
-      <View style={st.readingBody}>
+      <View style={[st.readingBody, st.readingSlot]}>
         <Text style={st.readingLabel}>有氧时长</Text>
         <Text testID="history-training-cardio-minutes" style={[st.reading, { color: color.trainingText }]}>{duration}<Text style={st.readingUnit}> 分钟</Text></Text>
         <Text style={st.readingDetail}>{stats.cardioSessions} 次有氧{stats.missingCardioDuration ? ` · ${stats.missingCardioDuration} 次未填时长` : ''}</Text>
@@ -126,7 +137,7 @@ export function SleepHistoryHero({ sleeps }: { sleeps: SleepRecord[] }) {
   const st = useThemedStyles(createStyles);
   const stats = sleepRegularityStats(sleeps);
   return <Card testID="history-sleep-hero" style={st.hero}>
-    <SectionHeader tone="sleep" title="睡眠节律" subtitle={`${sleeps.length} 条 · ${stats.sampleCount} 条有效`} />
+    <HeroHeading kind="sleep" title="睡眠节律" subtitle={`${sleeps.length} 条 · ${stats.sampleCount} 条有效`} />
     <View style={st.mainReading}>
       <View style={st.readingBody}>
         <Text style={st.readingLabel}>平均估算睡眠</Text>
@@ -159,7 +170,7 @@ export function TrainingActionInsight({ action, trainings, history }: { action: 
   if (!insight) return null;
   const { latestRecord, latest, previous, previousTimezone, advice, prs, delta } = insight;
   return <Card testID="history-training-insight" style={st.hero}>
-    <SectionHeader tone="training" title={latest.name.trim()} subtitle="动作档案" />
+    <HeroHeading kind="training" title={latest.name.trim()} subtitle="动作档案" />
     {prs.length > 0 && <View testID="history-exercise-pr" style={st.prs}>
       {prs.map(({ basis, set, weightKg }) => <View key={basis ?? 'unknown'} style={[st.pr, { backgroundColor: color.trainingTint }]}>
         <Text style={st.prLabel}>历史 PR · {basisLabel(basis)}</Text>
@@ -194,42 +205,45 @@ export function TrainingActionInsight({ action, trainings, history }: { action: 
 }
 
 const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
-  hero: { gap: 16 },
-  mainReading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 16 },
+  hero: { gap: space.lg, backgroundColor: color.glassSurface },
+  heroHeading: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  heroHeadingText: { flex: 1, minWidth: 0 },
+  mainReading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.md },
   readingBody: { flex: 1, minWidth: 112 },
+  readingSlot: { backgroundColor: color.softSurface, borderRadius: radius.inner, borderWidth: 1, borderColor: color.line, padding: space.md },
   readingLabel: { ...type.small },
   reading: { ...type.hero },
   readingUnit: { ...type.small },
   readingDetail: { ...type.small, ...type.numeric },
-  countBox: { borderRadius: 12, paddingVertical: 11, paddingHorizontal: 13, minWidth: 107, gap: 2 },
-  countNumber: { fontSize: 24, lineHeight: 31, fontWeight: '700', ...type.numeric },
+  countBox: { borderRadius: radius.inner, borderWidth: 1, borderColor: color.line, padding: space.md, minWidth: 107, gap: 2 },
+  countNumber: { ...type.title, ...type.numeric },
   countUnit: { ...type.small, fontWeight: '500' },
   countLabel: { ...type.small },
   countDetail: { ...type.small, ...type.numeric },
-  targetSection: { gap: 7 },
+  targetSection: { gap: space.sm, backgroundColor: color.softSurface, borderRadius: radius.inner, borderWidth: 1, borderColor: color.line, padding: space.md },
   targetLabels: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   targetPercent: { ...type.label, ...type.numeric },
-  metrics: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, rowGap: 14 },
-  metric: { flex: 1, minWidth: 72, gap: 4 },
+  metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  metric: { flex: 1, minWidth: 72, gap: space.xs, backgroundColor: color.softSurface, borderRadius: radius.input, borderWidth: 1, borderColor: color.line, padding: space.sm },
   metricLabel: { ...type.small },
-  metricValue: { fontSize: 18, lineHeight: 26, fontWeight: '700', color: color.ink, ...type.numeric },
+  metricValue: { ...type.heading, ...type.numeric },
   metricUnit: { ...type.small, fontWeight: '500' },
   metricDetail: { ...type.small, ...type.numeric },
   footnote: { ...type.bodySoft },
   volumes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  volumeBadge: { borderRadius: 9, paddingHorizontal: 11, paddingVertical: 8, gap: 3 },
+  volumeBadge: { borderRadius: radius.input, borderWidth: 1, borderColor: color.line, paddingHorizontal: space.md, paddingVertical: space.sm, gap: 3 },
   volumeLabel: { ...type.small },
-  volumeValue: { fontSize: 15, lineHeight: 21, fontWeight: '700', ...type.numeric },
+  volumeValue: { ...type.label, ...type.numeric },
   prs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  pr: { flex: 1, minWidth: 120, padding: 11, borderRadius: 10, gap: 3 },
+  pr: { flex: 1, minWidth: 120, padding: space.md, borderRadius: radius.inner, borderWidth: 1, borderColor: color.line, gap: 3 },
   prLabel: { ...type.small },
-  prValue: { fontSize: 23, lineHeight: 30, fontWeight: '700', ...type.numeric },
+  prValue: { ...type.title, ...type.numeric },
   prDetail: { ...type.small, ...type.numeric },
-  insightSection: { gap: 4 },
-  latestSets: { fontSize: 13, lineHeight: 21, color: color.ink, fontWeight: '600', ...type.numeric },
-  delta: { fontSize: 13, lineHeight: 20, color: color.inkSoft, fontWeight: '600', ...type.numeric },
-  progression: { padding: 12, gap: 6, borderRadius: 10 },
+  insightSection: { gap: space.xs },
+  latestSets: { ...type.label, ...type.numeric },
+  delta: { ...type.label, color: color.inkSoft, ...type.numeric },
+  progression: { padding: space.md, gap: 6, borderRadius: radius.inner, borderWidth: 1, borderColor: color.line },
   progressionHeading: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   progressionTitle: { ...type.small, fontWeight: '700', flex: 1 },
-  progressionText: { ...type.small, lineHeight: 19 },
+  progressionText: { ...type.small },
 });

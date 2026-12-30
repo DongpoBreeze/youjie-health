@@ -1,7 +1,7 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { Kind } from "./app-types";
-import type { ThemeTokens } from "./theme";
+import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
 
 export type RhythmMark = { kind: Kind; start: number; end?: number };
@@ -36,7 +36,7 @@ export function RhythmMatrix({ marks, now, compact = false, selectedHour = null,
   selectedHour?: number | null;
   onSelectHour?: (hour: number | null) => void;
 }) {
-  const { moduleTone, color } = useTheme();
+  const { moduleTone } = useTheme();
   const st = useThemedStyles(createStyles);
   const currentHour = Math.floor(now / 60);
   const clock = `${pad(currentHour)}:${pad(Math.floor(now % 60))}`;
@@ -52,14 +52,14 @@ export function RhythmMatrix({ marks, now, compact = false, selectedHour = null,
           const body = (
             <>
               <View style={[st.slot, hour < currentHour && st.past, hour > currentHour && st.future]}>
-                {kinds.map((kind) => <View key={kind} style={[st.seg, { backgroundColor: moduleTone[kind].hue }]} />)}
+                {kinds.map((kind) => <View key={kind} style={[st.seg, { backgroundColor: moduleTone[kind].badgeBg }]} />)}
               </View>
-              {current && <View pointerEvents="none" style={[st.ring, { borderColor: color.now }]} />}
+              {selected && <View pointerEvents="none" style={[st.ring, current && st.selectedCurrent]} />}
+              {current && <View pointerEvents="none" style={[st.ring, st.currentRing]} />}
               {current && <View pointerEvents="none" style={st.triangle} />}
-              {selected && <View pointerEvents="none" style={[st.ring, { borderColor: color.ink }]} />}
             </>
           );
-          const colStyle = [st.col, dimmed && st.dimmed];
+          const colStyle = [st.col, dimmed && !current && st.dimmed];
           return onSelectHour ? (
             <Pressable
               key={hour}
@@ -87,15 +87,17 @@ export function RhythmMatrix({ marks, now, compact = false, selectedHour = null,
 }
 
 const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
-  compactWrap: { marginTop: 16 },
+  compactWrap: { marginTop: space.lg },
   matrix: { flexDirection: "row", gap: 3 },
   col: { flex: 1, minWidth: 0, position: "relative" },
   dimmed: { opacity: 0.28 },
-  slot: { flex: 1, borderRadius: 5, backgroundColor: color.sunken, overflow: "hidden", gap: 1.5 },
+  slot: { flex: 1, borderRadius: radius.pill, backgroundColor: color.softSurface, overflow: "hidden", gap: 2 },
   past: { backgroundColor: color.empty },
-  future: { opacity: 0.45 },
-  seg: { flex: 1, opacity: 0.55 },
-  ring: { position: "absolute", top: -1.5, bottom: -1.5, left: -1.5, right: -1.5, borderWidth: 1.5, borderRadius: 6.5 },
+  future: { backgroundColor: color.sunken, opacity: 0.58 },
+  seg: { flex: 1, borderRadius: radius.pill, opacity: 0.85 },
+  ring: { position: "absolute", top: -1, bottom: -1, left: -1, right: -1, borderWidth: 2, borderRadius: radius.pill, borderColor: color.ink },
+  currentRing: { borderColor: color.now },
+  selectedCurrent: { top: 2, bottom: 2, left: 2, right: 2, borderWidth: 1 },
   triangle: {
     position: "absolute", top: -9, left: "50%", marginLeft: -4, width: 0, height: 0,
     borderLeftWidth: 4, borderRightWidth: 4, borderTopWidth: 5,

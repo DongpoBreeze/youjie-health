@@ -1,24 +1,27 @@
-import React, { useEffect, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import React, { useCallback, useEffect, useState } from "react";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { MealAnalysis } from "../types";
 import { buildMealReviewAnalysis, type MealReviewRow } from "../meal-review";
 import { isHotpotOrBuffetDish, isWholeEggDish, PORTION_ROLE_LABELS, type MealPortionReference } from "../meal-portion-reference";
 import { parseCorrectionRange } from "../nutrition-correction";
+import { RULER_STEP_GRAMS, stepRulerGrams } from "../portion-ruler-math";
 import { checkMacroCalorieConsistency } from "../profile-health";
 import { PORTION_ROLES } from "../../shared/nutrition.mjs";
 import { Banner, Card, Field, InfoDisclosure, SmallButton, useBaseStyles } from "./components";
 import { AnalysisWaitTime } from "./analysis-wait-time";
 import { MealRecipeBasis } from "./meal-analysis";
+import { PortionRuler } from "./portion-ruler";
 import { MEAL_ANALYSIS_STAGE_TIMEOUT_MS } from "../ai-provider";
 import { nutritionRangeLabel } from "./format";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
 
-const nutrients = [
-  ["calories", "热量", "kcal"], ["protein", "蛋白质", "g"],
+const macroNutrients = [
+  ["protein", "蛋白质", "g"],
   ["carbs", "碳水", "g"], ["fat", "脂肪", "g"],
 ] as const;
+const nutrients = [["calories", "热量", "kcal"], ...macroNutrients] as const;
 
 function roundPortionGrams(value: number): number {
   return value >= 50 ? Math.round(value / 10) * 10 : Math.max(5, Math.round(value / 5) * 5);
@@ -92,6 +95,17 @@ export function MealReviewPage(props: Props) {
   const base = useBaseStyles();
   const st = useThemedStyles(createStyles);
   const [openRoleId, setOpenRoleId] = useState<string | null>(null);
+  const [draggingRulerIds, setDraggingRulerIds] = useState<ReadonlySet<string>>(() => new Set());
+  const updateRulerDragging = useCallback((id: string, dragging: boolean) => {
+    setDraggingRulerIds((current) => {
+      if (current.has(id) === dragging) return current;
+      const next = new Set(current);
+      if (dragging) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const rulerDragging = draggingRulerIds.size > 0;
   const reference = props.portionReference;
   const unconfirmedCount = props.rows.filter((row) => row.quantity.trim() && row.quantityOrigin === "estimated").length;
   const unavailableGuidance = `${reference.reason || "当前条件无法自动估量，请填写食用量。"}${reference.reviewMayHelp
@@ -110,6 +124,8 @@ export function MealReviewPage(props: Props) {
   }
   const missingQuantities = props.preview?.coverage?.missingQuantityLabels;
   const unknownNutrition = props.preview?.coverage?.unknownNutritionLabels;
+  const macroDots = { protein: color.macroProtein, carbs: color.macroCarbs, fat: color.macroFat };
+  const nutrientColors = { calories: color.inkSoft, protein: color.macroProteinText, carbs: color.macroCarbsText, fat: color.macroFatText };
   return <KeyboardAvoidingView testID="ai-meal-review" style={st.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
     <View style={st.header}>
       <Pressable accessibilityRole="button" accessibilityLabel="返回饮食" disabled={props.saving} onPress={props.onBack} style={st.back}>
@@ -117,12 +133,17 @@ export function MealReviewPage(props: Props) {
       </Pressable>
       <Text accessibilityRole="header" style={type.title}>核对识别结果</Text>
     </View>
-    <ScrollView contentContainerStyle={st.content} keyboardShouldPersistTaps="handled">
-      <Text accessibilityRole="alert" style={type.body}>{props.status || "照片识别完成，请核对。"}</Text>
-      <Text testID="meal-portion-estimate" style={st.help}>
-        {portionGuidance}
-      </Text>
+    <ScrollView contentContainerStyle={st.content} keyboardShouldPersistTaps="handled" scrollEnabled={!rulerDragging}>
       <View style={st.reviewGuidance}>
+        <View style={st.guidanceHeader}>
+          <View style={st.guidanceIcon} aria-hidden importantForAccessibility="no-hide-descendants">
+            <Ionicons name="sparkles-outline" size={18} color={color.primary} />
+          </View>
+          <View style={st.guidanceCopy}>
+            <Text accessibilityRole="alert" style={st.guidanceStatus}>{props.status || "照片识别完成，请核对。"}</Text>
+            <Text testID="meal-portion-estimate" style={type.small}>{portionGuidance}</Text>
+          </View>
+        </View>
         <InfoDisclosure label="估算规则说明" testID="meal-portion-rules">
           {reference.assumptions.map((assumption, index) => <Text key={index} style={st.quantityHint}>{assumption}</Text>)}
         </InfoDisclosure>
@@ -162,8 +183,6 @@ export function MealReviewPage(props: Props) {
         const needsReference = !per100g;
         const macroHint = per100g ? checkMacroCalorieConsistency(per100g) : null;
         const referenceStale = needsReference && (!unchanged || row.component.nutritionReferenceStale === true);
-        const estimatedQuantity = row.quantityOrigin === "estimated" ? row.quantity.trim() : "";
-        const quantityHint = estimatedQuantity ? `估计食用量 ${estimatedQuantity} g · 待核对` : "";
         const dishHint = inputError || (!row.quantity.trim() ? "填写食用量后预览。本餐合计仅计入已填食用量的菜品。"
           : !dishPreview?.calories ? "每 100 g 营养参考未知，请填写四项或用「AI 复核」。" : "");
         return <Card key={row.id} style={st.card} testID={dishId}>
@@ -200,38 +219,20 @@ export function MealReviewPage(props: Props) {
                   setOpenRoleId(null);
                 }}
                 style={({ pressed }) => [st.quickQuantity, selected && st.quickQuantitySelected, pressed && base.pressed, props.busy && base.dim]}>
-                <Text style={st.roleLabel}>{PORTION_ROLE_LABELS[role]}</Text>
+                <Text style={[st.roleLabel, selected && st.quickQuantityTextSelected]}>{PORTION_ROLE_LABELS[role]}</Text>
               </Pressable>;
             })}
           </View> : null}
-          <View testID={`${dishId}-quantity-control`}>
-            <Text style={st.quantityBasis}>食用量按可食用熟重填写。</Text>
-            <Field label={`${prefix} 食用量`} value={row.quantity} disabled={props.busy} keyboardType="numeric"
-              labelAccessory={<Text style={type.small}>克（g）</Text>}
-              placeholder="克（g），留空不计入" onChangeText={(quantity) => props.onChange(row.id, { quantity })} />
-            <View style={st.quickQuantities}>
-              {quickQuantities(row, baseGrams, wholeEgg).map(({ label, grams, testSuffix, confirms }) => {
-                const suffix = confirms ? "confirm-quantity" : testSuffix;
-                const selected = Number(row.quantity) === Number(grams);
-                return <Pressable key={label} testID={suffix ? `${dishId}-${suffix}` : undefined}
-                  accessibilityRole="button" accessibilityLabel={confirms ? `确认菜品 ${index + 1} 克数无误`
-                    : suffix === "mult-1" ? `恢复 1 倍（${grams} g）` : label}
-                  accessibilityState={{ selected, disabled: props.busy }} disabled={props.busy}
-                  onPress={() => props.onChange(row.id, { quantity: grams })}
-                  style={({ pressed }) => [st.quickQuantity, selected && st.quickQuantitySelected, pressed && base.pressed, props.busy && base.dim]}>
-                  <Text style={st.quickQuantityText}>{label}</Text>
-                </Pressable>;
-              })}
-            </View>
-          </View>
-          {quantityHint ? <Text style={st.quantityHint}>{quantityHint}</Text> : null}
+          <DishQuantity row={row} index={index + 1} baseGrams={baseGrams} wholeEgg={wholeEgg}
+            busy={props.busy} onChange={(quantity) => props.onChange(row.id, { quantity })}
+            onDragStateChange={(dragging) => updateRulerDragging(row.id, dragging)} />
           {isHotpotOrBuffetDish(row.label) && <Text style={st.quantityHint}>火锅/自助通常食量偏大，可按实际点 1.5× 或 2×</Text>}
           {dishRef?.skipReason === "calorie-role-conflict" && <Text style={st.quantityHint}>该菜热量密度与默认份量类型不符，未自动预填，请手动填写克数。</Text>}
           <View testID={`review-dish-${index + 1}-preview`} style={st.dishPreview} accessibilityLiveRegion="polite">
             <Text style={st.previewTitle}>本菜营养预览</Text>
             <View style={st.previewGrid}>
               {nutrients.map(([key, label, unit]) => <View key={key} style={st.previewItem}>
-                <Text style={type.small}>{label}</Text>
+                <Text style={[st.previewLabel, { color: nutrientColors[key] }]}>{label}</Text>
                 <Text style={st.previewValue}>{dishPreview?.[key] ? nutritionRangeLabel(dishPreview[key], key, ` ${unit}`) : "—"}</Text>
               </View>)}
             </View>
@@ -256,10 +257,13 @@ export function MealReviewPage(props: Props) {
           </Text></Text>
         </View>
         <View style={st.summaryRow}>
-          {nutrients.slice(1).map(([key, label, unit]) => <Text key={key} style={[st.summaryValues, st.summaryMetric]}>
-            <Text style={st.summaryLabel}>{label}{"\n"}</Text>
-            <Text>{props.preview?.[key] ? `约 ${nutritionRangeLabel(props.preview[key], key, `\u00A0${unit}`)}` : "—"}</Text>
-          </Text>)}
+          {macroNutrients.map(([key, label, unit]) => <View key={key} style={st.summaryMetric}>
+            <View style={st.summaryMacroLabel}>
+              <View aria-hidden style={[st.macroDot, { backgroundColor: macroDots[key] }]} />
+              <Text style={[st.summaryLabel, { color: nutrientColors[key] }]}>{`${label} `}</Text>
+            </View>
+            <Text style={st.summaryValues}>{props.preview?.[key] ? `约 ${nutritionRangeLabel(props.preview[key], key, `\u00A0${unit}`)}` : "—"}</Text>
+          </View>)}
         </View>
         {!props.preview ? <Text numberOfLines={2} style={st.errorText}>{props.rows.length > 0 ? "暂无法计算本餐营养，请检查菜品预览。" : props.previewHint || "请添加菜品后预览。"}</Text>
           : !props.preview.calories ? <Text style={st.summaryValues}>补全食用量和营养参考后可计算合计。</Text> : null}
@@ -271,7 +275,7 @@ export function MealReviewPage(props: Props) {
           <Text style={st.reviewActionText}>AI 复核</Text>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityState={{ disabled: props.busy }} disabled={props.busy}
-          style={[st.action, props.onConfirmAndSave ? st.reviewAction : st.confirmAction, props.busy && base.dim]} onPress={props.onConfirm}>
+          style={[st.action, props.onConfirmAndSave ? st.fillAction : st.confirmAction, props.busy && base.dim]} onPress={props.onConfirm}>
           <Text style={props.onConfirmAndSave ? st.reviewActionText : st.confirmText}>确认填入</Text>
         </Pressable>
       </View>
@@ -282,6 +286,85 @@ export function MealReviewPage(props: Props) {
       </Pressable> : null}
     </View>
   </KeyboardAvoidingView>;
+}
+
+function DishQuantity({ row, index, baseGrams, wholeEgg, busy, onChange, onDragStateChange }: {
+  row: MealReviewRow;
+  index: number;
+  baseGrams: number | null;
+  wholeEgg: boolean;
+  busy: boolean;
+  onChange: (quantity: string) => void;
+  onDragStateChange: (dragging: boolean) => void;
+}) {
+  const { color, scheme } = useTheme();
+  const base = useBaseStyles();
+  const st = useThemedStyles(createStyles);
+  const [focused, setFocused] = useState(false);
+  const dishId = `review-dish-${index}`;
+  const quantity = row.quantity.trim();
+  const parsed = Number(quantity);
+  const grams = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  const estimated = row.quantityOrigin === "estimated";
+  const confirmed = row.quantityOrigin === "user";
+  const status = !quantity ? "留空不计入" : estimated ? "待核对" : confirmed ? "已核对" : "";
+  const quantityHint = estimated && quantity ? `估计食用量 ${quantity} g · 待核对`
+    : confirmed && baseGrams !== null && grams !== baseGrams ? `已调整 · 常规参考 ${baseGrams} g` : "";
+  const step = (delta: number) => {
+    const next = stepRulerGrams(grams, delta);
+    if (next !== grams) onChange(String(next));
+  };
+
+  return <View testID={`${dishId}-quantity-control`} style={st.quantityControl}>
+    <View style={st.quantityHeader}>
+      <View style={st.quantityTitleRow}>
+        <Text style={st.quantityTitle}>食用量</Text>
+        <Text style={st.quantityBasis}>克（g）</Text>
+        <Text style={st.quantityBasis}>· 可食用熟重</Text>
+      </View>
+      {status ? <Text style={[st.quantityStatus, estimated && st.quantityStatusEstimated, confirmed && st.quantityStatusConfirmed]}>{status}</Text> : null}
+    </View>
+    <View style={st.quantityEditor}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`减少菜品 ${index} 食用量`}
+        accessibilityState={{ disabled: busy }} disabled={busy} onPress={() => step(-RULER_STEP_GRAMS)}
+        style={({ pressed }) => [st.stepButton, pressed && st.stepPressed, busy && base.dim]}>
+        <Text style={st.stepLabel}>−</Text>
+      </Pressable>
+      <View style={st.quantityInputGroup}>
+        <TextInput testID={`${dishId}-quantity-input`} accessibilityLabel={`菜品 ${index} 食用量`}
+          style={[st.quantityInput, focused && st.quantityInputFocused]}
+          value={row.quantity} onChangeText={onChange} editable={!busy}
+          placeholder="—" placeholderTextColor={color.inkFaint} keyboardType="numeric" keyboardAppearance={scheme}
+          selectionColor={Platform.OS === "ios" ? color.ink : color.selection}
+          cursorColor={Platform.OS === "android" ? color.ink : undefined}
+          onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
+        <View pointerEvents="none" aria-hidden importantForAccessibility="no-hide-descendants" style={st.quantityUnit}>
+          <Text style={st.quantityUnitText}>g</Text>
+        </View>
+      </View>
+      <Pressable accessibilityRole="button" accessibilityLabel={`增加菜品 ${index} 食用量`}
+        accessibilityState={{ disabled: busy }} disabled={busy} onPress={() => step(RULER_STEP_GRAMS)}
+        style={({ pressed }) => [st.stepButton, pressed && st.stepPressed, busy && base.dim]}>
+        <Text style={st.stepLabel}>+</Text>
+      </Pressable>
+    </View>
+    {quantityHint ? <Text style={st.quantityEditorHint}>{quantityHint}</Text> : null}
+    <PortionRuler dishIndex={index} valueGrams={grams} baseGrams={baseGrams} disabled={busy}
+      onChange={(next) => onChange(String(next))} onDragStateChange={onDragStateChange} />
+    <View style={st.quickQuantities}>
+      {quickQuantities(row, baseGrams, wholeEgg).map(({ label, grams, testSuffix, confirms }) => {
+        const suffix = confirms ? "confirm-quantity" : testSuffix;
+        const selected = Number(row.quantity) === Number(grams);
+        return <Pressable key={label} testID={suffix ? `${dishId}-${suffix}` : undefined}
+          accessibilityRole="button" accessibilityLabel={confirms ? `确认菜品 ${index} 克数无误`
+            : suffix === "mult-1" ? `恢复 1 倍（${grams} g）` : label}
+          accessibilityState={{ selected, disabled: busy }} disabled={busy} onPress={() => onChange(grams)}
+          style={({ pressed }) => [st.quickQuantity, selected && st.quickQuantitySelected, pressed && base.pressed, busy && base.dim]}>
+          <Text style={[st.quickQuantityText, selected && st.quickQuantityTextSelected]}>{label}</Text>
+        </Pressable>;
+      })}
+    </View>
+  </View>;
 }
 
 function DishReference({ row, index, busy, needsAttention, stale, outdatedBasis, onChange }: {
@@ -331,7 +414,11 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   back: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   content: { width: "100%", maxWidth: 680, alignSelf: "center", paddingHorizontal: space.lg, paddingBottom: space.xl },
   help: { ...type.small, marginTop: space.xs, marginBottom: space.md },
-  reviewGuidance: { gap: space.sm, marginBottom: space.md },
+  reviewGuidance: { gap: space.sm, marginBottom: space.md, padding: space.md, borderRadius: radius.sheet, borderWidth: 1, borderColor: color.line, backgroundColor: color.softSurface },
+  guidanceHeader: { flexDirection: "row", alignItems: "flex-start", gap: space.sm },
+  guidanceIcon: { width: 36, height: 36, borderRadius: radius.badge, alignItems: "center", justifyContent: "center", backgroundColor: color.primaryContainer },
+  guidanceCopy: { flex: 1, minWidth: 0, gap: space.xs },
+  guidanceStatus: { ...type.label },
   confirmAll: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: color.mealTint },
   confirmAllText: { ...type.label, color: color.mealText },
   card: { marginBottom: space.md },
@@ -343,16 +430,39 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   roleChevron: { position: "absolute", right: 0, top: 0, bottom: 0, justifyContent: "center", pointerEvents: "none" },
   roleLabel: { ...type.label, color: color.mealText },
   roleChoices: { flexDirection: "row", flexWrap: "wrap", gap: space.xs, marginBottom: space.sm },
-  quickQuantities: { flexDirection: "row", flexWrap: "wrap", gap: space.xs, marginTop: -space.xs },
-  quickQuantity: { minWidth: 46, minHeight: 40, paddingHorizontal: space.sm, borderRadius: radius.input, borderWidth: 1, borderColor: color.lineStrong, alignItems: "center", justifyContent: "center", backgroundColor: color.surface },
-  quickQuantitySelected: { borderColor: color.meal, backgroundColor: color.mealTint },
-  quickQuantityText: { ...type.small, ...type.numeric, fontWeight: "700", color: color.ink },
+  quickQuantities: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
+  quickQuantity: { minWidth: 44, minHeight: 44, paddingHorizontal: space.sm, borderRadius: radius.pill, borderWidth: 1, borderColor: color.lineStrong, alignItems: "center", justifyContent: "center", backgroundColor: color.surface },
+  quickQuantitySelected: { borderColor: color.primary, backgroundColor: color.primaryContainer },
+  quickQuantityText: { ...type.small, ...type.numeric, fontWeight: "600", color: color.ink },
+  quickQuantityTextSelected: { color: color.onPrimaryContainer },
+  quantityControl: { gap: space.sm, padding: space.md, borderRadius: radius.sheet, borderWidth: 1, borderColor: color.mealBorder, backgroundColor: color.mealSurface },
+  quantityHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: space.xs },
+  quantityTitleRow: { flexDirection: "row", alignItems: "baseline", gap: space.xs },
+  quantityTitle: { ...type.label, color: color.mealText },
+  quantityBasis: { ...type.small, color: color.inkSoft },
+  quantityStatus: { ...type.small, fontWeight: "600", color: color.inkSoft, backgroundColor: color.sunken, paddingHorizontal: space.sm, paddingVertical: 2, borderRadius: radius.pill },
+  quantityStatusEstimated: { color: color.mealText, backgroundColor: color.mealTintEnd },
+  quantityStatusConfirmed: { color: color.onPrimaryContainer, backgroundColor: color.primaryContainer },
+  quantityEditor: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm },
+  stepButton: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: color.mealBorder, backgroundColor: color.surface },
+  stepPressed: { backgroundColor: color.mealTintEnd },
+  stepLabel: { ...type.numeric, color: color.mealText, fontWeight: "600", fontSize: 23, lineHeight: 28 },
+  quantityInputGroup: { flex: 1, minWidth: 0, justifyContent: "center" },
+  quantityInput: {
+    ...type.numeric, minWidth: 0, minHeight: 56, paddingHorizontal: space.xl, paddingVertical: space.xs,
+    borderWidth: 1, borderColor: color.inputBorder, borderRadius: radius.input, backgroundColor: color.surface, color: color.ink,
+    fontSize: 32, lineHeight: 40, fontWeight: "600", textAlign: "center",
+  },
+  quantityInputFocused: { borderColor: color.primary, borderWidth: 2 },
+  quantityUnit: { position: "absolute", right: space.sm },
+  quantityUnitText: { ...type.small, fontWeight: "600", color: color.inkSoft },
+  quantityEditorHint: { ...type.small, color: color.mealText },
   quantityHint: { ...type.small, marginTop: space.xs },
-  quantityBasis: { ...type.small, marginBottom: space.xs },
-  dishPreview: { padding: space.md, marginVertical: space.sm, borderRadius: radius.inner, backgroundColor: color.mealTint },
-  previewTitle: { ...type.small, color: color.mealText, fontWeight: "700", marginBottom: space.sm },
-  previewGrid: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
-  previewItem: { flexGrow: 1, flexBasis: "45%", minWidth: 0 },
+  dishPreview: { padding: space.md, marginVertical: space.sm, borderRadius: radius.inner, borderWidth: 1, borderColor: color.line, backgroundColor: color.softSurface },
+  previewTitle: { ...type.small, fontWeight: "700", color: color.ink, marginBottom: space.sm },
+  previewGrid: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
+  previewItem: { flexGrow: 1, flexBasis: "45%", minWidth: 0, padding: space.sm, borderRadius: radius.input, backgroundColor: color.surface },
+  previewLabel: { ...type.small, fontWeight: "600" },
   previewValue: { ...type.label, ...type.numeric },
   previewHint: { ...type.small, color: color.mealText, marginTop: space.sm },
   macroHint: { ...type.small, color: color.mealText, backgroundColor: color.mealTint, borderRadius: radius.input, paddingHorizontal: space.sm, paddingVertical: space.xs },
@@ -360,20 +470,23 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   referenceTogglePressed: { backgroundColor: color.pressed },
   referenceLabel: { ...type.label, color: color.primary },
   references: { paddingHorizontal: space.sm },
-  summary: { backgroundColor: color.mealTint, borderRadius: radius.inner, paddingHorizontal: space.md, paddingVertical: space.sm },
-  summaryHeader: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: space.sm, marginBottom: space.xs },
-  summaryTitle: { ...type.small, fontWeight: "700", color: color.mealText },
+  summary: { backgroundColor: color.softSurface, borderRadius: radius.inner, borderWidth: 1, borderColor: color.line, paddingHorizontal: space.sm, paddingVertical: space.sm },
+  summaryHeader: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: space.xs, marginBottom: space.xs },
+  summaryTitle: { ...type.small, fontWeight: "700", color: color.ink },
   summaryRow: { flexDirection: "row", gap: space.xs },
   summaryValues: { ...type.small, ...type.numeric, color: color.ink },
   summaryMetric: { flex: 1, minWidth: 0 },
+  summaryMacroLabel: { flexDirection: "row", alignItems: "center", gap: space.xs },
+  macroDot: { width: 6, height: 6, borderRadius: 3 },
   summaryCalories: { ...type.label, ...type.numeric },
   summaryLabel: { ...type.small, color: color.mealText },
   errorText: { ...type.small, color: color.danger },
-  footer: { width: "100%", maxWidth: 680, alignSelf: "center", gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: color.line, backgroundColor: color.paper },
-  secondaryActions: { flexDirection: "row", gap: space.md },
-  action: { flex: 1, minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: radius.pill },
-  reviewAction: { backgroundColor: color.primaryContainer },
+  footer: { width: "100%", maxWidth: 680, alignSelf: "center", gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: color.line, backgroundColor: color.surface },
+  secondaryActions: { flexDirection: "row", gap: space.sm },
+  action: { flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: space.sm, alignItems: "center", justifyContent: "center", borderRadius: radius.pill },
+  reviewAction: { backgroundColor: color.softSurface, borderWidth: 1, borderColor: color.lineStrong },
   reviewActionText: { ...type.label, color: color.onPrimaryContainer },
+  fillAction: { backgroundColor: color.primaryContainer },
   confirmAction: { backgroundColor: color.primary },
   saveAction: { flex: 0, flexDirection: "row", gap: space.sm, backgroundColor: color.primary },
   confirmText: { ...type.label, color: color.onPrimary },

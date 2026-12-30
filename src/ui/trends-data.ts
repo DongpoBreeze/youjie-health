@@ -1,6 +1,6 @@
 import { mealNutritionStatus, recordLocalDate, sleepRegularityStats, sleepStats, sumConfirmedMealMinCalories, trainingExercises } from "../domain";
 import { evaluateCalorieTarget, type CalorieTargetState } from "../calorie-status";
-import type { MealRecord, NutrientRange, SleepRecord, TrainingRecord, WeightRecord } from "../types";
+import type { AppData, MealRecord, NutrientRange, SleepRecord, TrainingRecord, WeightRecord } from "../types";
 import { isValidWeightKg } from "../weight-records";
 
 export type TrendDay = {
@@ -182,12 +182,16 @@ export function trendClockLabel(minute: number): string {
 
 export type TrendDot = { id: string; date: string; value: number; label: string };
 
+function isValidTrendSleep(record: SleepRecord) {
+  if (trendClockMinutes(record.fellAsleepAt, record.timezone) === null) return false;
+  try { return Number.isFinite(sleepStats(record).asleepMinutes); } catch { return false; }
+}
+
 export function buildSleepTrend(sleeps: readonly SleepRecord[], dates: readonly string[]) {
   const inRange = new Set(dates);
   const valid = sleeps.filter((record) => {
     const date = trendRecordDate(record);
-    if (!date || !inRange.has(date) || trendClockMinutes(record.fellAsleepAt, record.timezone) === null) return false;
-    try { return Number.isFinite(sleepStats(record).asleepMinutes); } catch { return false; }
+    return date !== null && inRange.has(date) && isValidTrendSleep(record);
   });
   const grouped = groupTrendRecords(valid);
   const hours: TrendDay[] = dates.map((date) => {
@@ -202,9 +206,13 @@ export function buildSleepTrend(sleeps: readonly SleepRecord[], dates: readonly 
   return { valid, hours, bedtimes, regularity: sleepRegularityStats(valid), mean: trendMean(hours) };
 }
 
+function isValidTrendWeight(record: WeightRecord) {
+  return isValidWeightKg(record.weightKg) && Number.isFinite(Date.parse(record.occurredAt));
+}
+
 export function buildWeightTrend(weights: readonly WeightRecord[], dates: readonly string[]) {
   const inRangeDates = new Set(dates);
-  const valid = weights.filter((record) => isValidWeightKg(record.weightKg) && Number.isFinite(Date.parse(record.occurredAt)) && trendRecordDate(record) !== null)
+  const valid = weights.filter((record) => isValidTrendWeight(record) && trendRecordDate(record) !== null)
     .sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt) || Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
   const inRange = valid.filter((record) => inRangeDates.has(trendRecordDate(record)!));
   const points: TrendDot[] = inRange.map((record) => ({ id: record.id, date: trendRecordDate(record)!, value: record.weightKg, label: `${record.weightKg.toFixed(1)} kg` }));
@@ -238,4 +246,96 @@ export function buildWeightTrend(weights: readonly WeightRecord[], dates: readon
 export function rollingWeightAverageLabel(anchorDate: string | null, todayDate: string) {
   return anchorDate && (Date.parse(todayDate) - Date.parse(anchorDate)) / 86_400_000 > 6
     ? `截至 ${anchorDate.slice(5)} 的 7 日均值` : "近 7 日均值";
+}
+
+export function earliestTrendRecordDate({ meals, trainings, sleeps, weights }: Pick<AppData, "meals" | "trainings" | "sleeps" | "weights">): string | null {
+  let earliest: string | null = null;
+  for (const records of [meals, trainings, sleeps, weights ?? []]) {
+    for (const record of records) {
+      const date = trendRecordDate(record);
+      if (date === null || (earliest !== null && date >= earliest)) continue;
+      if (record.type === "sleep" && !isValidTrendSleep(record)) continue;
+      if (record.type === "weight" && !isValidTrendWeight(record)) continue;
+      earliest = date;
+    }
+  }
+  return earliest;
+}
+
+const weekdayLabels = ["日", "一", "二", "三", "四", "五", "六"] as const;
+
+function localWeekday(date: string) {
+  return new Date(`${date}T12:00:00`).getDay();
+}
+
+export function weekdayShortLabel(date: string) {
+  return weekdayLabels[localWeekday(date)];
+}
+
+export function buildCalendarWeeks(dates: readonly string[]): Array<Array<string | null>> {
+  if (!dates.length) return [];
+  const offset = (localWeekday(dates[0]) + 6) % 7;
+  const weeks = Math.ceil((offset + dates.length) / 7);
+  return Array.from({ length: weeks }, (_, week) =>
+    Array.from({ length: 7 }, (_, column) => dates[week * 7 + column - offset] ?? null));
+}
+
+function missingCoverageLabel(dates: readonly string[]) {
+  return dates.length > 3 ? ` ${dates.length} 天` : dates.map((date) => `周${weekdayShortLabel(date)}`).join("、");
+}
+
+export function buildCoverageInsight({
+  dates, today, mealDates, trainingDates, sleepDates, weightDates, calorieMeanDays = 0, earliestRecordDate = null,
+}: {
+  dates: readonly string[];
+  today: string;
+  mealDates: ReadonlySet<string>;
+  trainingDates: ReadonlySet<string>;
+  sleepDates: ReadonlySet<string>;
+  weightDates?: ReadonlySet<string>;
+  calorieMeanDays?: number;
+  earliestRecordDate?: string | null;
+}) {
+  const mealTotal = dates.filter((date) => mealDates.has(date)).length;
+  const sleepTotal = dates.filter((date) => sleepDates.has(date)).length;
+  const trainingDays = dates.filter((date) => trainingDates.has(date)).length;
+  if (!mealTotal && !sleepTotal && !trainingDays && !dates.some((date) => weightDates?.has(date))) {
+    return "开始记录饮食、训练、睡眠或体重后，这里会汇总每日记录情况。";
+  }
+
+  const pastDates = dates.filter((date) => date < today);
+  const activePastDates = pastDates.filter((date) => earliestRecordDate === null || date >= earliestRecordDate);
+  const trainingNote = trainingDays > 0 ? `；训练练了 ${trainingDays} 天` : "";
+  if (activePastDates.length === 0) {
+    return `今天刚开启记录${trainingNote}，明天起这里会汇总每日记录情况。`;
+  }
+  const missingMeals = activePastDates.filter((date) => !mealDates.has(date));
+  const missingSleeps = activePastDates.filter((date) => !sleepDates.has(date));
+  if (dates.length <= 14) {
+    if (missingMeals.length) {
+      const calorieNote = calorieMeanDays > 0 ? `，下方热量日均按有热量数值的 ${calorieMeanDays} 天算` : "";
+      return `饮食缺${missingCoverageLabel(missingMeals)}${calorieNote}${trainingNote}。`;
+    }
+    if (missingSleeps.length) {
+      return `睡眠缺${missingCoverageLabel(missingSleeps)}，下方均值只按有记录的 ${sleepTotal} 天算${trainingNote}。`;
+    }
+  } else {
+    const weekend = activePastDates.filter((date) => {
+      const day = localWeekday(date);
+      return day === 0 || day === 6;
+    });
+    const weekdays = activePastDates.length - weekend.length;
+    const weekendMeals = weekend.filter((date) => mealDates.has(date)).length;
+    const weekdayMeals = activePastDates.filter((date) => mealDates.has(date)).length - weekendMeals;
+    const summary = `近 ${dates.length} 日饮食已记 ${mealTotal} 天、睡眠 ${sleepTotal} 天`;
+    // Cross-multiply to keep the inclusive 25 percentage-point threshold exact.
+    const weekendGap = weekdayMeals * weekend.length - weekendMeals * weekdays;
+    if (weekdays >= 4 && weekend.length >= 4 && 4 * weekendGap >= weekdays * weekend.length) {
+      return `${summary}；周末更容易漏记饮食。`;
+    }
+    if (pastDates.some((date) => !mealDates.has(date) || !sleepDates.has(date))) {
+      return `${summary}${trainingDays > 0 ? `、训练 ${trainingDays} 天` : ""}，下方均值只按有记录的日期算。`;
+    }
+  }
+  return `饮食和睡眠每天都有记录${trainingDays > 0 ? `，训练练了 ${trainingDays} 天` : ""}。`;
 }

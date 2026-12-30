@@ -48,6 +48,7 @@ import { space, type ThemeTokens } from "./src/ui/theme";
 import { ThemeProvider, useTheme, useThemedStyles } from "./src/ui/theme-provider";
 import { PreferencesProvider, usePreferences } from "./src/ui/preferences-provider";
 import { Banner, SmallButton, useBaseStyles } from "./src/ui/components";
+import { AtmosphereBackdrop } from "./src/ui/atmosphere";
 import { Toast, type ToastTone } from "./src/ui/toast";
 import { TABS, TabBar, tabLabel } from "./src/ui/tab-bar";
 import { useReducedMotion } from "./src/ui/motion";
@@ -746,6 +747,7 @@ function AppShell() {
     );
   return (
     <SafeAreaView style={styles.root} edges={["top"]}>
+      <AtmosphereBackdrop />
       {Boolean(appearanceError) && (tab !== "settings" || subPage) && (
         <Banner text={appearanceError} danger action="外观设置"
           onAction={() => setTab("settings")} onClose={() => setTab("settings")} />
@@ -867,7 +869,7 @@ function AppShell() {
           <View style={{ height: 12, backgroundColor: color.paper, opacity: 0.78 }} />
           <View style={{ flex: 1, backgroundColor: color.paper, opacity: 1 }} />
         </View>}
-      <TabBar tab={tab} bottom={18 + insets.bottom} onChange={setTab} />
+      <TabBar tab={tab} bottom={16 + insets.bottom} onChange={setTab} onAddMeal={!subPage ? () => open("meal") : undefined} />
       {toast && (
         <Toast
           key={toast.id}

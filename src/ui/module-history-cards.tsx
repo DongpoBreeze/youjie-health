@@ -5,6 +5,7 @@ import { sessionProgressionSummary, trainingExercises, type ExerciseAdviceResult
 import type { MealRecord, NutrientRange, SleepRecord, TrainingRecord } from '../types';
 import type { BackgroundMealJob, Kind } from './app-types';
 import { Card } from './components';
+import { ModuleIconBadge } from './atmosphere';
 import { nutritionRangeLabel } from './format';
 import {
   basisLabel, effectiveExercise, exerciseNameKey, exerciseSetSummary, exerciseVolume, historyMealNutrition,
@@ -12,7 +13,7 @@ import {
   trainingHistoryStats, workSets,
 } from './module-history-data';
 import { PressScale } from './motion';
-import type { ThemeTokens } from './theme';
+import { radius, space, type ThemeTokens } from './theme';
 import { useTheme, useThemedStyles } from './theme-provider';
 
 export const adviceStatusLabels: Record<ExerciseAdviceResult['status'], string> = {
@@ -41,7 +42,7 @@ function CardFrame({ kind, id, name, onEdit, onDelete, onAi, aiLabel = 'AI 分�
         </View>
         {onAi && <PressScale
           testID={`history-meal-ai-${id}`} accessibilityRole="button" accessibilityLabel={`${aiLabel}：${name}`}
-          onPress={onAi} style={[st.shortcut, { backgroundColor: aiDanger ? color.dangerTint : color.mealTint }]}
+          onPress={onAi} style={[st.shortcut, aiDanger && { backgroundColor: color.dangerTint, borderColor: color.line }]}
         >
           <Ionicons name={aiDanger ? 'refresh-outline' : 'sparkles-outline'} size={14} color={aiDanger ? color.danger : color.mealText} />
           <Text style={[st.shortcutText, { color: aiDanger ? color.danger : color.mealText }]}>{aiLabel}</Text>
@@ -90,7 +91,8 @@ export function HistoryMealCard({ record, backgroundJob, onRetryBackground, onCa
           source={{ uri }} style={st.photo} accessibilityLabel={`${record.foodName || record.mealType}的照片`}
           onError={() => setFailedUri(uri)}
         /> : <View style={st.photoPlaceholder}>
-          <Ionicons name={uri ? 'image-outline' : 'restaurant-outline'} size={25} color={color.mealText} />
+          {uri ? <Ionicons name="image-outline" size={23} color={color.mealText} />
+            : <ModuleIconBadge kind="meal" size={38} iconSize={19} />}
         </View>}
         {photos.length > 0 && <View testID={`history-meal-photos-${record.id}`} style={st.photoCount}>
           <Ionicons name="images-outline" size={10} color={color.onInk} />
@@ -153,7 +155,7 @@ function VolumeLine({ record }: { record: TrainingRecord }) {
 export function HistoryTrainingCard({ record, history, selectedAction, onEdit, onDelete }: {
   record: TrainingRecord; history: TrainingRecord[]; selectedAction: string | null; onEdit: () => void; onDelete: () => void;
 }) {
-  const { color } = useTheme();
+  const { color, moduleTone } = useTheme();
   const st = useThemedStyles(createStyles);
   const cardio = record.mode === 'cardio';
   const exercises = trainingExercises(record);
@@ -165,9 +167,9 @@ export function HistoryTrainingCard({ record, history, selectedAction, onEdit, o
   ].filter(Boolean);
   return <CardFrame kind="training" id={record.id} name={record.exercise || '训练'} onEdit={onEdit} onDelete={onDelete}>
     <View style={st.trainingHeading}>
-      <View style={[st.kindIcon, { backgroundColor: color.trainingTint }]}>
-        <Ionicons name={cardio ? 'walk-outline' : 'barbell-outline'} size={20} color={color.trainingText} />
-      </View>
+      {cardio ? <View aria-hidden style={[st.kindIcon, { backgroundColor: moduleTone.training.badgeBg }]}>
+        <Ionicons name="walk-outline" size={19} color={moduleTone.training.badgeIconColor} />
+      </View> : <ModuleIconBadge kind="training" size={38} iconSize={19} />}
       <View style={st.headingText}>
         <View style={st.metaRow}>
           <Text style={[st.mealType, { color: color.trainingText }]}>{cardio ? '有氧训练' : '力量训练'}</Text>
@@ -229,9 +231,9 @@ export function HistorySleepCard({ record, onEdit, onDelete }: {
   const timeline = sleepHistoryTimeline(record);
   return <CardFrame kind="sleep" id={record.id} name={`${historyTimeLabel(record.wokeAt, record.timezone, true)}的睡眠`} onEdit={onEdit} onDelete={onDelete}>
     <View style={st.sleepHeading}>
+      <ModuleIconBadge kind="sleep" size={38} iconSize={19} />
       <View style={st.headingText}>
         <View style={st.metaRow}>
-          <Ionicons name="moon-outline" size={13} color={color.sleepText} />
           <Text style={[st.mealType, { color: color.sleepText }]}>估算睡眠</Text>
         </View>
         <Text style={st.sleepValue}>{hours === null ? '—' : hours.toFixed(1)}<Text style={st.sleepUnit}> 小时</Text></Text>
@@ -280,16 +282,29 @@ export function HistorySleepCard({ record, onEdit, onDelete }: {
 }
 
 const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
-  card: { overflow: 'hidden' },
-  cardMain: { padding: 15, gap: 10 },
-  cardFooter: { borderTopWidth: 1, borderTopColor: color.line, minHeight: 49, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 15, paddingRight: 7 },
+  card: { backgroundColor: color.glassSurface },
+  cardMain: { padding: space.lg, gap: 10 },
+  cardFooter: {
+    marginHorizontal: space.sm, marginBottom: space.sm, paddingHorizontal: space.sm, paddingVertical: space.xs,
+    borderRadius: radius.input, borderWidth: 1, borderColor: color.line, backgroundColor: color.softSurface,
+    flexDirection: 'row', alignItems: 'center', gap: space.sm,
+  },
   editHint: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 5 },
   hint: { ...type.small, color: color.inkFaint, flexShrink: 1 },
-  shortcut: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 10, paddingHorizontal: 11 },
+  shortcut: {
+    minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: radius.pill, paddingHorizontal: space.md,
+    backgroundColor: color.mealSurface, borderWidth: 1, borderColor: color.mealBorder,
+  },
   shortcutText: { ...type.small, fontWeight: '700' },
-  deleteButton: { width: 42, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
+  deleteButton: {
+    width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.input,
+    backgroundColor: color.surface, borderWidth: 1, borderColor: color.line,
+  },
   mealHeading: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  photoFrame: { width: 72, height: 76, borderRadius: 12, backgroundColor: color.mealTint, overflow: 'hidden' },
+  photoFrame: {
+    width: 72, height: 76, borderRadius: radius.badge, backgroundColor: color.mealSurface,
+    borderWidth: 1, borderColor: color.mealBorder, overflow: 'hidden',
+  },
   photo: { width: '100%', height: '100%', resizeMode: 'cover' },
   photoPlaceholder: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   photoCount: { position: 'absolute', bottom: 0, right: 0, left: 0, backgroundColor: color.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 3 },
@@ -298,29 +313,32 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 4 },
   mealType: { ...type.small, fontWeight: '700', color: color.mealText },
   meta: { ...type.small, ...type.numeric },
-  cardTitle: { fontSize: 16, lineHeight: 23, fontWeight: '700', color: color.ink, marginTop: 3 },
+  cardTitle: { ...type.heading, marginTop: 3 },
   editChevron: { marginTop: 4, marginLeft: -4 },
   badgeRow: { flexDirection: 'row', marginTop: 5 },
-  badge: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6 },
+  badge: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: radius.pill },
   badgeText: { ...type.small, fontWeight: '700' },
   dishes: { ...type.small },
-  nutrients: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 10, paddingHorizontal: 10, borderRadius: 10, backgroundColor: color.softSurface },
+  nutrients: {
+    flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, padding: 10, borderRadius: radius.inner,
+    backgroundColor: color.softSurface, borderWidth: 1, borderColor: color.line,
+  },
   nutrient: { flex: 1, minWidth: 59, gap: 3 },
   nutrientLabel: { ...type.small },
   nutrientValue: { ...type.small, fontWeight: '700', color: color.ink, ...type.numeric },
   calorieValue: { color: color.mealText },
   nutrientUnit: { ...type.small, fontWeight: '500' },
   missing: { ...type.small, color: color.mealText },
-  note: { ...type.small, lineHeight: 19, paddingLeft: 9, borderLeftWidth: 2, borderLeftColor: color.lineStrong },
+  note: { ...type.small, paddingLeft: 9, borderLeftWidth: 2, borderLeftColor: color.lineStrong },
   trainingHeading: { flexDirection: 'row', gap: 10, alignItems: 'center' },
-  kindIcon: { width: 38, height: 38, borderRadius: 11, justifyContent: 'center', alignItems: 'center' },
+  kindIcon: { width: 38, height: 38, borderRadius: radius.badge, justifyContent: 'center', alignItems: 'center' },
   inlineIcon: { flexDirection: 'row', gap: 3, alignItems: 'center' },
   actions: { gap: 8 },
-  exercise: { gap: 5, borderWidth: 1, borderColor: color.line, padding: 10, borderRadius: 10, backgroundColor: color.softSurface },
+  exercise: { gap: 5, borderWidth: 1, borderColor: color.line, padding: 10, borderRadius: radius.inner, backgroundColor: color.softSurface },
   exerciseSelected: { borderColor: color.training, backgroundColor: color.trainingTint },
   exerciseHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 },
-  exerciseName: { flex: 1, minWidth: 90, color: color.ink, fontWeight: '700', fontSize: 13, lineHeight: 19 },
-  sets: { ...type.small, color: color.ink, lineHeight: 20, ...type.numeric },
+  exerciseName: { ...type.label, flex: 1, minWidth: 90 },
+  sets: { ...type.body, ...type.numeric },
   warmup: { ...type.small, color: color.inkFaint, ...type.numeric },
   exerciseMeta: { ...type.small, color: color.trainingText, ...type.numeric },
   volumeLine: { ...type.small, ...type.numeric },
@@ -328,10 +346,10 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   feedbackText: { ...type.small, flex: 1 },
   advice: { ...type.small, color: color.trainingText },
   cardioDuration: { flexDirection: 'row', alignItems: 'baseline', gap: 7, paddingLeft: 48 },
-  cardioValue: { color: color.trainingText, fontSize: 30, lineHeight: 38, fontWeight: '700', ...type.numeric },
+  cardioValue: { ...type.reading, color: color.trainingText },
   durationUnit: { ...type.small },
   sleepHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  sleepValue: { color: color.sleepText, fontSize: 38, lineHeight: 48, fontWeight: '700', letterSpacing: -1.4, ...type.numeric },
+  sleepValue: { ...type.hero, color: color.sleepText },
   sleepUnit: { ...type.small, fontWeight: '500', letterSpacing: 0 },
   quality: { gap: 4, alignItems: 'flex-end' },
   qualityLabel: { ...type.small },

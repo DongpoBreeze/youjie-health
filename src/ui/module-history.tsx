@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { localDate } from '../domain';
 import type { AppData } from '../types';
 import type { BackgroundMealJob, Kind } from './app-types';
+import { ModuleIconBadge } from './atmosphere';
 import { Card, SectionHeader, SegmentedControl } from './components';
 import { HistoryMealCard, HistorySleepCard, HistoryTrainingCard } from './module-history-cards';
 import {
@@ -16,7 +17,7 @@ import {
 } from './module-history-data';
 import { MealHistoryHero, SleepHistoryHero, TrainingActionInsight, TrainingHistoryHero } from './module-history-heroes';
 import { PressScale, Reveal } from './motion';
-import { radius, type ThemeTokens } from './theme';
+import { radius, space, type ThemeTokens } from './theme';
 import { useTheme, useThemedStyles } from './theme-provider';
 
 export type ModuleHistoryProps = {
@@ -201,7 +202,7 @@ export function ModuleHistory({ data, contentStyle, initialKind, backLabel, onBa
           {kind === 'meal' && <PressScale testID={moduleHistoryTestIds.incomplete} accessibilityRole="checkbox"
             accessibilityLabel={`只看待补量或营养不完整，${nutritionStats.incompleteMeals}餐`} accessibilityState={{ checked: onlyIncomplete }} aria-checked={onlyIncomplete}
             onPress={() => { setOnlyIncomplete((value) => !value); setLimit(HISTORY_PAGE_SIZE); }}
-            style={[st.incompleteToggle, onlyIncomplete && { borderColor: color.meal, backgroundColor: color.mealTint }]}>
+            style={[st.incompleteToggle, onlyIncomplete && { borderColor: color.mealBorder, backgroundColor: tone.tint }]}>
             <Ionicons name={onlyIncomplete ? 'checkbox' : 'square-outline'} size={17} color={onlyIncomplete ? color.mealText : color.inkSoft} />
             <Text style={[st.toggleText, onlyIncomplete && { color: color.mealText }]}>只看待补量 / 营养不完整</Text>
             <Text style={st.toggleCount}>{nutritionStats.incompleteMeals}</Text>
@@ -222,7 +223,7 @@ export function ModuleHistory({ data, contentStyle, initialKind, backLabel, onBa
                 <PressScale testID={moduleHistoryTestIds.clearAction} accessibilityRole="button" accessibilityLabel="全部动作"
                   accessibilityState={{ selected: !selectedAction }} onPress={() => { setSelectedAction(null); setLimit(HISTORY_PAGE_SIZE); }}
                   style={[st.actionChip, !selectedAction && st.actionChipOn]}>
-                  <Text style={[st.actionChipText, !selectedAction && { color: color.onPrimary }]}>全部动作</Text>
+                  <Text style={[st.actionChipText, !selectedAction && { color: color.onPrimaryContainer }]}>全部动作</Text>
                 </PressScale>
                 {actions.map((action) => <PressScale key={action.key} testID={moduleHistoryTestIds.action(action.key)} accessibilityRole="button"
                   accessibilityLabel={`查看动作：${action.name}，${action.sessions}次`} accessibilityState={{ selected: selectedAction === action.key }}
@@ -269,7 +270,9 @@ export function ModuleHistory({ data, contentStyle, initialKind, backLabel, onBa
           </View>
         </Reveal>) : <Reveal key={`empty-${kind}`} index={0}>
           <Card testID={moduleHistoryTestIds.empty} style={st.empty}>
-            <View style={[st.emptyIcon, { backgroundColor: tone.tint }]}><Ionicons name={hasFilters ? 'search-outline' : tone.icon} size={25} color={tone.text} /></View>
+            {hasFilters
+              ? <View style={[st.emptyIcon, { backgroundColor: tone.tint }]}><Ionicons name="search-outline" size={22} color={tone.text} /></View>
+              : <ModuleIconBadge kind={kind} size={48} iconSize={24} />}
             <Text style={st.emptyTitle}>{hasFilters ? '没有匹配的记录' : counts[kind] === 0 ? `还没有${tone.name}记录` : '这个区间还没有记录'}</Text>
             <Text style={st.emptyText}>{hasFilters ? '试试其他关键词，或清除筛选再看。' : counts[kind] > 0 ? '可以切换到更长的区间，回看之前的记录。' : `记下第一${kind === 'meal' ? '餐' : kind === 'training' ? '次训练' : '晚睡眠'}，开始积累自己的日常。`}</Text>
             <PressScale accessibilityRole="button" accessibilityLabel={hasFilters ? '清除筛选' : counts[kind] > 0 && range !== 'all' ? '查看全部记录' : `记录${tone.name}`}
@@ -292,11 +295,15 @@ export function ModuleHistory({ data, contentStyle, initialKind, backLabel, onBa
 }
 
 const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.paper },
+  root: { flex: 1 },
   screen: { gap: 0 },
   body: { gap: 16, width: '100%', minWidth: 0 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 },
-  back: { flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 42, maxWidth: '60%', paddingRight: 12, marginLeft: -4 },
+  back: {
+    flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 44, maxWidth: '60%',
+    paddingLeft: space.sm, paddingRight: space.md, borderRadius: radius.pill,
+    backgroundColor: color.softSurface, borderWidth: 1, borderColor: color.line,
+  },
   backText: { ...type.label, flexShrink: 1 },
   quickRecord: { minHeight: 44, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: radius.pill, backgroundColor: color.primary },
   quickText: { ...type.label, color: color.onPrimary },
@@ -304,21 +311,21 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   rangeControl: { gap: 6, maxWidth: 350 },
   rangeCaption: { ...type.small },
   listTools: { gap: 12, marginTop: 6 },
-  searchRow: { borderRadius: radius.input, borderWidth: 1, borderColor: color.inputBorder, backgroundColor: color.surface, paddingLeft: 13, flexDirection: 'row', alignItems: 'center', minHeight: 46, gap: 9 },
+  searchRow: { borderRadius: radius.input, borderWidth: 1, borderColor: color.inputBorder, backgroundColor: color.glassSurface, paddingLeft: space.md, flexDirection: 'row', alignItems: 'center', minHeight: 46, gap: space.sm },
   searchInput: { ...type.body, minHeight: 44, flex: 1, minWidth: 0, paddingVertical: 10, paddingRight: 12 },
   clearSearch: { width: 40, height: 44, justifyContent: 'center', alignItems: 'center' },
-  incompleteToggle: { minHeight: 40, paddingVertical: 7, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 7, alignSelf: 'flex-start', borderWidth: 1, borderColor: color.line, backgroundColor: color.surface, borderRadius: 10 },
+  incompleteToggle: { minHeight: 44, paddingVertical: space.sm, paddingHorizontal: space.md, flexDirection: 'row', alignItems: 'center', gap: space.sm, alignSelf: 'flex-start', borderWidth: 1, borderColor: color.line, backgroundColor: color.softSurface, borderRadius: radius.input },
   toggleText: { ...type.small, fontWeight: '600' },
   toggleCount: { ...type.small, marginLeft: 3, ...type.numeric },
   trainingFilters: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
-  trainingFilter: { minHeight: 37, paddingHorizontal: 14, justifyContent: 'center', borderRadius: 9, borderWidth: 1, borderColor: color.line, backgroundColor: color.surface },
+  trainingFilter: { minHeight: 44, paddingHorizontal: space.md, justifyContent: 'center', borderRadius: radius.pill, borderWidth: 1, borderColor: color.line, backgroundColor: color.softSurface },
   trainingFilterText: { ...type.small, fontWeight: '600' },
   actionPicker: { gap: 7 },
   actionCaption: { ...type.small, color: color.inkFaint },
   actionScroll: { flexGrow: 0, width: '100%' },
   actionChips: { gap: 7, paddingBottom: 4, paddingRight: 12 },
-  actionChip: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderWidth: 1, borderColor: color.line, borderRadius: 19, backgroundColor: color.surface },
-  actionChipOn: { backgroundColor: color.primary, borderColor: color.primary },
+  actionChip: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.md, borderWidth: 1, borderColor: color.line, borderRadius: radius.pill, backgroundColor: color.softSurface },
+  actionChipOn: { backgroundColor: color.primaryContainer, borderColor: color.lineStrong },
   actionChipText: { ...type.small, fontWeight: '600' },
   actionChipCount: { ...type.small, ...type.numeric },
   resultsRow: { minHeight: 32, marginTop: -2, marginBottom: -6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
@@ -336,13 +343,13 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   cardGridWide: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', columnGap: 12, rowGap: 12 },
   cardSlot: { minWidth: 0 },
   cardSlotWide: { width: '48.9%', flexGrow: 1, flexBasis: '48%', maxWidth: '100%' },
-  empty: { paddingHorizontal: 22, paddingVertical: 30, alignItems: 'center', gap: 9 },
-  emptyIcon: { width: 54, height: 54, borderRadius: 17, justifyContent: 'center', alignItems: 'center', marginBottom: 4 },
-  emptyTitle: { fontSize: 16, lineHeight: 23, color: color.ink, fontWeight: '700', textAlign: 'center' },
-  emptyText: { ...type.small, lineHeight: 20, textAlign: 'center', maxWidth: 320 },
-  emptyAction: { minHeight: 40, paddingHorizontal: 18, borderRadius: 20, justifyContent: 'center', marginTop: 7 },
+  empty: { paddingHorizontal: space.xl, paddingVertical: space.xxl, alignItems: 'center', gap: space.sm, backgroundColor: color.glassSurface },
+  emptyIcon: { width: 48, height: 48, borderRadius: radius.badge, justifyContent: 'center', alignItems: 'center' },
+  emptyTitle: { ...type.heading, textAlign: 'center' },
+  emptyText: { ...type.bodySoft, textAlign: 'center', maxWidth: 320 },
+  emptyAction: { minHeight: 44, paddingHorizontal: space.lg, borderRadius: radius.pill, borderWidth: 1, borderColor: color.line, justifyContent: 'center', marginTop: space.sm },
   emptyActionText: { ...type.small, fontWeight: '700' },
-  loadMore: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, backgroundColor: color.surface, borderRadius: 12, borderWidth: 1, borderColor: color.lineStrong },
+  loadMore: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm, backgroundColor: color.softSurface, borderRadius: radius.input, borderWidth: 1, borderColor: color.lineStrong },
   loadMoreText: { ...type.small, color: color.ink, fontWeight: '700' },
   endLabel: { ...type.small, color: color.inkFaint, textAlign: 'center', paddingVertical: 7 },
 });

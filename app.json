@@ -6,17 +6,17 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#F4F5F1",
+    "backgroundColor": "#F1F7F4",
     "splash": {
-      "backgroundColor": "#F4F5F1"
+      "backgroundColor": "#F1F7F4"
     },
     "androidStatusBar": {
       "barStyle": "dark-content",
-      "backgroundColor": "#F4F5F1"
+      "backgroundColor": "#F1F7F4"
     },
     "androidNavigationBar": {
       "barStyle": "dark-content",
-      "backgroundColor": "#F4F5F1"
+      "backgroundColor": "#F1F7F4"
     },
     "scheme": "healthcompass",
     "newArchEnabled": true,
@@ -49,7 +49,7 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "monochromeImage": "./assets/adaptive-icon-monochrome.png",
-        "backgroundColor": "#F4F5F1"
+        "backgroundColor": "#F1F7F4"
       },
       "permissions": [
         "CAMERA",

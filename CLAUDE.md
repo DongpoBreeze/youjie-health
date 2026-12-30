@@ -1,6 +1,6 @@
 # CLAUDE.md — 日常有节 (`youjie-health`) 项目同步与协作指南
 
-> 最后同步日期：2026-12-30（分支 `codex/health-recording-updates`，`v0.2.0 / code 10` 包含 Wave P0 + Wave P1 + 路线 1 营养诚实性与体验加固，经多轮 Claude Code `claude-opus-5-6` / `xhigh` 独立代码审查收口）。
+> 最后同步日期：2026-12-30（分支 `codex/health-recording-updates`，`v0.2.0 / code 10` 包含 Wave P0 + Wave P1 + 路线 1 营养诚实性加固 + 直接克重预置 + 纯移动端收敛 + 路线 2「通透轻盈风（方案 A+）」UI 改版，经多轮 Claude Code `claude-opus-5-6` / `xhigh` 独立代码审查收口）。
 
 ## 1. 项目定位与技术栈
 
@@ -41,21 +41,28 @@
 
 1. **常规份量**由 `src/meal-portion-reference.ts` 直接按克数估算，支持主食、面点、荤菜、蔬菜、一碗成餐、干式成餐、汤饮、水果和坚果零食 9 种份量类型。相关类型的克数随体格、目标与餐次调整，再按同类菜品分配份量并限制整餐固体总量。整颗蛋的默认参考为 50 g。每 100 g 热量用于检查份量类型与能量密度是否冲突，计入营养时按当前克数换算。
 2. **餐食核对**保留已显示和已保存的克数，只有可估算的空白项才会在确认时补填。单菜「克数无误」将当前克数标为用户已核对，角色切换重估所选菜品。旧家用份数按保存的换算快照转为克数。
-3. **旧食物库**已迁移到 `server/legacy-nutrition/`，供服务端历史计算和离线测试使用。客户端复用旧记录保存的快照。iOS 源码白名单现为 97 个文件。
+3. **旧食物库**已迁移到 `server/legacy-nutrition/`，供服务端历史计算和离线测试使用。客户端复用旧记录保存的快照。
 4. **验证入口**包括 `npm run ios:check`、`npm run typecheck`、`npm test`、`npm run test:server`、`npm run test:scripts` 和 `npm run test:ios`。更新后的用例覆盖直接克重、旧营养快照、确认与重开，以及移动端和桌面端的餐食审核流程。
+
+### F. 路线 2「通透轻盈风（方案 A+）」UI 改版（零新增依赖）
+1. **晨雾视觉与分层原语**：`src/ui/theme.ts` 升级为浅色晨雾（`#F1F7F4`）与暗色深林（`#0D1614`）双主题，新增 `src/ui/atmosphere.tsx`（`AtmosphereBackdrop`、`ModuleSurface`、`ModuleIconBadge`），Web 端呈现平滑径向光晕与半透明玻璃表面，原生 Android/iOS 端使用不透明润色卡片避免离屏阴影性能损耗与透影；全站 `src/ui/` 与 `App.tsx` 保持零 `fontWeight: "800"`。
+2. **首页弧形热量仪表与分体悬浮底栏**：新增 `src/ui/calorie-arc.tsx`（纯 View 210° 61 刻度 `CalorieArcGauge`，区分下界实刻度与半透明上界不确定刻度，目标文字移至弧下且限制系统大字号倍率）；`src/ui/today.tsx` 仅在当日每餐三项宏量均完整无缺项时显示供能比例条与百分比，移除中部冗余三按钮，采用训练/睡眠两列渐变卡片与通栏 7 日体重实测点图（0.8 kg 最小量程、缺测留空）；`src/ui/tab-bar.tsx` 改为分体悬浮胶囊底栏 + 主页独立 `60×60` `+ 记饮食` FAB（进入子页自动隐藏，360px 不溢出）。
+3. **趋势「每天记了什么」覆盖矩阵**：新增 `src/ui/trends-coverage.tsx`，7 日视图展示打卡矩阵（行摘要标签独立无障碍、单格按钮可逐一聚焦），30 日视图展示周一至周日对齐四点月历与点日明细；自动洞察固定按热量有效天数口径、排除今天且绝不说「缺训练」，7 日/30 日均按首条记录起算且 30 日周末对比至少覆盖 2 个完整周末。
+4. **餐食核对可拖动克数刻度尺**：新增 `src/portion-ruler-math.ts` 与 `src/ui/portion-ruler.tsx`，接入 `src/ui/meal-review.tsx` 暖色克重控制盒（`− / +` 5 g 步进、大号数字输入、横向拖动刻度尺，打开绝不自动吸附、超 1000 g 禁拖防骤降、低克重减量不增反降、拖动时锁定外层滚动），保留直接克重 9 类角色与三按钮底栏（`AI 复核` / `确认填入` / `确认并保存`）。
+5. **全站样式收口与白名单**：同步收敛 `module-history*.tsx`、`records.tsx`、`me.tsx`、`profile-health.tsx`、`settings-page.tsx`、`rhythm.tsx` 的圆角、字阶与表面色；iOS 源码白名单登记全部 5 个新增客户端文件，现为 **99 个文件**。
 
 ## 3. 代码结构与重点文件
 
 - **核心业务与存储**：`src/domain.ts`、`src/calorie-status.ts`、`src/backup.ts`、`src/storage.ts`、`src/storage-native.ts`、`src/storage-web.ts`（仅本地 dev/E2E）、`src/local-store.ts`、`src/ai-provider.ts`、`src/meal-background.ts`。
-- **界面骨架与设计系统**：`App.tsx`、`src/ui/theme.ts`、`src/ui/components.tsx`、`src/ui/motion.tsx`、`src/ui/tab-bar.tsx`、`src/ui/today.tsx`、`src/ui/trends.tsx`、`src/ui/module-history*.tsx`、`src/ui/meal-review.tsx`、`src/ui/training-form.tsx`、`src/ui/training-form-state.ts`、`src/ui/training-exercise-card.tsx`。
+- **界面骨架与设计系统**：`App.tsx`、`src/ui/theme.ts`、`src/ui/atmosphere.tsx`、`src/ui/calorie-arc.tsx`、`src/ui/components.tsx`、`src/ui/motion.tsx`、`src/ui/tab-bar.tsx`、`src/ui/today.tsx`、`src/ui/trends.tsx`、`src/ui/trends-coverage.tsx`、`src/ui/module-history*.tsx`、`src/portion-ruler-math.ts`、`src/ui/portion-ruler.tsx`、`src/ui/meal-review.tsx`、`src/ui/training-form.tsx`、`src/ui/training-form-state.ts`、`src/ui/training-exercise-card.tsx`。
 - **仍较大的文件（按计划留待后续演进）**：`src/ui/meal-form.tsx`（约 1000 行，已内联拆出展示子视图，暂未动核心识别状态机）、`src/backup.ts`（留待 P2 备份 v2 时再拆）、`src/ai-provider.ts`、`server/`（仅本地开发诊断网关，保持冻结）。
 - **设计方案与历史文档**：完整审查与重构规格见 `docs/refactor-plan-google-health-v0.3.md`；旧版方案 A 约定已归档至 `docs/ui-design-a.md`。
 
 ## 4. 验证边界与待办事项
 
-- **离线与 Web 自动化验证已覆盖**：`npm run ios:check`（含 `index.ts` 导入图遍历，94 个白名单文件，无任何身高/体重豁免）、`npm run typecheck`、`npm test`、`npm run test:server`、`npm run test:scripts`，以及通过本地 Expo Web 运行的 Playwright UI 回归。
+- **离线与 Web 自动化验证已覆盖**：`npm run ios:check`（含 `index.ts` 导入图遍历，99 个白名单文件，无任何身高/体重豁免）、`npm run typecheck`、`npm test`、`npm run test:server`、`npm run test:scripts`、`npm run test:ios`，以及通过本地 Expo Web 运行的 Playwright UI 回归。
 - **尚未验证（需真机确认）**：
-  - Android / iOS 实体真机（深色启动、系统栏、键盘遮挡、相机/视频、减弱动效、旧包备份迁移）；
+  - Android / iOS 实体真机（深色启动、系统栏、键盘遮挡、相机/视频、减弱动效、刻度尺原生 `PanResponder` 拖动与外层滚动协同、系统大字号与暗色光晕/卡片阴影、TalkBack / VoiceOver 逐格聚焦、旧包备份迁移；Android 重新打包时请为 `scripts/prepare-android.ps1` 传入 `-SyncExpoPlugins` 以同步 `colors.xml` 新底色 `#F1F7F4`）；
   - iOS 当前版本云端/Xcode 原生编译与安装；
   - 真实外部 AI 服务的视觉识别准确率。
 - **P2 后续计划**：`react-native-svg` 三端验证后的体重/入睡实测折线（缺测断开、不插值）、替换式备份恢复与备份 v2（记录级 `updatedAt` 与软删墓碑）。

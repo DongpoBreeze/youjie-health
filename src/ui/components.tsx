@@ -91,8 +91,8 @@ export function Sheet({
   const s = useBaseStyles();
   const off = disabled || saving || closing;
   const sheetTone = tone && moduleTone[tone];
-  const hue = sheetTone ? sheetTone.hue : color.primary;
-  const onHue = sheetTone ? sheetTone.onHue : color.onPrimary;
+  const hue = sheetTone?.hue ?? color.primary;
+  const onHue = sheetTone?.onHue ?? color.onPrimary;
   return (
     <KeyboardAvoidingView
       style={s.sheet}
@@ -121,9 +121,9 @@ export function Sheet({
           onPress={onSave}
           disabled={off}
           scaleTo={0.94}
-          style={[s.saveButton, { backgroundColor: hue }, off && s.saveButtonOff]}
+          style={[s.saveButton, off ? s.saveButtonOff : { backgroundColor: hue }]}
         >
-          <Text style={[s.saveText, { color: onHue }, off && s.saveTextOff]}>
+          <Text style={[s.saveText, off ? s.saveTextOff : { color: onHue }]}>
             {saving ? "保存中" : "保存"}
           </Text>
         </PressScale>
@@ -203,7 +203,7 @@ export function SegmentedControl<T extends string | number>({ value, options, on
   return (
     <View testID={testID} accessibilityRole={groupRole} style={[s.track, s.segmentedTrack]} onLayout={segment.onLayout}>
       {selected >= 0 && segment.width > 0 && (
-        <Animated.View pointerEvents="none" style={[s.trackThumb, s.segmentedThumb, {
+        <Animated.View pointerEvents="none" style={[s.trackThumb, s.segmentedThumb, s.segmentedSelection, {
           width: segment.width, transform: [{ translateX: segment.translateX }],
         }]} />
       )}
@@ -223,7 +223,7 @@ export function SegmentedControl<T extends string | number>({ value, options, on
             onPress={() => onChange(option.value)}
             style={({ pressed }) => [
               s.trackItem, s.segmentedItem,
-              active && segment.width === 0 && s.segmentedItemOn,
+              active && segment.width === 0 && s.segmentedSelection,
               pressed && !active && s.segmentedItemPressed,
             ]}
           >
@@ -247,6 +247,7 @@ export function InfoDisclosure({ label, children, testID }: {
   const [expanded, setExpanded] = useState(false);
   const [contentHeight, setContentHeight] = useState(0);
   const height = useTween(expanded ? contentHeight : 0, { duration: motion.fast });
+  const foreground = expanded ? color.onPrimaryContainer : color.primary;
   return (
     <View>
       <Pressable
@@ -256,11 +257,11 @@ export function InfoDisclosure({ label, children, testID }: {
         accessibilityState={{ expanded }}
         aria-expanded={expanded}
         onPress={() => setExpanded((open) => !open)}
-        style={({ pressed }) => [s.disclosureButton, (pressed || expanded) && s.disclosureButtonOn]}
+        style={({ pressed }) => [s.disclosureButton, pressed && s.disclosureButtonPressed, expanded && s.disclosureButtonOn]}
       >
-        <Ionicons name="information-circle-outline" size={18} color={color.primary} />
-        <Text style={s.disclosureLabel}>{label}</Text>
-        <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={14} color={color.primary} />
+        <Ionicons name="information-circle-outline" size={18} color={foreground} />
+        <Text style={[s.disclosureLabel, { color: foreground }]}>{label}</Text>
+        <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={14} color={foreground} />
       </Pressable>
       <Animated.View
         style={[s.disclosureClip, { height }]}
@@ -278,15 +279,14 @@ export function InfoDisclosure({ label, children, testID }: {
   );
 }
 
-export function RangeCalorieBar({ evaluation, testID = "today-target-progress" }: {
+export function RangeCalorieBar({ evaluation, testID }: {
   evaluation: CalorieTargetEvaluation;
-  testID?: string;
+  testID: string;
 }) {
   const { color } = useTheme();
   const s = useBaseStyles();
   const { state, incomplete, range, target, percent, percentLabel, deltaLabel, barMinRatio, barMaxRatio, barTargetPosition } = evaluation;
-  const todayTarget = testID === "today-target-progress";
-  const fill = state === "over" ? color.overTarget : color.mealGraphic;
+  const fill = state === "over" ? color.overTargetGraphic : color.mealGraphic;
   const maxPercent = 100 / barTargetPosition;
   const now = percent === null ? undefined : Math.min(percent, maxPercent);
   const valueText = state === "no-target" ? "未设置热量目标" : state === "unknown" || !range
@@ -310,13 +310,13 @@ export function RangeCalorieBar({ evaluation, testID = "today-target-progress" }
           <View style={[s.rangeFill, { backgroundColor: fill, width: `${barMaxRatio * 100}%`, opacity: 0.38 }]} />
         )}
         <View
-          testID={todayTarget ? "today-target-progress-fill" : `${testID}-fill`}
+          testID={`${testID}-fill`}
           style={[s.rangeFill, { backgroundColor: fill, width: `${(barMinRatio ?? 0) * 100}%` }]}
         />
       </View>
       {target !== null && (
         <View
-          testID={todayTarget ? "today-target-marker" : `${testID}-marker`}
+          testID={`${testID}-marker`}
           pointerEvents="none"
           style={[s.rangeMarker, { left: `${barTargetPosition * 100}%`, backgroundColor: state === "over" ? color.surface : color.ink }]}
         />
@@ -457,17 +457,17 @@ export function SmallButton({
 }) {
   const { color } = useTheme();
   const s = useBaseStyles();
-  const tone = danger ? color.danger : color.pine;
+  const foreground = disabled ? color.inkFaint : danger ? color.danger : color.primary;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      style={({ pressed }) => [s.smallButton, pressed && s.pressed, disabled && s.dim]}
+      style={({ pressed }) => [s.smallButton, pressed && s.smallButtonPressed, disabled && s.buttonDisabled]}
       onPress={onPress}
       disabled={disabled}
     >
-      <Ionicons name={icon} size={17} color={tone} />
-      <Text style={[s.smallButtonText, { color: tone }]}>{label}</Text>
+      <Ionicons name={icon} size={17} color={foreground} />
+      <Text style={[s.smallButtonText, { color: foreground }]}>{label}</Text>
     </Pressable>
   );
 }
@@ -487,14 +487,15 @@ export function PrimaryButton({
 }) {
   const { color, moduleTone } = useTheme();
   const s = useBaseStyles();
-  const foreground = Object.values(moduleTone).find((item) => item.hue === tone)?.onHue ?? color.onInk;
+  const onTone = Object.values(moduleTone).find((item) => item.hue === tone)?.onHue ?? color.onPrimary;
+  const foreground = disabled ? color.inkFaint : onTone;
   return (
     <PressScale
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
       disabled={disabled}
-      style={[s.primary, { backgroundColor: tone ?? color.pine }, disabled && s.dim]}
+      style={[s.primary, disabled ? s.buttonDisabled : { backgroundColor: tone ?? color.primary }]}
     >
       {icon && <Ionicons name={icon} size={19} color={foreground} />}
       <Text style={[s.primaryText, { color: foreground }]}>{label}</Text>
@@ -712,17 +713,18 @@ function createBaseStyles({ color, type, shadow }: ThemeTokens) {
   return StyleSheet.create({
   pressed: { opacity: 0.72 },
   dim: { opacity: 0.45 },
-  card: { backgroundColor: color.surface, borderRadius: radius.card, ...shadow.card },
+  buttonDisabled: { backgroundColor: color.sunken, borderColor: color.cardBorder },
+  card: { backgroundColor: color.surface, borderRadius: radius.card, borderWidth: 1, borderColor: color.cardBorder, ...shadow.card },
   cardPadded: { padding: space.lg },
   sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md },
   sectionText: { flex: 1, minWidth: 0 },
   sectionTitle: { ...type.title },
   sectionSubtitle: { ...type.small, marginTop: space.xs },
-  segmentedTrack: { borderRadius: radius.pill },
+  segmentedTrack: { borderRadius: radius.pill, backgroundColor: color.softSurface },
   segmentedItem: { borderRadius: radius.pill, minHeight: 44 },
-  segmentedItemOn: { backgroundColor: color.primaryContainer },
+  segmentedSelection: { backgroundColor: color.primaryContainer },
   segmentedItemPressed: { backgroundColor: color.pressed },
-  segmentedThumb: { borderRadius: radius.pill, backgroundColor: color.primaryContainer },
+  segmentedThumb: { borderRadius: radius.pill },
   segmentedText: { ...type.label, color: color.inkSoft, textAlign: "center" },
   segmentedDetail: { ...type.small, ...type.numeric },
   segmentedTextOn: { color: color.onPrimaryContainer },
@@ -730,8 +732,9 @@ function createBaseStyles({ color, type, shadow }: ThemeTokens) {
     alignSelf: "flex-start", minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.pill,
     flexDirection: "row", gap: space.sm, alignItems: "center",
   },
-  disclosureButtonOn: { backgroundColor: color.pressed },
-  disclosureLabel: { ...type.label, color: color.primary, flexShrink: 1 },
+  disclosureButtonPressed: { backgroundColor: color.pressed },
+  disclosureButtonOn: { backgroundColor: color.primaryContainer },
+  disclosureLabel: { ...type.label, flexShrink: 1 },
   disclosureClip: { overflow: "hidden" },
   disclosureBody: { position: "absolute", top: 0, left: 0, right: 0, paddingTop: space.sm },
   rangeBar: { paddingVertical: 2, justifyContent: "center" },
@@ -748,25 +751,27 @@ function createBaseStyles({ color, type, shadow }: ThemeTokens) {
   bannerDanger: { backgroundColor: color.dangerTint, borderColor: color.dangerTint },
   bannerText: { flex: 1, color: color.pine, fontSize: 13, lineHeight: 19 },
   bannerAction: { fontSize: 13, fontWeight: "700" },
-  sheet: { flex: 1, backgroundColor: color.paper },
-  sheetEdge: { height: 4 },
+  sheet: {
+    flex: 1, backgroundColor: color.paper, overflow: "hidden",
+    borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet,
+  },
+  sheetEdge: { height: space.xs },
   sheetHeader: {
     minHeight: 64, paddingHorizontal: space.sm, flexDirection: "row", alignItems: "center", gap: space.xs,
-    borderBottomWidth: 1, borderColor: color.line, backgroundColor: color.paper,
+    borderBottomWidth: 1, borderColor: color.cardBorder, backgroundColor: color.surface,
   },
-  sheetIcon: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  sheetIcon: { width: 44, height: 44, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
   sheetHeading: { flex: 1, minWidth: 0 },
   sheetCapRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   sheetChip: { width: 7, height: 7, borderRadius: 2 },
   sheetCap: { ...type.small, flexShrink: 1 },
   sheetTitle: { fontSize: 20, lineHeight: 26, fontWeight: "600", color: color.ink, letterSpacing: -0.3, marginTop: 1 },
   saveButton: {
-    minHeight: 40, paddingHorizontal: 22, marginRight: space.sm, borderRadius: radius.pill,
-
-    backgroundColor: color.pine, alignItems: "center", justifyContent: "center",
+    minHeight: 40, paddingHorizontal: space.lg, marginRight: space.sm, borderRadius: radius.pill,
+    backgroundColor: color.primary, alignItems: "center", justifyContent: "center",
   },
   saveButtonOff: { backgroundColor: color.sunken },
-  saveText: { color: color.onInk, fontSize: 14, fontWeight: "700" },
+  saveText: { ...type.label },
   saveTextOff: { color: color.inkFaint },
   form: {
     width: "100%", maxWidth: 680, alignSelf: "center",
@@ -782,7 +787,7 @@ function createBaseStyles({ color, type, shadow }: ThemeTokens) {
     fontSize: 16, color: color.ink, minWidth: 0,
   },
   inputFocused: { borderColor: color.primary, borderWidth: 1.5 },
-  inputDisabled: { backgroundColor: color.sunken, color: color.inkFaint },
+  inputDisabled: { color: color.inkFaint },
   multiline: { minHeight: 88, textAlignVertical: "top" },
   choice: { marginBottom: space.lg },
   track: {
@@ -807,14 +812,15 @@ function createBaseStyles({ color, type, shadow }: ThemeTokens) {
   chipText: { color: color.inkSoft, fontSize: 14, fontWeight: "600" },
   smallButton: {
     minHeight: 44, paddingHorizontal: 14, borderRadius: radius.pill,
-    backgroundColor: color.surface, borderWidth: 1, borderColor: color.lineStrong,
+    backgroundColor: color.surface, borderWidth: 1, borderColor: color.cardBorder,
     flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginBottom: space.md,
   },
-  smallButtonText: { fontSize: 14, fontWeight: "700", flexShrink: 1 },
+  smallButtonPressed: { backgroundColor: color.pressed },
+  smallButtonText: { ...type.label, flexShrink: 1 },
   primary: {
     minHeight: 50, borderRadius: radius.pill, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, paddingHorizontal: space.lg,
   },
-  primaryText: { color: color.onInk, fontSize: 15, fontWeight: "700" },
+  primaryText: { ...type.label, fontSize: 15 },
   checkRow: { flexDirection: "row", alignItems: "center", paddingVertical: 10, gap: space.md, minHeight: 44 },
   checkBox: {
     width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: color.lineStrong,

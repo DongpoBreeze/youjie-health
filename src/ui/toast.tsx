@@ -107,6 +107,7 @@ export function Toast({
         >
           <Ionicons name="close" size={18} color={color.inkFaint} />
         </Pressable>
+        <View aria-hidden pointerEvents="none" style={styles.cardOutline} />
       </Animated.View>
     </View>
   );
@@ -136,7 +137,13 @@ function createStyles({ color, shadow }: ThemeTokens) {
       paddingHorizontal: space.md,
       backgroundColor: color.raised,
       borderRadius: radius.card,
-      ...shadow.card,
+      ...shadow.floating,
+    },
+    cardOutline: {
+      ...StyleSheet.absoluteFill,
+      borderRadius: radius.card,
+      borderWidth: 1,
+      borderColor: color.cardBorder,
     },
     toneIcon: {
       width: 36,

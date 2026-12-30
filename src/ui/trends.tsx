@@ -9,8 +9,9 @@ import { useTheme, useThemedStyles } from "./theme-provider";
 import { formatWeight, formatWeightDelta, formatWeightNumber, weightUnitLabel, type WeightDisplayUnit } from "../weight-unit";
 import { usePreferences } from "./preferences-provider";
 import { PressScale, Reveal, useTween } from "./motion";
+import { TrendsCoverage } from "./trends-coverage";
 import {
-  buildMealTrend, buildSleepTrend, buildTrainingTrends, buildWeightTrend, groupTrendRecords, rollingWeightAverageLabel,
+  buildMealTrend, buildSleepTrend, buildTrainingTrends, buildWeightTrend, earliestTrendRecordDate, rollingWeightAverageLabel,
   trendClockLabel, trendClockMinutes, trendRecordDate, type ActionTrend, type TrendDay, type TrendDot,
 } from "./trends-data";
 
@@ -55,10 +56,14 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
   }), [days, today]);
   const target = typeof data.profile.calorieTarget === "number" && Number.isFinite(data.profile.calorieTarget) && data.profile.calorieTarget > 0
     ? data.profile.calorieTarget : null;
-  const food = useMemo(() => buildMealTrend(data.meals, dates, foodMetric, target, { excludeDate: today }), [data.meals, dates, foodMetric, target, today]);
+  const calorieSeries = useMemo(() => buildMealTrend(data.meals, dates, "calories", target, { excludeDate: today }), [data.meals, dates, target, today]);
+  const food = useMemo(() => foodMetric === "calories" ? calorieSeries : buildMealTrend(data.meals, dates, "protein", null, { excludeDate: today }),
+    [foodMetric, calorieSeries, data.meals, dates, today]);
   const training = useMemo(() => buildTrainingTrends(data.trainings, dates), [data.trainings, dates]);
   const sleep = useMemo(() => buildSleepTrend(data.sleeps, dates), [data.sleeps, dates]);
   const weight = useMemo(() => buildWeightTrend(data.weights ?? [], dates), [data.weights, dates]);
+  const earliestRecordDate = useMemo(() => earliestTrendRecordDate({ meals: data.meals, trainings: data.trainings, sleeps: data.sleeps, weights: data.weights }),
+    [data.meals, data.trainings, data.sleeps, data.weights]);
   const health = useMemo(() => calculateProfileHealth(data.profile), [data.profile]);
   const proteinReference = foodMetric === "protein" ? calculateProteinReference(data.profile) : null;
   const activeAction = training.actions.find((action) => action.id === actionId) ?? training.actions[0];
@@ -75,18 +80,18 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
   const weightMean = hasRollingWeightMean ? weight.rolling7Mean : weight.inRangeDays >= 2 ? weight.mean : null;
   return (
     <ScrollView testID="trends-screen" contentContainerStyle={[contentStyle, st.screen]} showsVerticalScrollIndicator={false}>
-      <Reveal index={0} onceKey="trends-0">
-        <Text accessibilityRole="header" style={st.title}>趋势</Text>
-      </Reveal>
-      <Reveal index={1} onceKey="trends-1">
+      <Reveal index={0} onceKey="trends-0" style={st.pageHeader}>
+        <View style={st.titleRow}>
+          <Text accessibilityRole="header" style={st.title}>趋势</Text>
+          <Text style={st.rangeCaption}>{dates[0]} — {dates.at(-1)}</Text>
+        </View>
         <View style={st.rangeControl}>
           <SegmentedControl value={days} options={rangeOptions} onChange={changeDays} testID="trends-range" />
         </View>
-        <Text style={st.rangeCaption}>{dates[0]} — {dates.at(-1)}</Text>
       </Reveal>
       <Reveal index={2} onceKey="trends-2">
-        <Coverage dates={dates} data={data} sleepDates={new Set(sleep.hours.filter((point) => point.value !== null).map((point) => point.date))}
-          weightDates={new Set(weight.valid.map((record) => trendRecordDate(record)!))} />
+        <TrendsCoverage dates={dates} today={today} meals={calorieSeries.points} calorieMeanDays={calorieSeries.meanDays} earliestRecordDate={earliestRecordDate}
+          training={training.trainingCount} sleeps={sleep.valid} weights={weight.points} hasWeightRecords={Boolean(data.weights?.length)} />
       </Reveal>
 
       <Reveal index={3} onceKey="trends-3">
@@ -265,34 +270,6 @@ function weightTimestamp(record: NonNullable<AppData["weights"]>[number]) {
   return `${trendRecordDate(record)}${minute === null ? "" : ` ${trendClockLabel(minute)}`}`;
 }
 
-function Coverage({ dates, data, sleepDates, weightDates }: { dates: string[]; data: AppData; sleepDates: Set<string>; weightDates: Set<string> }) {
-  const { color, moduleTone } = useTheme();
-  const st = useThemedStyles(createStyles);
-  const meals = groupTrendRecords(data.meals);
-  const training = groupTrendRecords(data.trainings);
-  const rows = [
-    { id: "meal", name: "饮食", hue: color.mealGraphic, has: (date: string) => meals.has(date) },
-    { id: "training", name: "训练", hue: moduleTone.training.hue, has: (date: string) => training.has(date) },
-    { id: "sleep", name: "睡眠", hue: moduleTone.sleep.hue, has: (date: string) => sleepDates.has(date) },
-    ...(data.weights?.length ? [{ id: "weight", name: "体重", hue: moduleTone.weight.hue, has: (date: string) => weightDates.has(date) }] : []),
-  ];
-  return <Card testID="trends-coverage" style={st.card}>
-    <SectionHeader title="记录覆盖" />
-    <View style={st.coverageRows}>
-      {rows.map((row) => {
-        const hit = dates.filter(row.has).length;
-        return <View key={row.id} testID={`trends-coverage-${row.id}`} style={st.covRow} accessible accessibilityLabel={`${row.name}：${hit}/${dates.length} 天有记录`}>
-          <Text style={st.covLabel}>{row.name}</Text><View style={st.covCells}>{dates.map((date) => <View key={date} style={[st.cell, row.has(date) && { backgroundColor: row.hue }]} />)}</View>
-          <Text style={st.covCount}>{hit}/{dates.length}</Text>
-        </View>;
-      })}
-    </View>
-    <InfoDisclosure label="口径说明">
-      <Text style={st.method}>每格对应一天，由左至右按日期排列。饮食、训练按保存记录着色，睡眠、体重按有效记录着色。</Text>
-    </InfoDisclosure>
-  </Card>;
-}
-
 function Bar({ ratio, hue, delay }: { ratio: number; hue: string; delay: number }) {
   const st = useThemedStyles(createStyles);
   const grow = useTween(ratio, { delay });
@@ -330,6 +307,7 @@ function BarChart({ points, title, unit, hue, testID, digits = 1, target = null,
       </View>}
     </View>
     <View style={[st.bars, { height: height + (dense ? 0 : 18) + 22 }]}>
+      {[0.5, 1].map((guide) => <View key={guide} pointerEvents="none" style={[st.plotGuide, { bottom: 22 + height * guide }]} />)}
       {target !== null && <View testID={`${testID}-target-line`} pointerEvents="none" style={[st.targetLine, { bottom: 22 + height * target / max }]} />}
       {points.map((point, index) => {
         const selected = point.date === selectedDate;
@@ -340,7 +318,7 @@ function BarChart({ points, title, unit, hue, testID, digits = 1, target = null,
           {!dense && <Text style={st.barValue}>{point.value === null ? "" : formatNumber(point.value, digits)}</Text>}
           <View style={[st.barSlot, { height }]}>
             {point.state === "unknown" ? <View testID={`${testID}-unknown-${point.date}`} style={[st.barUnknown, { borderColor: hue }]} />
-              : point.value !== null && <Bar ratio={point.value / max} hue={point.calorieTargetState === "over" ? color.overTarget : hue} delay={index * (dense ? 8 : 25)} />}
+              : point.value !== null && <Bar ratio={point.value / max} hue={point.calorieTargetState === "over" ? color.overTargetGraphic : hue} delay={index * (dense ? 8 : 25)} />}
           </View>
           <ChartDate date={point.date} index={index} count={points.length} />
         </Pressable>;
@@ -425,16 +403,12 @@ function ChartDate({ date, index, count }: { date: string; index: number; count:
 const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   screen: { gap: space.lg },
   stack: { gap: space.lg },
+  pageHeader: { gap: space.sm },
+  titleRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", columnGap: space.md },
   title: { ...type.display },
   rangeControl: { alignSelf: "flex-start", width: 240, maxWidth: "100%" },
-  rangeCaption: { ...type.small, ...type.numeric, marginTop: space.sm },
+  rangeCaption: { ...type.small, ...type.numeric, color: color.inkFaint },
   card: { gap: space.md },
-  coverageRows: { gap: space.sm },
-  covRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
-  covLabel: { ...type.small, color: color.ink, width: 30 },
-  covCells: { flex: 1, minWidth: 0, flexDirection: "row", gap: 2 },
-  cell: { flex: 1, minWidth: 0, height: 18, borderRadius: 3, backgroundColor: color.sunken },
-  covCount: { ...type.small, ...type.numeric, width: 38, textAlign: "right" },
   reading: { ...type.reading },
   readingUnit: { ...type.small },
   small: { ...type.small, ...type.numeric },
@@ -447,13 +421,13 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   dayReadoutDate: { ...type.small, ...type.numeric, color: color.onPrimaryContainer },
   dayReadoutValue: { ...type.small, ...type.numeric, fontWeight: "700", color: color.onPrimaryContainer, flexShrink: 1 },
   bars: { flexDirection: "row", alignItems: "flex-end", gap: 2, position: "relative" },
-  targetLine: { position: "absolute", left: 0, right: 0, borderTopWidth: 1, borderStyle: "dashed", borderColor: color.inkSoft, zIndex: 2 },
+  targetLine: { position: "absolute", left: 0, right: 0, borderTopWidth: 1, borderStyle: "dashed", borderColor: color.inkFaint, zIndex: 2 },
   barColumn: { flex: 1, alignItems: "center", minWidth: 0, borderRadius: space.sm },
   barSelected: { backgroundColor: color.primaryContainer },
   barValue: { ...type.small, ...type.mono, color: color.ink, minHeight: 18, maxWidth: "100%", textAlign: "center" },
   barSlot: { width: "66%", maxWidth: 24, justifyContent: "flex-end", borderBottomWidth: 1, borderBottomColor: color.line },
   barUnknown: { width: "100%", height: "45%", borderWidth: 1, borderStyle: "dashed", borderRadius: 4 },
-  barFill: { width: "100%", borderTopLeftRadius: 5, borderTopRightRadius: 5, opacity: 0.92 },
+  barFill: { width: "100%", borderTopLeftRadius: 8, borderTopRightRadius: 8 },
   chartDate: { height: 22, paddingTop: 6, textAlign: "center" },
   denseChartDate: { width: 24 },
   firstChartDate: { alignSelf: "flex-start", textAlign: "left" },
@@ -477,7 +451,7 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   plotGuide: { position: "absolute", left: 0, right: 0, borderTopWidth: 1, borderColor: color.line },
   dotColumns: { flexDirection: "row", flex: 1 },
   dotColumn: { flex: 1, minWidth: 0, position: "relative" },
-  plotDot: { position: "absolute", width: 6, height: 6, borderRadius: 3, marginLeft: -3, marginBottom: -3 },
+  plotDot: { position: "absolute", width: 8, height: 8, borderRadius: 4, borderWidth: 1, borderColor: color.surface, marginLeft: -4, marginBottom: -4 },
   noSamples: { ...type.small, color: color.inkFaint, position: "absolute", left: 0, right: 0, top: 42, textAlign: "center" },
   plotDates: { flexDirection: "row", marginTop: 3 },
   axisSpacer: { width: 40 },

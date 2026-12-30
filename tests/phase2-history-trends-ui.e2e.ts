@@ -134,9 +134,13 @@ async function readable(text: Locator) {
 }
 
 async function readableTargetMarker(page: Page) {
-  const color = (testID: string) => page.getByTestId(testID).evaluate((node) => getComputedStyle(node).backgroundColor);
-  const [marker, fill] = await Promise.all([color('today-target-marker'), color('today-target-progress-fill')]);
-  expect(contrast(marker, fill)).toBeGreaterThanOrEqual(3);
+  const marker = page.getByTestId('today-target-marker');
+  await expect(marker).toBeVisible();
+  await expect(marker).toHaveAttribute('data-arc-index', /^\d+$/);
+  const tick = page.getByTestId(`today-target-arc-tick-${await marker.getAttribute('data-arc-index')}`);
+  const background = (element: Locator) => element.evaluate((node) => getComputedStyle(node).backgroundColor);
+  const [markerColor, tickColor] = await Promise.all([background(marker), background(tick)]);
+  expect(contrast(markerColor, tickColor)).toBeGreaterThanOrEqual(3);
 }
 
 async function uncutLabel(text: Locator, fontSize: string) {
@@ -162,7 +166,7 @@ test('today target and all three module histories: navigation, range, search, pa
   await expect(page.getByTestId('today-target-percent')).toHaveText('118%');
   await expect(page.getByTestId('today-target-delta')).toContainText(/超出.*360 kcal/);
   await expect(page.getByTestId('today-target-progress')).toHaveAttribute('aria-valuetext', /118%/);
-  await expect(page.getByTestId('today-target-progress-fill')).toHaveCSS('background-color', 'rgb(168, 72, 23)');
+  await expect(page.getByTestId('today-target-progress-fill')).toHaveCSS('background-color', 'rgb(201, 84, 28)');
   await readableTargetMarker(page);
   await expect(page.getByTestId('today-summary-title')).toHaveText('今日摘要');
   await noOverflow(page, mealKpi, page.getByTestId('today-nutrition'));
@@ -175,7 +179,7 @@ test('today target and all three module histories: navigation, range, search, pa
   await expect(page.getByTestId('history-meal-valid-days')).toContainText('1');
   await expect(page.getByTestId('history-meal-target-comparison')).toHaveText('约 64%');
   await expect(page.getByTestId('history-meal-target-bar')).toHaveAttribute('aria-valuetext', /占目标 64%，已知小计未超/);
-  await expect(page.getByTestId('history-meal-target-bar-fill')).toHaveCSS('background-color', 'rgb(184, 118, 26)');
+  await expect(page.getByTestId('history-meal-target-bar-fill')).toHaveCSS('background-color', 'rgb(185, 106, 8)');
   const mealMethod = page.getByTestId('history-meal-method');
   await expect(mealMethod).toHaveAttribute('aria-expanded', 'false');
   await mealMethod.click();
@@ -337,9 +341,16 @@ test('trends switch real metrics and distinguish unknown from missing, in light 
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 360, height: 844 });
   const data = fixture();
   data.meals.push(meal('partial-meal', '2026-11-24', '未估算加餐'));
+  const pendingMeal = data.meals.find((record) => record.id === 'pending-meal')!;
+  pendingMeal.analyses = [{ id: 'protein-only', model: 'fixture', createdAt: pendingMeal.createdAt, sourceVersion: 1,
+    analysis: { status: 'estimated', foodName: pendingMeal.foodName, calories: null, protein: { min: 92, max: 92 }, carbs: null, fat: null,
+      assumptions: [], advice: '请核对热量。' } }];
   const errors = await arrange(page, data);
   await tab(page, '趋势').click();
   const food = page.getByTestId('trends-food');
+  const coverage = page.getByTestId('trends-coverage');
+  const coverageInsight = page.getByTestId('trends-coverage-insight');
+  const coverageDetail = page.getByTestId('trends-coverage-day-detail');
   const training = page.getByTestId('trends-training');
   const sleep = page.getByTestId('trends-sleep');
   const weightCard = page.getByTestId('trends-weight');
@@ -354,7 +365,25 @@ test('trends switch real metrics and distinguish unknown from missing, in light 
   await expect(page.getByTestId('trends-food-chart-unknown-2026-11-27')).toBeVisible();
   await expect(page.getByTestId('trends-food-chart-day-2026-11-25')).toHaveAccessibleName(/未记录$/);
   await expect(page.getByTestId('trends-food-chart-unknown-2026-11-25')).toHaveCount(0);
-  await expect(page.getByTestId('trends-coverage-weight')).toHaveAccessibleName(/2\/7/);
+  await expect(coverageInsight).toBeVisible();
+  const weeklyInsight = '饮食缺 4 天，下方热量日均按有热量数值的 1 天算；训练练了 4 天。';
+  await expect(coverageInsight).toHaveText(weeklyInsight);
+  const mealSummary = page.getByTestId('trends-coverage-meal');
+  await expect(mealSummary).toHaveAccessibleName('饮食：3/7 天有记录');
+  await expect(mealSummary.getByTestId(/^trends-coverage-cell-/)).toHaveCount(0);
+  await expect(page.getByTestId('trends-coverage-weight')).toHaveAccessibleName('体重：2/7 天有记录');
+  const matrixDate = page.getByTestId('trends-coverage-date-2026-11-29');
+  await expect(matrixDate).toHaveCSS('min-height', '40px');
+  await matrixDate.click();
+  await expect(matrixDate).toHaveAttribute('aria-pressed', 'true');
+  await expect(coverageDetail).toHaveText('2026-11-29：饮食未记录 · 训练 1 次 · 睡眠 7.0 h · 体重 69.8 kg');
+  await noOverflow(page, coverage, coverageDetail);
+  const matrixCell = page.getByTestId('trends-coverage-cell-weight-2026-11-29');
+  await expect(matrixCell).toHaveRole('button');
+  await expect(matrixCell).toHaveAccessibleName('2026-11-29 体重：有记录');
+  await expect(matrixCell).toHaveCSS('min-height', '40px');
+  await matrixCell.click();
+  await expect(coverageDetail).toHaveCount(0);
   const overDay = page.getByTestId('trends-food-chart-day-2026-11-30');
   const partialDay = page.getByTestId('trends-food-chart-day-2026-11-24');
   const daily = page.getByTestId('trends-food-chart-readout');
@@ -374,7 +403,8 @@ test('trends switch real metrics and distinguish unknown from missing, in light 
   await expect(readout).toHaveText(/92\.0\s*g/);
   await expect(food.getByText('参考 84–112 g/日', { exact: true })).toBeVisible();
   await expect(goalLine).toHaveCount(0);
-  await expect(page.getByTestId('trends-food-samples')).toContainText('2/7');
+  await expect(page.getByTestId('trends-food-samples')).toContainText('有值 3/7 天 · 日均按 2 天计算');
+  await expect(coverageInsight).toHaveText(weeklyInsight);
   const volume = page.getByTestId('trends-strength-total');
   await expect(volume).toContainText(/5,?325/);
   await page.getByTestId('trends-strength-metric-count').click();
@@ -399,13 +429,22 @@ test('trends switch real metrics and distinguish unknown from missing, in light 
   await expect(page.getByTestId('trends-weight-delta')).toHaveCount(0);
   await expect(page.getByTestId('trends-weight-chart-point-weight-last')).toHaveAccessibleName(/69\.8/);
   await expect(page.getByTestId('trends-weight-chart-day-2026-11-25')).toHaveAccessibleName(/未记录/);
-  await noOverflow(page, food, training, sleep, weightCard);
+  await noOverflow(page, coverage, food, training, sleep, weightCard);
   const longerRange = page.getByTestId('trends-range-30');
   await expect(longerRange).toHaveAccessibleName('近 30 日');
   await longerRange.click();
   await expect(longerRange).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('trends-food-samples')).toContainText('2/30');
-  await noOverflow(page, food, training, sleep, weightCard);
+  await expect(page.getByTestId('trends-food-samples')).toContainText('有值 3/30 天 · 日均按 2 天计算');
+  await expect(coverageInsight).toBeVisible();
+  await expect(coverageInsight).toHaveText('近 30 日饮食已记 3 天、睡眠 3 天、训练 4 天，下方均值只按有记录的日期算。');
+  await expect(page.getByTestId('trends-coverage-weight')).toHaveAccessibleName('体重：2/30 天有记录');
+  const calendarDate = page.getByTestId('trends-coverage-date-2026-11-25');
+  await calendarDate.click();
+  await expect(calendarDate).toHaveAttribute('aria-pressed', 'true');
+  await expect(coverageDetail).toHaveText('2026-11-25：饮食未记录 · 训练未记录 · 睡眠未记录 · 体重未记录');
+  await noOverflow(page, coverage, coverageDetail, food, training, sleep, weightCard);
+  await calendarDate.click();
+  await expect(coverageDetail).toHaveCount(0);
   await uncutLabel(overDay.getByText('30', { exact: true }), '11px');
   await uncutLabel(page.getByTestId('trends-weight-chart').getByText('30', { exact: true }), '11px');
 
@@ -416,13 +455,13 @@ test('trends switch real metrics and distinguish unknown from missing, in light 
   await readable(readout);
   await readable(page.getByTestId('trends-sleep-bedtime'));
   await readable(page.getByTestId('trends-weight-latest'));
-  await noOverflow(page, food, training, sleep, weightCard);
+  await noOverflow(page, coverage, food, training, sleep, weightCard);
   await capture(page, info, 'trends-energy-dark', food, true);
   await capture(page, info, 'trends-sleep-dark', page.getByTestId('trends-bedtime-chart'), true);
   await capture(page, info, 'trends-weight-dark', weightCard, true);
 
   await tab(page, '今天').click();
-  await expect(page.getByTestId('today-target-progress-fill')).toHaveCSS('background-color', 'rgb(242, 162, 124)');
+  await expect(page.getByTestId('today-target-progress-fill')).toHaveCSS('background-color', 'rgb(240, 138, 90)');
   await readableTargetMarker(page);
   await page.getByTestId('today-kpi-training').click();
   await button(page, /^查看动作：卧推/).click();

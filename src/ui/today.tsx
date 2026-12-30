@@ -6,21 +6,31 @@ import { dailySleepHours, isAiSummaryCurrent, localDate, mealNutritionStatus, su
 import { evaluateCalorieTarget } from "../calorie-status";
 import { calculateProteinReference } from "../profile-health";
 import { latestWeightRecord } from "../weight-records";
-import { formatWeight } from "../weight-unit";
-import { Card, InfoDisclosure, MarkdownText, RangeCalorieBar, SectionHeader, SegmentedControl, SummaryVersions, useBaseStyles } from "./components";
+import { formatWeight, formatWeightDelta } from "../weight-unit";
+import { ModuleIconBadge, ModuleSurface } from "./atmosphere";
+import { CalorieArcGauge } from "./calorie-arc";
+import { Card, InfoDisclosure, MarkdownText, SectionHeader, SegmentedControl, SummaryVersions, useBaseStyles } from "./components";
 import { hourKinds, intersectsHour, RhythmMatrix, type RhythmMark } from "./rhythm";
 import { minutesInto, recordDate, sleepHours, timeLabel } from "./format";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
 import { usePreferences } from "./preferences-provider";
 import { animateLayout, PressScale, Reveal } from "./motion";
+import { groupTrendRecords } from "./trends-data";
 import type { BackgroundMealJob, Kind } from "./app-types";
+
+const macroFields = [
+  { nutrient: "protein", label: "蛋白质", energyPerGram: 4, pigment: "macroProtein" },
+  { nutrient: "carbs", label: "碳水", energyPerGram: 4, pigment: "macroCarbs" },
+  { nutrient: "fat", label: "脂肪", energyPerGram: 9, pigment: "macroFat" },
+] as const;
+
+const midpoint = ({ min, max }: NutrientRange) => min + (max - min) / 2;
 
 function nutrientMidpointLabel(value: NutrientRange, nutrient: MealNutrient) {
   const digits = nutrient === "calories" ? 0 : 1;
   const factor = 10 ** digits;
-  const midpoint = (value.min + value.max) / 2;
-  return (Math.round(midpoint * factor) / factor).toFixed(digits);
+  return (Math.round(midpoint(value) * factor) / factor).toFixed(digits);
 }
 
 function nutrientSummary(nutrition: MealNutritionStatus[], nutrient: MealNutrient) {
@@ -44,34 +54,65 @@ function greeting(hour: number) {
   return "晚上好";
 }
 
-function MetricCard({ kind, value, unit, note, accessibilityLabel, onPress }: {
-  kind: "training" | "sleep" | "weight";
+function ActivityCard({ kind, value, unit, note, accessibilityLabel, onHistory, onAdd }: {
+  kind: "training" | "sleep";
   value: string;
   unit?: string;
-  note?: string;
+  note: string;
   accessibilityLabel: string;
-  onPress: () => void;
+  onHistory: () => void;
+  onAdd: () => void;
 }) {
   const { moduleTone } = useTheme();
   const st = useThemedStyles(createStyles);
   const tone = moduleTone[kind];
-  const isWeight = kind === "weight";
-  const valueId = isWeight ? "today-weight-value" : kind === "sleep" ? "today-sleep-value" : undefined;
+  const actionLabel = kind === "training" ? "记训练" : "记睡眠";
   return (
-    <Card padded={false} style={[st.metricSlot, { backgroundColor: tone.tint }]}>
-      <PressScale testID={isWeight ? "today-weight-shortcut" : "today-kpi-" + kind}
-        accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} style={st.metricButton}>
+    <ModuleSurface kind={kind} style={st.metricSlot}>
+      <PressScale testID={"today-kpi-" + kind}
+        accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onHistory} style={st.metricButton}>
         <View style={st.metricLabelRow}>
-          <Ionicons name={tone.icon} size={16} color={tone.text} />
+          <ModuleIconBadge kind={kind} />
           <Text style={[st.metricLabel, { color: tone.text }]}>{tone.name}</Text>
           <Ionicons name="chevron-forward" size={12} color={tone.text} style={st.metricArrow} />
         </View>
-        <Text testID={valueId} style={isWeight ? st.weightValue : st.metricValue}>
-          {value}{unit && <Text style={st.small}> {unit}</Text>}
+        <Text testID={kind === "sleep" ? "today-sleep-value" : undefined} style={st.metricValue}>
+          {value}{unit && <Text style={st.metricUnit}>{` ${unit}`}</Text>}
         </Text>
-        {note && <Text style={st.metricNote}>{note}</Text>}
+        <Text style={st.small}>{note}</Text>
       </PressScale>
-    </Card>
+      <PressScale accessibilityRole="button" accessibilityLabel={actionLabel} onPress={onAdd} style={st.metricAdd}>
+        <Ionicons name="add" size={15} color={tone.text} />
+        <Text style={[st.metricLabel, { color: tone.text }]}>{actionLabel}</Text>
+      </PressScale>
+    </ModuleSurface>
+  );
+}
+
+function WeightSparkline({ points }: { points: Array<{ date: string; weightKg: number | null }> }) {
+  const { color } = useTheme();
+  const st = useThemedStyles(createStyles);
+  const measurements = points.flatMap(({ weightKg }) => weightKg === null ? [] : [weightKg]);
+  if (measurements.length === 0) return <Ionicons name="chevron-forward" size={16} color={color.weightText} />;
+  const min = Math.min(...measurements);
+  const max = Math.max(...measurements);
+  const span = Math.max(0.8, max - min);
+  const low = (min + max) / 2 - span / 2;
+  return (
+    <View testID="today-weight-sparkline" style={st.weightChart}>
+      <View aria-hidden style={st.weightTrack}>
+        {points.map(({ date, weightKg }) => (
+          <View key={date} style={st.weightDay}>
+            {weightKg !== null && (
+              <View testID={`today-weight-point-${date}`} style={[st.weightDot, {
+                top: 6 + 26 * (1 - (weightKg - low) / span),
+              }]} />
+            )}
+          </View>
+        ))}
+      </View>
+      <Text style={st.weightCaption}>近 7 日实测点</Text>
+    </View>
   );
 }
 
@@ -141,6 +182,16 @@ export function Today({
   const weightLabel = displayedWeight
     ? `${weightAction}，${todayWeight ? "今日体重" : "最近体重"} ${weightValue}，${weightDate}`
     : weightAction;
+  const previousWeight = displayedWeight && latestWeightRecord(weights.filter((record) =>
+    record.id !== displayedWeight.id && Date.parse(record.occurredAt) <= Date.parse(displayedWeight.occurredAt),
+  ));
+  const weightsByDate = groupTrendRecords(weights);
+  const recentWeightPoints = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(`${date}T12:00:00`);
+    day.setDate(day.getDate() - (6 - index));
+    const pointDate = localDate(day);
+    return { date: pointDate, weightKg: latestWeightRecord(weightsByDate.get(pointDate) ?? [])?.weightKg ?? null };
+  });
   const count = meals.length + trainings.length + sleeps.length;
   const recordCount = count + todayWeights.length;
   const hasSummaryRecords = recordCount > 0;
@@ -161,8 +212,17 @@ export function Today({
     carbs: nutrientSummary(nutrition, "carbs"),
     fat: nutrientSummary(nutrition, "fat"),
   };
+  const macroContributions = macroFields.map(({ nutrient, energyPerGram }) => {
+    const total = nutrients[nutrient].total;
+    return total === null ? null : midpoint(total) * energyPerGram;
+  });
+  const macroEnergy = macroContributions.every((value) => value !== null) ? macroContributions : null;
+  const totalMacroEnergy = macroEnergy?.reduce((sum, value) => sum + value, 0) ?? 0;
   const knownMeals = nutrition.filter((status) => status.hasAnyNutrient).length;
   const incompleteMeals = nutrition.filter((status) => status.isIncomplete).length;
+  const showMacroEnergy = meals.length > 0 && incompleteMeals === 0
+    && macroFields.every(({ nutrient }) => nutrients[nutrient].missingMeals === 0)
+    && macroEnergy !== null && Number.isFinite(totalMacroEnergy) && totalMacroEnergy > 0;
   const analyzingMeals = meals.filter((record) => backgroundMeals[record.id]?.status === "analyzing");
   const failedBgMeals = meals.filter((record) => backgroundMeals[record.id]?.status === "error");
   const analyzingMealIds = new Set(analyzingMeals.map((record) => record.id));
@@ -213,11 +273,7 @@ export function Today({
     unconfirmedOnly, hasSuggestedOnly, confirmedMinCalories: sumConfirmedMealMinCalories(nutrition),
   });
   const proteinReference = calculateProteinReference(data.profile);
-  const { state: targetState, target: validTarget, midpoint, deltaLabel, percentLabel } = calorieTarget;
-  const calorieLabel = midpoint === null ? null : String(Math.round(midpoint));
-  const targetTone = targetState === "over" ? { text: color.overTarget, tint: color.overTargetTint }
-    : targetState === "crossing" ? { text: color.mealText, tint: color.mealTint }
-      : { text: color.inkSoft, tint: color.sunken };
+  const calorieLabel = calorieTarget.midpoint === null ? null : String(Math.round(calorieTarget.midpoint));
   const rows: Row[] = [
     ...meals.map((record, index) => {
       const value = nutrition[index].calories;
@@ -260,31 +316,15 @@ export function Today({
   const hourCount = filtered.filter(inHour).length;
   const selectFilter = (next: Filter) => { animateLayout(); setFilter(next); setSelectedHour(null); };
   const selectHour = (hour: number | null) => { animateLayout(); setSelectedHour(hour); };
-  const actions = (
-    <Reveal index={2} onceKey="today-actions" style={st.actions}>
-      <PressScale accessibilityRole="button" accessibilityLabel="记饮食" onPress={() => onOpen("meal")} style={[st.action, st.primaryAction]}>
-        <Ionicons name={moduleTone.meal.icon} size={17} color={color.onPrimary} />
-        <Text style={[st.actionText, { color: color.onPrimary }]}>记饮食</Text>
-      </PressScale>
-      {(["training", "sleep"] as const).map((kind) => (
-        <PressScale
-          key={kind}
-          accessibilityRole="button"
-          accessibilityLabel={kind === "training" ? "记训练" : "记睡眠"}
-          onPress={() => onOpen(kind)}
-          style={[st.action, { backgroundColor: moduleTone[kind].tint }]}
-        >
-          <Ionicons name={moduleTone[kind].icon} size={16} color={moduleTone[kind].text} />
-          <Text style={[st.actionText, { color: moduleTone[kind].text }]}>{kind === "training" ? "记训练" : "记睡眠"}</Text>
-        </PressScale>
-      ))}
-    </Reveal>
-  );
 
   const nutritionCard = (
     <Reveal index={1} onceKey="today-nutrition">
       <Card testID="today-nutrition">
-        <SectionHeader title="今日热量" trailing={
+        <View style={st.nutritionHead}>
+          <View style={[st.metricLabelRow, st.flex]}>
+            <ModuleIconBadge kind="meal" size={32} iconSize={16} />
+            <Text accessibilityRole="header" style={st.nutritionTitle}>今日热量</Text>
+          </View>
           <PressScale
             testID="today-kpi-meal"
             accessibilityRole="button"
@@ -293,50 +333,45 @@ export function Today({
             style={st.historyButton}
           >
             <Text style={st.historyText}>饮食历史</Text>
-            <Ionicons name="chevron-forward" size={14} color={color.primary} />
+            <Ionicons name="chevron-forward" size={14} color={color.onPrimaryContainer} />
           </PressScale>
-        } />
-        <View style={st.kcalRow}>
-          <Text style={[st.kcal, calorieLabel === null && { color: color.inkSoft }]}>{calorieLabel ?? "未知"}</Text>
-          {calorieLabel !== null && <Text style={st.small}>kcal · {calorieSubtotal ? "已知小计" : "估算"}</Text>}
         </View>
-        <RangeCalorieBar evaluation={calorieTarget} />
-        <View style={st.targetRow}>
-          <Text style={st.small}>{validTarget === null ? "未设置热量目标" : `目标 ${validTarget} kcal`}</Text>
-          <View style={[st.targetChip, { backgroundColor: targetTone.tint }]}>
-            {deltaLabel && <Text testID="today-target-delta" style={[st.targetText, { color: targetTone.text }]}>{deltaLabel}</Text>}
-            {deltaLabel && <Text aria-hidden style={[st.small, { color: targetTone.text }]}>·</Text>}
-            <Text testID="today-target-percent" style={[st.targetText, { color: targetTone.text }]}>{validTarget === null ? "可在「我的」中设置" : percentLabel}</Text>
+        <CalorieArcGauge evaluation={calorieTarget} calorieLabel={calorieLabel} calorieSubtotal={calorieSubtotal} />
+        {showMacroEnergy && (
+          <View testID="today-macro-energy" aria-hidden style={st.macroEnergy}>
+            {macroFields.map(({ nutrient, pigment }, index) => (
+              <View key={nutrient} style={[st.macroEnergySegment, {
+                flexGrow: macroEnergy[index] / totalMacroEnergy,
+                backgroundColor: color[pigment],
+              }]} />
+            ))}
           </View>
-        </View>
-        <View style={st.status}>
-          <Text style={st.small}>有营养估算 {knownMeals} 餐</Text>
-          <Text style={st.small}>·</Text>
-          <Text style={st.small}>{hasSuggestedOnly ? "待核对或补充" : "信息不足"} {insufficientMeals} 餐</Text>
-        </View>
-        {mealToConfirm && (
-          <PressScale accessibilityRole="button" accessibilityLabel={`核对${mealToConfirm.foodName}的食用量`} onPress={() => onCompleteMeal(mealToConfirm.id)}
-            style={[st.suggestedNotice, { backgroundColor: color.mealTint }]}>
-            <Text style={[st.small, st.flex, { color: color.mealText }]}>含按常规份量预填 · 核对克数后判定达标</Text>
-            <Ionicons name="chevron-forward" size={14} color={color.mealText} />
-          </PressScale>
         )}
         {meals.length || proteinReference ? (
           <View style={st.macros}>
-            {([["protein", "蛋白质"], ["carbs", "碳水"], ["fat", "脂肪"]] as const).map(([nutrient, label]) => {
+            {macroFields.map(({ nutrient, label, pigment }, index) => {
               const { total: value, missingMeals } = nutrients[nutrient];
+              const energy = macroEnergy?.[index];
               return (
                 <View key={nutrient} testID={"today-nutrient-" + nutrient} style={st.macro}>
-                  <Text style={st.macroLabel}>{label}</Text>
+                  <View style={st.macroLabelRow}>
+                    <View aria-hidden style={[st.macroDot, { backgroundColor: color[pigment] }]} />
+                    <Text style={st.macroLabel}>{label}</Text>
+                  </View>
                   <View style={st.macroValueRow}>
                     <Text style={[st.macroValue, !value && { color: color.inkSoft }]}>
                       {value ? nutrientMidpointLabel(value, nutrient) : "—"}
                     </Text>
                     {value && <Text style={st.small}>g</Text>}
                   </View>
+                  {showMacroEnergy && energy !== undefined && <Text style={st.small}>供能 {Math.round(energy / totalMacroEnergy * 100)}%</Text>}
                   {value && <Text style={st.small}>{missingMeals || incompleteMeals ? "已知小计" : "已有估算"}</Text>}
                   {missingMeals > 0 && <Text style={st.small}>{missingMeals} 餐未知</Text>}
-                  {nutrient === "protein" && proteinReference && <Text style={st.proteinReference}>参考 {proteinReference.minG}–{proteinReference.maxG} g</Text>}
+                  {nutrient === "protein" && proteinReference && (
+                    <Text style={st.proteinReference} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                      {`参考 ${proteinReference.minG}–${proteinReference.maxG}\u00A0g`}
+                    </Text>
+                  )}
                 </View>
               );
             })}
@@ -346,6 +381,18 @@ export function Today({
             <Ionicons name="restaurant-outline" size={16} color={color.mealText} />
             <Text style={[st.small, st.flex]}>完成饮食估算后，这里会显示蛋白质、碳水和脂肪。</Text>
           </View>
+        )}
+        <View style={st.status}>
+          <Text style={st.small}>有营养估算 {knownMeals} 餐</Text>
+          <Text style={st.small}>·</Text>
+          <Text style={st.small}>{hasSuggestedOnly ? "待核对或补充" : "信息不足"} {insufficientMeals} 餐</Text>
+        </View>
+        {mealToConfirm && (
+          <PressScale accessibilityRole="button" accessibilityLabel={`核对${mealToConfirm.foodName}的食用量`} onPress={() => onCompleteMeal(mealToConfirm.id)}
+            style={st.suggestedNotice}>
+            <Text style={[st.small, st.flex, { color: color.mealText }]}>含按常规份量预填 · 核对克数后判定达标</Text>
+            <Ionicons name="chevron-forward" size={14} color={color.mealText} />
+          </PressScale>
         )}
         <InfoDisclosure label="口径说明">
           <Text testID="today-target-note" style={st.small}>
@@ -426,15 +473,35 @@ export function Today({
   );
 
   const metrics = (
-    <Reveal index={4} onceKey="today-metrics" style={st.metrics}>
-      <MetricCard kind="training" value={String(trainings.length)} unit="次" note={trainingNote}
-        accessibilityLabel={`查看训练历史，今日训练 ${trainings.length} 次`} onPress={() => onModuleHistory("training")} />
-      <MetricCard kind="sleep" value={sleepValue} unit={knownSleeps.length ? "h" : undefined}
-        note={knownSleeps.length ? "按时段估算" : sleeps.length ? "待补时长" : "今日未记录"}
-        accessibilityLabel={`查看睡眠历史，${knownSleeps.length ? `今日约 ${sleepValue} 小时` : sleepNote}`}
-        onPress={() => onModuleHistory("sleep")} />
-      <MetricCard kind="weight" value={weightValue} note={weightDate} accessibilityLabel={weightLabel}
-        onPress={() => onOpenWeight(todayWeight?.id)} />
+    <Reveal index={4} onceKey="today-metrics" style={st.moduleCards}>
+      <View style={st.metrics}>
+        <ActivityCard kind="training" value={String(trainings.length)} unit="次" note={trainingNote}
+          accessibilityLabel={`查看训练历史，今日训练 ${trainings.length} 次`}
+          onHistory={() => onModuleHistory("training")} onAdd={() => onOpen("training")} />
+        <ActivityCard kind="sleep" value={sleepValue} unit={knownSleeps.length ? "h" : undefined}
+          note={knownSleeps.length ? "按时段估算" : sleeps.length ? "待补时长" : "今日未记录"}
+          accessibilityLabel={`查看睡眠历史，${knownSleeps.length ? `今日约 ${sleepValue} 小时` : sleepNote}`}
+          onHistory={() => onModuleHistory("sleep")} onAdd={() => onOpen("sleep")} />
+      </View>
+      <ModuleSurface kind="weight">
+        <PressScale testID="today-weight-shortcut" accessibilityRole="button" accessibilityLabel={weightLabel}
+          onPress={() => onOpenWeight(todayWeight?.id)} style={st.weightButton}>
+          <View style={st.flex}>
+            <View style={st.metricLabelRow}>
+              <ModuleIconBadge kind="weight" />
+              <View style={st.weightTitle}>
+                <Text style={[st.metricLabel, { color: color.weightText }]}>体重</Text>
+                {weightDate && <Text style={st.small}>{weightDate}</Text>}
+              </View>
+            </View>
+            <Text testID="today-weight-value" style={displayedWeight ? st.metricValue : st.weightPrompt}>{weightValue}</Text>
+            {previousWeight && displayedWeight && (
+              <Text style={st.small}>较上次 {formatWeightDelta(displayedWeight.weightKg - previousWeight.weightKg, weightUnit)}</Text>
+            )}
+          </View>
+          <WeightSparkline points={recentWeightPoints} />
+        </PressScale>
+      </ModuleSurface>
     </Reveal>
   );
 
@@ -564,7 +631,6 @@ export function Today({
         </PressScale>
       </Reveal>
       {nutritionCard}
-      {actions}
       {pending}
       {metrics}
       {details}
@@ -574,7 +640,7 @@ export function Today({
   );
 }
 
-const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
+const createStyles = ({ color, type, dark }: ThemeTokens) => StyleSheet.create({
   column: { gap: space.lg },
   flex: { flex: 1, minWidth: 0 },
   head: { flexDirection: "row", alignItems: "center", gap: space.md },
@@ -582,51 +648,57 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   greeting: { ...type.display },
   headSub: { ...type.bodySoft, marginTop: space.xs },
   small: { ...type.small, ...type.numeric },
-  pill: { ...type.small, ...type.numeric, fontWeight: "700", backgroundColor: color.sunken, paddingVertical: space.xs, paddingHorizontal: space.sm, borderRadius: radius.pill, overflow: "hidden" },
-  daysPill: { ...type.small, ...type.numeric, fontWeight: "700", color: color.onPrimaryContainer, backgroundColor: color.primaryContainer, paddingVertical: space.xs, paddingHorizontal: space.md, borderRadius: radius.pill, overflow: "hidden" },
+  pill: { ...type.small, ...type.numeric, fontWeight: "600", backgroundColor: color.sunken, paddingVertical: space.xs, paddingHorizontal: space.sm, borderRadius: radius.pill, overflow: "hidden" },
+  daysPill: { ...type.small, ...type.numeric, fontWeight: "600", color: color.onPrimaryContainer, backgroundColor: color.primaryContainer, paddingVertical: space.xs, paddingHorizontal: space.md, borderRadius: radius.pill, overflow: "hidden" },
   avatar: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: color.primaryContainer, alignItems: "center", justifyContent: "center" },
-  actions: { flexDirection: "row", gap: space.sm },
-  action: { flex: 1, minWidth: 0, minHeight: 48, borderRadius: radius.pill, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs, padding: space.xs },
-  primaryAction: { flex: 1.18, backgroundColor: color.primary },
-  actionText: { ...type.label, flexShrink: 1 },
+  nutritionHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm },
+  nutritionTitle: { ...type.title, flexShrink: 1 },
   historyButton: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: color.primaryContainer },
-  historyText: { ...type.label, color: color.onPrimaryContainer },
-  kcalRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: space.sm, marginTop: space.sm },
-  kcal: { ...type.hero, flexShrink: 1 },
-  targetRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", marginTop: space.xs, gap: space.xs },
-  targetChip: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.xs, paddingHorizontal: space.sm, paddingVertical: space.xs, borderRadius: radius.pill },
-  targetText: { ...type.small, ...type.numeric, fontWeight: "700" },
-  status: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xs, marginTop: space.sm },
-  suggestedNotice: { flexDirection: "row", alignItems: "center", gap: space.xs, marginTop: space.sm, paddingHorizontal: space.sm, minHeight: 44, borderRadius: radius.inner },
+  historyText: { ...type.label, fontWeight: "600", color: color.onPrimaryContainer, flexShrink: 1 },
+  status: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xs, marginTop: space.md },
+  suggestedNotice: { flexDirection: "row", alignItems: "center", gap: space.xs, marginTop: space.sm, paddingHorizontal: space.sm, minHeight: 44, borderRadius: radius.inner, backgroundColor: color.mealTint },
+  macroEnergy: { flexDirection: "row", height: 8, gap: 2, marginTop: space.lg },
+  macroEnergySegment: { flexBasis: 0, borderRadius: 4 },
   macros: { flexDirection: "row", gap: space.sm, marginTop: space.md },
-  macro: { flex: 1, minWidth: 0, alignItems: "center", backgroundColor: color.sunken, padding: space.sm, gap: 2, borderRadius: radius.inner },
-  macroLabel: { ...type.small, fontWeight: "700" },
+  macro: { flex: 1, minWidth: 0, alignItems: "center", backgroundColor: color.softSurface, paddingHorizontal: space.xs, paddingVertical: space.sm, gap: 2, borderRadius: radius.inner },
+  macroLabelRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs },
+  macroDot: { width: 6, height: 6, borderRadius: 3, flexShrink: 0 },
+  macroLabel: { ...type.small, fontWeight: "600", flexShrink: 1 },
   macroValueRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "center", columnGap: 2, maxWidth: "100%" },
   macroValue: { ...type.heading, ...type.numeric, flexShrink: 1 },
-  proteinReference: { ...type.small, textAlign: "center" },
+  proteinReference: { ...type.small, alignSelf: "stretch", textAlign: "center" },
   macroEmpty: { flexDirection: "row", alignItems: "center", gap: space.sm, marginTop: space.md, padding: space.md, borderRadius: radius.inner, backgroundColor: color.sunken },
-  metrics: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
-  metricSlot: { flexGrow: 1, flexBasis: "30%", minWidth: 88 },
-  metricButton: { flex: 1, minHeight: 112, paddingVertical: space.md, paddingHorizontal: space.sm, gap: space.xs },
-  metricLabelRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
-  metricLabel: { ...type.label, flexShrink: 1 },
+  moduleCards: { gap: space.md },
+  metrics: { flexDirection: "row", gap: space.md },
+  metricSlot: { flex: 1, minWidth: 0 },
+  metricButton: { flex: 1, padding: space.md, gap: space.xs },
+  metricAdd: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs, minHeight: 44, marginHorizontal: space.md, marginBottom: space.md, borderRadius: radius.pill, backgroundColor: dark ? color.raised : color.surface },
+  metricLabelRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  metricLabel: { ...type.label, fontWeight: "600", flexShrink: 1 },
   metricArrow: { marginLeft: "auto", flexShrink: 0 },
-  metricValue: { ...type.title, ...type.numeric, marginTop: space.xs },
-  weightValue: { ...type.heading, ...type.numeric, marginTop: space.xs },
-  metricNote: { ...type.small, ...type.numeric, marginTop: "auto" },
+  metricValue: { ...type.reading, marginTop: space.xs },
+  metricUnit: { ...type.small, fontSize: 14 },
+  weightPrompt: { ...type.heading, marginTop: space.xs, color: color.weightText },
+  weightButton: { flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, minHeight: 104 },
+  weightTitle: { flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xs },
+  weightChart: { width: 112, maxWidth: "42%", alignItems: "stretch", gap: space.xs },
+  weightTrack: { flexDirection: "row", height: 44, paddingHorizontal: space.xs, borderRadius: radius.input, backgroundColor: dark ? color.sunken : color.glassSurface },
+  weightDay: { flex: 1, alignItems: "center" },
+  weightDot: { position: "absolute", width: 7, height: 7, borderRadius: 4, backgroundColor: color.weight },
+  weightCaption: { ...type.small, textAlign: "center", color: color.weightText },
   pendingMeal: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.sm, minHeight: 54 },
   pendingCopy: { flex: 1, minWidth: 0 },
   pendingName: { ...type.label },
   pendingNote: { ...type.small, marginTop: 2 },
-  pendingAction: { ...type.small, fontWeight: "700", color: color.mealText, flexShrink: 0 },
+  pendingAction: { ...type.small, fontWeight: "600", color: color.mealText, flexShrink: 0 },
   pendingMore: { minHeight: 44, justifyContent: "center", alignItems: "flex-end" },
   bgMealRow: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.sm, minHeight: 52 },
   bgDot: { width: 8, height: 8, borderRadius: 4, flexShrink: 0 },
   bgActionBtn: { paddingHorizontal: space.md, minHeight: 44, borderRadius: radius.pill, backgroundColor: color.sunken, justifyContent: "center" },
-  bgActionText: { ...type.label, color: color.inkSoft },
+  bgActionText: { ...type.label, fontWeight: "600", color: color.inkSoft },
   trainingDetail: { paddingTop: space.xs, minHeight: 44 },
   detailTitleRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
-  detailTitle: { ...type.label, flex: 1, minWidth: 0 },
+  detailTitle: { ...type.label, fontWeight: "600", flex: 1, minWidth: 0 },
   detailNote: { ...type.bodySoft, marginTop: space.xs },
   detailDivider: { height: 1, backgroundColor: color.line, marginVertical: space.md },
   qualityRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm },
@@ -636,9 +708,9 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   aiBadge: { backgroundColor: color.successTint, color: color.success },
   summaryText: { ...type.bodySoft, marginTop: space.sm },
   link: { flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 44 },
-  linkText: { ...type.label, color: color.primary },
+  linkText: { ...type.label, fontWeight: "600", color: color.primary },
   ai: { minHeight: 48, borderRadius: radius.pill, backgroundColor: color.primary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, marginTop: space.xs },
-  aiText: { ...type.label, color: color.onPrimary },
+  aiText: { ...type.label, fontWeight: "600", color: color.onPrimary },
   aiNote: { ...type.small, textAlign: "center", marginTop: space.sm },
   rhythmActivity: { ...type.small, marginTop: space.xs },
   filters: { marginTop: space.md },
@@ -646,13 +718,13 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   divider: { height: 1, backgroundColor: color.line, marginTop: space.md },
   selbar: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", marginTop: space.md, padding: space.sm, borderRadius: radius.input, backgroundColor: color.sunken },
   selText: { ...type.small },
-  selStrong: { color: color.ink, fontWeight: "700", ...type.numeric },
+  selStrong: { color: color.ink, fontWeight: "600", ...type.numeric },
   row: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.sm, minHeight: 44 },
   rowLine: { borderTopWidth: 1, borderTopColor: color.line },
   rowHit: { backgroundColor: color.highlight, marginHorizontal: -space.sm, paddingHorizontal: space.sm, borderRadius: radius.input, borderTopColor: "transparent" },
   rowDim: { opacity: 0.3 },
   rowTime: { ...type.small, ...type.numeric, width: 38 },
-  rowTitle: { ...type.label, flex: 1, minWidth: 0 },
+  rowTitle: { ...type.label, fontWeight: "600", flex: 1, minWidth: 0 },
   rowMeta: { ...type.small, ...type.numeric, flexShrink: 0, maxWidth: "40%" },
   rowArrow: { flexShrink: 0, marginLeft: -space.xs },
   empty: { ...type.bodySoft, paddingVertical: space.md },

@@ -7,8 +7,8 @@ const tabNames = ['今天', '趋势', '我的', '设置'];
 
 test('Today is a single column above four horizontal bottom tabs on both viewports', async ({ page }, info) => {
   const desktop = info.project.name === 'desktop';
-  const viewport = desktop ? { width: 1440, height: 1000 } : { width: 390, height: 844 };
-  expect(page.viewportSize()).toEqual(viewport);
+  const initialViewport = desktop ? { width: 1440, height: 1000 } : { width: 390, height: 844 };
+  expect(page.viewportSize()).toEqual(initialViewport);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
 
@@ -18,32 +18,65 @@ test('Today is a single column above four horizontal bottom tabs on both viewpor
   await expect(navigation.getByRole('tab')).toHaveCount(tabNames.length);
   await expect(navigation.getByRole('tab', { name: '今天' })).toHaveAttribute('aria-selected', 'true');
 
-  const mealText = page.getByText('记饮食', { exact: true });
-  await expect(mealText).toHaveCount(1);
-  await expect(mealText).toBeInViewport();
-  const navBox = (await navigation.boundingBox())!;
-  const tabBoxes = await Promise.all(tabNames.map(async (name) => {
-    const tab = navigation.getByRole('tab', { name, exact: true });
-    await expect(tab).toBeInViewport({ ratio: 1 });
-    return tab.boundingBox();
-  }));
-  const nutrition = (await page.getByTestId('today-nutrition').boundingBox())!;
-  const training = (await page.getByTestId('today-kpi-training').boundingBox())!;
-  const details = (await page.getByTestId('today-training-sleep-detail').boundingBox())!;
+  const meal = page.getByRole('button', { name: '记饮食', exact: true });
+  await expect(page.getByText('记饮食', { exact: true })).toHaveCount(1);
+  const trainingHistory = page.getByTestId('today-kpi-training');
+  const sleepHistory = page.getByTestId('today-kpi-sleep');
+  const trainingCard = trainingHistory.locator('..');
+  const sleepCard = sleepHistory.locator('..');
+  await expect(trainingCard.getByRole('button', { name: '记训练', exact: true })).toBeVisible();
+  await expect(sleepCard.getByRole('button', { name: '记睡眠', exact: true })).toBeVisible();
+  await expect(trainingHistory.getByRole('button')).toHaveCount(0);
+  await expect(sleepHistory.getByRole('button')).toHaveCount(0);
 
-  await expect(page.getByTestId('app-bottom-fade')).toBeInViewport();
-  expect(navBox.y + navBox.height).toBeGreaterThan(viewport.height - 40);
-  expect(navBox.x + navBox.width / 2).toBeCloseTo(viewport.width / 2, 0);
-  expect(nutrition.width).toBeCloseTo(Math.min(viewport.width, 430) - 36, 0);
-  expect(nutrition.x + nutrition.width / 2).toBeCloseTo(viewport.width / 2, 0);
-  expect(training.x).toBeCloseTo(nutrition.x, 0);
-  expect(training.y).toBeGreaterThan(nutrition.y + nutrition.height);
-  expect(details.x).toBeCloseTo(nutrition.x, 0);
-  expect(details.width).toBeCloseTo(nutrition.width, 0);
-  expect(details.y).toBeGreaterThan(training.y + training.height);
-  for (let index = 1; index < tabBoxes.length; index++) {
-    expect(tabBoxes[index]!.y).toBe(tabBoxes[0]!.y);
-    expect(tabBoxes[index]!.x).toBeGreaterThan(tabBoxes[index - 1]!.x);
+  const viewports = desktop ? [initialViewport] : [initialViewport, { ...initialViewport, width: 360 }];
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport);
+    await expect(navigation).toBeInViewport({ ratio: 1 });
+    await expect(meal).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId('app-bottom-fade')).toBeInViewport();
+    const [navBox, mealBox, nutrition, training, sleep, weight, details] = await Promise.all([
+      navigation, meal, page.getByTestId('today-nutrition'), trainingCard, sleepCard,
+      page.getByTestId('today-weight-shortcut').locator('..'), page.getByTestId('today-training-sleep-detail'),
+    ].map(async (locator) => (await locator.boundingBox())!));
+    const rowRight = mealBox.x + mealBox.width;
+    expect(rowRight - navBox.x).toBeCloseTo(Math.min(viewport.width - 28, 420), 0);
+    expect((navBox.x + rowRight) / 2).toBeCloseTo(viewport.width / 2, 0);
+    expect(mealBox.x - (navBox.x + navBox.width)).toBeCloseTo(10, 0);
+    expect(mealBox.y).toBeCloseTo(navBox.y, 0);
+    expect(navBox.height).toBeCloseTo(60, 0);
+    expect(mealBox.height).toBeCloseTo(60, 0);
+    expect(mealBox.width).toBeCloseTo(60, 0);
+    expect(viewport.height - (navBox.y + navBox.height)).toBeCloseTo(16, 0);
+
+    const tabBoxes = await Promise.all(tabNames.map(async (name) => {
+      const tab = navigation.getByRole('tab', { name, exact: true });
+      await expect(tab).toBeInViewport({ ratio: 1 });
+      return (await tab.boundingBox())!;
+    }));
+    for (let index = 1; index < tabBoxes.length; index++) {
+      expect(tabBoxes[index].y).toBe(tabBoxes[0].y);
+      expect(tabBoxes[index].x + 0.1).toBeGreaterThanOrEqual(tabBoxes[index - 1].x + tabBoxes[index - 1].width);
+    }
+    expect(tabBoxes[0].x).toBeGreaterThanOrEqual(navBox.x);
+    expect(tabBoxes.at(-1)!.x + tabBoxes.at(-1)!.width).toBeLessThanOrEqual(navBox.x + navBox.width);
+
+    expect(nutrition.width).toBeCloseTo(Math.min(viewport.width, 430) - 36, 0);
+    expect(nutrition.x + nutrition.width / 2).toBeCloseTo(viewport.width / 2, 0);
+    expect(training.y).toBeGreaterThan(nutrition.y + nutrition.height);
+    expect(sleep.y).toBeCloseTo(training.y, 0);
+    expect(sleep.height).toBeCloseTo(training.height, 0);
+    expect(sleep.width).toBeCloseTo(training.width, 0);
+    expect(sleep.x - (training.x + training.width)).toBeCloseTo(12, 0);
+    expect(training.x).toBeCloseTo(nutrition.x, 0);
+    expect(sleep.x + sleep.width).toBeCloseTo(nutrition.x + nutrition.width, 0);
+    expect(weight.x).toBeCloseTo(nutrition.x, 0);
+    expect(weight.width).toBeCloseTo(nutrition.width, 0);
+    expect(weight.y).toBeGreaterThan(sleep.y + sleep.height);
+    expect(details.x).toBeCloseTo(nutrition.x, 0);
+    expect(details.width).toBeCloseTo(nutrition.width, 0);
+    expect(details.y).toBeGreaterThan(weight.y + weight.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
   }
 });
 
@@ -69,8 +102,10 @@ test('The bottom fade starts inside the navigation and leaves trend charts clear
   await expect(fade).toHaveCSS('pointer-events', 'none');
   const fadeBox = (await fade.boundingBox())!;
   const navBox = (await navigation.boundingBox())!;
-  expect(fadeBox.height).toBeLessThanOrEqual(64);
+  expect(fadeBox.height).toBeCloseTo(48, 0);
   expect(fadeBox.y).toBeGreaterThanOrEqual(navBox.y + navBox.height / 2 - 2);
+  expect(fadeBox.y).toBeLessThan(navBox.y + navBox.height);
+  expect(fadeBox.y + fadeBox.height).toBeCloseTo(page.viewportSize()!.height, 0);
 
   const chart = page.getByTestId('trends-strength-chart');
   await expect(chart.getByRole('button', { name: /力量容量.*：600 kg/ })).toBeVisible();
@@ -105,6 +140,7 @@ test('Unconfigured summary and meal AI prompts open AI settings directly', async
   await expect(settings).toHaveCount(0);
   await page.getByRole('tab', { name: '我的', exact: true }).click();
   await page.getByRole('button', { name: '全部记录', exact: true }).click();
+  await expect(page.getByRole('button', { name: '记饮食', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '请求饮食分析', exact: true }).click();
   await expect(toast).toContainText('AI 尚未配置');
   await toast.getByRole('button', { name: '去设置', exact: true }).click();

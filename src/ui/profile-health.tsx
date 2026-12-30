@@ -178,7 +178,7 @@ export function ProfileHealthPanel({ profile }: { profile: Profile }) {
 
 function createStyles({ color, type }: ThemeTokens) {
   return StyleSheet.create({
-    card: { minWidth: 0, marginBottom: space.md },
+    card: { minWidth: 0, marginBottom: space.md, backgroundColor: color.glassSurface },
     panel: { minWidth: 0, padding: space.lg, gap: space.lg },
     widePanel: { padding: space.xl, gap: space.xl },
     context: { gap: space.xs },
@@ -228,9 +228,15 @@ function createStyles({ color, type }: ThemeTokens) {
     legendCurrent: { borderRadius: 3, backgroundColor: color.ink },
     legendTarget: { transform: [{ rotate: '45deg' }], backgroundColor: color.surface },
     scaleNote: { ...type.small, marginTop: space.xs },
-    emptyNote: { ...type.bodySoft, paddingHorizontal: space.md, paddingVertical: space.sm, backgroundColor: color.softSurface, borderRadius: radius.inner },
+    emptyNote: {
+      ...type.bodySoft, paddingHorizontal: space.md, paddingVertical: space.sm,
+      backgroundColor: color.softSurface, borderRadius: radius.inner, borderWidth: 1, borderColor: color.line,
+    },
     recommendations: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-    recommendation: { flex: 1, minWidth: 110, backgroundColor: color.softSurface, borderRadius: radius.inner, padding: space.md, gap: space.xs },
+    recommendation: {
+      flex: 1, minWidth: 110, backgroundColor: color.softSurface, borderRadius: radius.inner,
+      borderWidth: 1, borderColor: color.line, padding: space.md - 1, gap: space.xs,
+    },
     recommendationLabel: { ...type.small },
     recommendationValue: { gap: 3 },
     targetValue: { ...type.title, ...type.numeric },
