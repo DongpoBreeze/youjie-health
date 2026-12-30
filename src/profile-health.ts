@@ -3,6 +3,12 @@ import type { Goal, NutrientRange, Profile } from './types';
 export type BmiStatus = '偏瘦' | '正常' | '超重' | '肥胖';
 export type CalorieTargetMode = 'recommended' | 'manual';
 export type ProfileAgeGroup = 'unknown' | 'minor' | 'adult' | 'older-adult' | 'invalid';
+export type ProjectionProfile = Pick<Profile, 'ageYears' | 'heightCm' | 'weightKg'>;
+export type MaintenanceIssue = 'minor' | 'older-adult' | 'invalid-age'
+  | 'missing-body' | 'invalid-body' | 'body-out-of-range' | 'maintenance-out-of-range';
+export type Maintenance =
+  | { state: 'available'; kcalPerDay: number; ageBasis: 'adult' | 'assumed-adult' }
+  | { state: 'unavailable'; reason: MaintenanceIssue };
 export type ProfileAgeReference = {
   group: ProfileAgeGroup;
   label: string;
@@ -35,6 +41,8 @@ export const PROFILE_CALORIE_BOUNDS = {
   bmi: { min: 16, maxExclusive: 35 }, calories: { min: 1200, max: 3000 },
 };
 export const BMI_SCALE = { min: 14, max: 36, boundaries: [18.5, 24, 28] as const };
+
+const MAINTENANCE_KCAL_PER_KG = 30;
 
 function within(value: unknown, bounds: { min: number; max: number }): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= bounds.min && value <= bounds.max;
@@ -163,6 +171,30 @@ function validGoal(goal: unknown): goal is Goal {
   return goal === 'health' || goal === 'fat-loss' || goal === 'muscle-gain';
 }
 
+/** Midpoint of the product's 25–35 kcal/kg/day reference, before goal adjustments. */
+function maintenanceBaseline(heightCm: number | undefined, weightKg: number, bmi: number): number | null {
+  const bounds = PROFILE_CALORIE_BOUNDS;
+  if (!within(heightCm, bounds.heightCm) || !within(weightKg, bounds.weightKg)
+    || bmi < bounds.bmi.min || bmi >= bounds.bmi.maxExclusive) return null;
+  return weightKg * MAINTENANCE_KCAL_PER_KG;
+}
+
+export function estimateMaintenance({ ageYears, heightCm, weightKg }: ProjectionProfile): Maintenance {
+  const age = profileAgeGroup(ageYears);
+  if (age === 'invalid') return { state: 'unavailable', reason: 'invalid-age' };
+  if (age === 'minor' || age === 'older-adult') return { state: 'unavailable', reason: age };
+  if (heightCm === undefined || weightKg === undefined) return { state: 'unavailable', reason: 'missing-body' };
+  if (!within(heightCm, PROFILE_BODY_BOUNDS.heightCm) || !within(weightKg, PROFILE_BODY_BOUNDS.weightKg)) {
+    return { state: 'unavailable', reason: 'invalid-body' };
+  }
+  const baseline = maintenanceBaseline(heightCm, weightKg, weightKg / (heightCm / 100) ** 2);
+  if (baseline === null) return { state: 'unavailable', reason: 'body-out-of-range' };
+  if (!within(baseline, PROFILE_CALORIE_BOUNDS.calories)) {
+    return { state: 'unavailable', reason: 'maintenance-out-of-range' };
+  }
+  return { state: 'available', kcalPerDay: baseline, ageBasis: age === 'unknown' ? 'assumed-adult' : 'adult' };
+}
+
 /** Local general-adult reference. No historical record or saved profile is mutated. */
 export function calculateProfileHealth(profile: Profile): ProfileHealthReference {
   const age = profileAgeReference(profile.ageYears);
@@ -215,19 +247,17 @@ export function calculateProfileHealth(profile: Profile): ProfileHealthReference
     result.weight = { targetKg, targetBmi, targetStatus: bmiStatus(targetBmi), detail };
   }
 
-  const bounds = PROFILE_CALORIE_BOUNDS;
-  if (!within(profile.heightCm, bounds.heightCm) || !within(kg, bounds.weightKg)
-    || bmi < bounds.bmi.min || bmi >= bounds.bmi.maxExclusive) {
+  const baseline = maintenanceBaseline(profile.heightCm, kg, bmi);
+  if (baseline === null) {
     result.calories.detail = '资料超出热量自动建议范围（身高 140–210 cm、体重 40–120 kg、BMI 16 至小于 35）；信息有限，请手动填写适合自己的目标或咨询专业人员。';
     return result;
   }
-  // Existing product baseline is 25–35 kcal/kg/day. Use its midpoint and mild goal adjustments.
   const factor = status === '偏瘦' ? 1.05 : maintainNearLowerBound ? 1
     : profile.goal === 'fat-loss' ? 0.9
       : profile.goal === 'muscle-gain' && status === '正常' ? 1.05 : 1;
-  const estimate = kg * 30 * factor;
-  result.calories.formula = `${kg} kg × 30 kcal/kg/日${factor === 1 ? '' : ` × ${factor}`}，按 50 kcal 取整。`;
-  if (!within(estimate, bounds.calories)) {
+  const estimate = baseline * factor;
+  result.calories.formula = `${kg} kg × ${MAINTENANCE_KCAL_PER_KG} kcal/kg/日${factor === 1 ? '' : ` × ${factor}`}，按 50 kcal 取整。`;
+  if (!within(estimate, PROFILE_CALORIE_BOUNDS.calories)) {
     result.calories.detail = '粗估结果超出本功能的 1200–3000 kcal/日起始参考范围，未作上下限截断；请手动设定或结合专业评估。';
     return result;
   }

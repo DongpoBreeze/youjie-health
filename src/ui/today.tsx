@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { AppState, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { AppState, Platform, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { AppData, NutrientRange } from "../types";
 import { dailySleepHours, isAiSummaryCurrent, localDate, mealNutritionStatus, sumConfirmedMealMinCalories, summaryMarkdown, todayFocusMessage, trainingAdvice, type MealNutrient, type MealNutritionStatus } from "../domain";
@@ -9,7 +9,7 @@ import { latestWeightRecord } from "../weight-records";
 import { formatWeight, formatWeightDelta } from "../weight-unit";
 import { ModuleIconBadge, ModuleSurface } from "./atmosphere";
 import { CalorieArcGauge } from "./calorie-arc";
-import { Card, InfoDisclosure, MarkdownText, SectionHeader, SegmentedControl, SummaryVersions, useBaseStyles } from "./components";
+import { Card, MarkdownText, SectionHeader, SegmentedControl, SummaryVersions, useBaseStyles } from "./components";
 import { hourKinds, intersectsHour, RhythmMatrix, type RhythmMark } from "./rhythm";
 import { minutesInto, recordDate, sleepHours, timeLabel } from "./format";
 import { radius, space, type ThemeTokens } from "./theme";
@@ -17,6 +17,7 @@ import { useTheme, useThemedStyles } from "./theme-provider";
 import { usePreferences } from "./preferences-provider";
 import { animateLayout, PressScale, Reveal } from "./motion";
 import { groupTrendRecords } from "./trends-data";
+import { WeightProjectionCard } from "./weight-projection-card";
 import type { BackgroundMealJob, Kind } from "./app-types";
 
 const macroFields = [
@@ -218,8 +219,9 @@ export function Today({
   });
   const macroEnergy = macroContributions.every((value) => value !== null) ? macroContributions : null;
   const totalMacroEnergy = macroEnergy?.reduce((sum, value) => sum + value, 0) ?? 0;
-  const knownMeals = nutrition.filter((status) => status.hasAnyNutrient).length;
   const incompleteMeals = nutrition.filter((status) => status.isIncomplete).length;
+  const hasPartialDishMacros = nutrition.some((status) =>
+    status.isIncomplete && macroFields.some(({ nutrient }) => status[nutrient] !== null));
   const showMacroEnergy = meals.length > 0 && incompleteMeals === 0
     && macroFields.every(({ nutrient }) => nutrients[nutrient].missingMeals === 0)
     && macroEnergy !== null && Number.isFinite(totalMacroEnergy) && totalMacroEnergy > 0;
@@ -231,7 +233,6 @@ export function Today({
       && (status.isIncomplete || (["calories", "protein", "carbs", "fat"] as const).some((nutrient) => status[nutrient] === null))))
     .sort((a, b) => Date.parse(b.record.occurredAt) - Date.parse(a.record.occurredAt));
   const mealToConfirm = pendingMeals.find(({ status }) => status.hasUnconfirmedSuggestedQuantity)?.record;
-  const insufficientMeals = pendingMeals.length;
   const calories = nutrients.calories.total;
   const aiSummaries = data.summaries.filter((record) => record.date === date && record.source === "ai");
   const hasCurrentAiSummary = aiSummaries.some((record) => record.status !== "stale" && isAiSummaryCurrent(record, data));
@@ -348,33 +349,37 @@ export function Today({
           </View>
         )}
         {meals.length || proteinReference ? (
-          <View style={st.macros}>
-            {macroFields.map(({ nutrient, label, pigment }, index) => {
-              const { total: value, missingMeals } = nutrients[nutrient];
-              const energy = macroEnergy?.[index];
-              return (
-                <View key={nutrient} testID={"today-nutrient-" + nutrient} style={st.macro}>
-                  <View style={st.macroLabelRow}>
-                    <View aria-hidden style={[st.macroDot, { backgroundColor: color[pigment] }]} />
-                    <Text style={st.macroLabel}>{label}</Text>
+          <View style={st.macroGroup}>
+            {hasPartialDishMacros && <Text testID="today-macro-partial-dishes" style={st.small}>部分菜品未计入，以下为已知小计</Text>}
+            <View style={st.macros}>
+              {macroFields.map(({ nutrient, label, pigment }, index) => {
+                const { total: value, missingMeals } = nutrients[nutrient];
+                const energy = macroEnergy?.[index];
+                return (
+                  <View key={nutrient} testID={"today-nutrient-" + nutrient} style={st.macro}>
+                    <View style={st.macroLabelRow}>
+                      <View aria-hidden style={[st.macroDot, { backgroundColor: color[pigment] }]} />
+                      <Text style={st.macroLabel}>{label}</Text>
+                    </View>
+                    <View style={st.macroValueRow}>
+                      <Text style={[st.macroValue, !value && { color: color.inkSoft }]}>{value ? nutrientMidpointLabel(value, nutrient) : "—"}</Text>
+                      {value && <Text style={st.small}>g</Text>}
+                    </View>
+                    {showMacroEnergy && energy !== undefined && <Text style={st.small}>供能 {Math.round(energy / totalMacroEnergy * 100)}%</Text>}
+                    {missingMeals > 0 && <Text testID={`today-nutrient-${nutrient}-coverage`} style={st.macroCoverage}>
+                      {`${value ? "已知小计 · " : ""}${missingMeals} 餐未知`}
+                    </Text>}
+                    {nutrient === "protein" && proteinReference && (
+                      <Text style={st.proteinReference} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}
+                        accessible role={Platform.OS === "web" ? "group" : undefined}
+                        accessibilityLabel={`蛋白质参考 ${proteinReference.minG} 至 ${proteinReference.maxG} 克，${proteinReference.note}`}>
+                        {`参考 ${proteinReference.minG}–${proteinReference.maxG}\u00A0g`}
+                      </Text>
+                    )}
                   </View>
-                  <View style={st.macroValueRow}>
-                    <Text style={[st.macroValue, !value && { color: color.inkSoft }]}>
-                      {value ? nutrientMidpointLabel(value, nutrient) : "—"}
-                    </Text>
-                    {value && <Text style={st.small}>g</Text>}
-                  </View>
-                  {showMacroEnergy && energy !== undefined && <Text style={st.small}>供能 {Math.round(energy / totalMacroEnergy * 100)}%</Text>}
-                  {value && <Text style={st.small}>{missingMeals || incompleteMeals ? "已知小计" : "已有估算"}</Text>}
-                  {missingMeals > 0 && <Text style={st.small}>{missingMeals} 餐未知</Text>}
-                  {nutrient === "protein" && proteinReference && (
-                    <Text style={st.proteinReference} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
-                      {`参考 ${proteinReference.minG}–${proteinReference.maxG}\u00A0g`}
-                    </Text>
-                  )}
-                </View>
-              );
-            })}
+                );
+              })}
+            </View>
           </View>
         ) : (
           <View style={st.macroEmpty}>
@@ -382,28 +387,13 @@ export function Today({
             <Text style={[st.small, st.flex]}>完成饮食估算后，这里会显示蛋白质、碳水和脂肪。</Text>
           </View>
         )}
-        <View style={st.status}>
-          <Text style={st.small}>有营养估算 {knownMeals} 餐</Text>
-          <Text style={st.small}>·</Text>
-          <Text style={st.small}>{hasSuggestedOnly ? "待核对或补充" : "信息不足"} {insufficientMeals} 餐</Text>
-        </View>
         {mealToConfirm && (
-          <PressScale accessibilityRole="button" accessibilityLabel={`核对${mealToConfirm.foodName}的食用量`} onPress={() => onCompleteMeal(mealToConfirm.id)}
+          <PressScale testID="today-suggested-notice" accessibilityRole="button" accessibilityLabel={`核对${mealToConfirm.foodName}的食用量`} onPress={() => onCompleteMeal(mealToConfirm.id)}
             style={st.suggestedNotice}>
-            <Text style={[st.small, st.flex, { color: color.mealText }]}>含按常规份量预填 · 核对克数后判定达标</Text>
-            <Ionicons name="chevron-forward" size={14} color={color.mealText} />
+            <Text style={[st.small, st.flex, { color: color.mealText }]}>按常规份量预填 · 去核对克数</Text>
+            <Ionicons aria-hidden name="chevron-forward" size={14} color={color.mealText} />
           </PressScale>
         )}
-        <InfoDisclosure label="口径说明">
-          <Text testID="today-target-note" style={st.small}>
-            {calorieSubtotal || calorieLabel === null
-              ? "仅比较已知热量；未计入的餐食和未知项不代表零摄入。"
-              : "按已记录饮食的热量区间中点对比，并非精确摄入或全天总量。"}
-          </Text>
-          {incompleteMeals > 0 && <Text style={st.small}>缺少数量或有效营养参考的菜品未计入。</Text>}
-          {knownMeals < meals.length && <Text style={st.small}>仅汇总已有估算，未估算的餐食保持未知。</Text>}
-          {proteinReference && <Text style={st.small}>{proteinReference.note}</Text>}
-        </InfoDisclosure>
       </Card>
     </Reveal>
   );
@@ -617,7 +607,7 @@ export function Today({
   );
 
   return (
-    <ScrollView contentContainerStyle={[contentStyle, st.column]} showsVerticalScrollIndicator={false}>
+    <ScrollView contentContainerStyle={[contentStyle, st.column]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
       <Reveal index={0} onceKey="today-greeting" style={st.head}>
         <View style={st.flex}>
           <View style={st.greetingRow}>
@@ -631,6 +621,7 @@ export function Today({
         </PressScale>
       </Reveal>
       {nutritionCard}
+      <WeightProjectionCard profile={data.profile} meals={data.meals} asOf={nowDate} onProfile={onProfile} onCompleteMeal={onCompleteMeal} />
       {pending}
       {metrics}
       {details}
@@ -655,17 +646,18 @@ const createStyles = ({ color, type, dark }: ThemeTokens) => StyleSheet.create({
   nutritionTitle: { ...type.title, flexShrink: 1 },
   historyButton: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: color.primaryContainer },
   historyText: { ...type.label, fontWeight: "600", color: color.onPrimaryContainer, flexShrink: 1 },
-  status: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xs, marginTop: space.md },
   suggestedNotice: { flexDirection: "row", alignItems: "center", gap: space.xs, marginTop: space.sm, paddingHorizontal: space.sm, minHeight: 44, borderRadius: radius.inner, backgroundColor: color.mealTint },
   macroEnergy: { flexDirection: "row", height: 8, gap: 2, marginTop: space.lg },
   macroEnergySegment: { flexBasis: 0, borderRadius: 4 },
-  macros: { flexDirection: "row", gap: space.sm, marginTop: space.md },
+  macroGroup: { gap: space.sm, marginTop: space.md },
+  macros: { flexDirection: "row", gap: space.sm },
   macro: { flex: 1, minWidth: 0, alignItems: "center", backgroundColor: color.softSurface, paddingHorizontal: space.xs, paddingVertical: space.sm, gap: 2, borderRadius: radius.inner },
   macroLabelRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs },
   macroDot: { width: 6, height: 6, borderRadius: 3, flexShrink: 0 },
   macroLabel: { ...type.small, fontWeight: "600", flexShrink: 1 },
   macroValueRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "center", columnGap: 2, maxWidth: "100%" },
   macroValue: { ...type.heading, ...type.numeric, flexShrink: 1 },
+  macroCoverage: { ...type.small, ...type.numeric, alignSelf: "stretch", textAlign: "center" },
   proteinReference: { ...type.small, alignSelf: "stretch", textAlign: "center" },
   macroEmpty: { flexDirection: "row", alignItems: "center", gap: space.sm, marginTop: space.md, padding: space.md, borderRadius: radius.inner, backgroundColor: color.sunken },
   moduleCards: { gap: space.md },

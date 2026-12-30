@@ -104,6 +104,8 @@ export const IOS_SOURCE_FILES = Object.freeze([
   'src/ui/useBackgroundMeals.ts',
   'src/ui/useFormDraft.ts',
   'src/ui/weight-form.tsx',
+  'src/ui/weight-projection-card.tsx',
+  'src/weight-projection.ts',
   'src/weight-records.ts',
   'src/weight-unit.ts',
   'tsconfig.json',

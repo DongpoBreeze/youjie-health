@@ -120,6 +120,7 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
             {foodMetric === "calories" && <Text style={st.method}>
               {target === null ? "设置每日热量目标后显示目标线。" : "横虚线为当前每日目标。区间下界高于目标 5% 以上才计入超出天数，含未核对常规份量的日期暂缓判定。"}
             </Text>}
+            {proteinReference && <Text testID="trends-protein-reference-note" style={st.method}>{proteinReference.note}</Text>}
           </InfoDisclosure>
         </Card>
       </Reveal>

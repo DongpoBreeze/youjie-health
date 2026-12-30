@@ -145,8 +145,11 @@ test('AI 每100g参考、数量小计、菜品修正与备份恢复保留独立�
   await expect(todayNutrition.getByText('475', { exact: true })).toBeVisible();
   await expect(todayNutrition.getByTestId('today-nutrient-protein').getByText('52.5', { exact: true })).toBeVisible();
   await expect(page.getByTestId('today-focus-message')).toHaveText('补充睡眠记录，回顾休息是否充足。');
-  await expect(todayNutrition).toContainText('有营养估算 1 餐');
-  await expect(todayNutrition).toContainText('信息不足 1 餐');
+  await expect(todayNutrition.getByRole('progressbar').getByText('kcal · 已知小计', { exact: true })).toBeVisible();
+  await expect(todayNutrition.getByTestId('today-macro-partial-dishes')).toHaveCount(1);
+  await expect(todayNutrition.getByTestId('today-macro-partial-dishes')).toHaveText('部分菜品未计入，以下为已知小计');
+  await expect(page.getByTestId('today-incomplete-meals')).toContainText('蔬菜配菜未计入');
+  await expect(todayNutrition.getByTestId('today-nutrient-protein')).not.toContainText('1 餐未知');
   await page.getByRole('tab', { name: '我的', exact: true }).click();
   await page.getByRole('button', { name: '全部记录', exact: true }).click();
   await page.getByText(analysedFoodName, { exact: true }).click();

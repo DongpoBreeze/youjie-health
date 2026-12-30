@@ -160,7 +160,9 @@ test('today target and all three module histories: navigation, range, search, pa
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 360, height: 844 });
   const errors = await arrange(page, fixture(true));
   const mealKpi = page.getByTestId('today-kpi-meal');
-  await expect(page.getByTestId('today-nutrition')).toContainText('有营养估算 1 餐');
+  await expect(page.getByTestId('today-nutrient-protein').getByText('92.0', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('today-nutrient-protein').getByText('g', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('today-suggested-notice')).toHaveCount(0);
   await expect(page.getByTestId('today-nutrition')).toContainText('kcal · 估算');
   await expect(mealKpi).toHaveAccessibleName('查看饮食历史，今日约 2360 kcal');
   await expect(page.getByTestId('today-target-percent')).toHaveText('118%');

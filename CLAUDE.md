@@ -49,20 +49,26 @@
 2. **首页弧形热量仪表与分体悬浮底栏**：新增 `src/ui/calorie-arc.tsx`（纯 View 210° 61 刻度 `CalorieArcGauge`，区分下界实刻度与半透明上界不确定刻度，目标文字移至弧下且限制系统大字号倍率）；`src/ui/today.tsx` 仅在当日每餐三项宏量均完整无缺项时显示供能比例条与百分比，移除中部冗余三按钮，采用训练/睡眠两列渐变卡片与通栏 7 日体重实测点图（0.8 kg 最小量程、缺测留空）；`src/ui/tab-bar.tsx` 改为分体悬浮胶囊底栏 + 主页独立 `60×60` `+ 记饮食` FAB（进入子页自动隐藏，360px 不溢出）。
 3. **趋势「每天记了什么」覆盖矩阵**：新增 `src/ui/trends-coverage.tsx`，7 日视图展示打卡矩阵（行摘要标签独立无障碍、单格按钮可逐一聚焦），30 日视图展示周一至周日对齐四点月历与点日明细；自动洞察固定按热量有效天数口径、排除今天且绝不说「缺训练」，7 日/30 日均按首条记录起算且 30 日周末对比至少覆盖 2 个完整周末。
 4. **餐食核对可拖动克数刻度尺**：新增 `src/portion-ruler-math.ts` 与 `src/ui/portion-ruler.tsx`，接入 `src/ui/meal-review.tsx` 暖色克重控制盒（`− / +` 5 g 步进、大号数字输入、横向拖动刻度尺，打开绝不自动吸附、超 1000 g 禁拖防骤降、低克重减量不增反降、拖动时锁定外层滚动），保留直接克重 9 类角色与三按钮底栏（`AI 复核` / `确认填入` / `确认并保存`）。
-5. **全站样式收口与白名单**：同步收敛 `module-history*.tsx`、`records.tsx`、`me.tsx`、`profile-health.tsx`、`settings-page.tsx`、`rhythm.tsx` 的圆角、字阶与表面色；iOS 源码白名单登记全部 5 个新增客户端文件，现为 **99 个文件**。
+5. **全站样式收口与白名单**：同步收敛 `module-history*.tsx`、`records.tsx`、`me.tsx`、`profile-health.tsx`、`settings-page.tsx`、`rhythm.tsx` 的圆角、字阶与表面色；iOS 源码白名单登记全部 5 个新增客户端文件，现为 99 个文件。
+
+### G. 首页热量卡精简与「体重变化推算」
+1. **首页热量卡精简**：移除三张宏量卡的 `已有估算`、热量卡底部 `有营养估算 / 信息不足` 计数行及 `口径说明` 折叠栏；将蛋白质参考适用说明（一般成人参考，肾功能异常请遵医嘱）迁至「趋势 → 饮食摄入 → 蛋白质 → 口径说明」；仅在存在真实缺项时显示合并小计提示，存在待核对常规份量时保留一键核对行动条。
+2. **体重变化推算引擎与卡片**：在 `src/profile-health.ts` 抽出共享身体适用校验与 `estimateMaintenance`（`weightKg × 30`，独立校验 140–210 cm / 40–120 kg / `16 ≤ BMI < 35` / `1200–3000 kcal` 与分龄保护）；新增 `src/weight-projection.ts` 与 `src/ui/weight-projection-card.tsx`，在首页热量卡下方展示基于能量差（`7700 kcal ≈ 1 kg`）的未来 30 天与每周理论变化（跟随 `kg / 斤 / lb` 单位）。
+3. **窗口状态机与诚实边界**：按首条合法饮食自然日计数，前 2 日默认近 1 天、第 3 日起自动切换近 3 天，用户可自定义 1–30 天并存于设备偏好（`PreferencesProvider`，不污染健康备份）；有历史饮食后窗口固定截至昨日，首日暂估明示「仅基于今日已记录，晚饭后更准」；严格校验 ISO 日历日期、排除待核对常规份量与缺漏餐次并提供一键「去核对克数」/「补充资料」入口，异常差值保护阈值 `min(1200, 0.5 × M)`。
+4. **白名单与验收**：登记 `src/weight-projection.ts` 与 `src/ui/weight-projection-card.tsx` 至 iOS 白名单（现为 **101 个文件**），迁移 4 套既有 E2E 断言并新增 `tests/weight-projection.test.ts` 与 `tests/weight-projection.spec.ts`。
 
 ## 3. 代码结构与重点文件
 
-- **核心业务与存储**：`src/domain.ts`、`src/calorie-status.ts`、`src/backup.ts`、`src/storage.ts`、`src/storage-native.ts`、`src/storage-web.ts`（仅本地 dev/E2E）、`src/local-store.ts`、`src/ai-provider.ts`、`src/meal-background.ts`。
-- **界面骨架与设计系统**：`App.tsx`、`src/ui/theme.ts`、`src/ui/atmosphere.tsx`、`src/ui/calorie-arc.tsx`、`src/ui/components.tsx`、`src/ui/motion.tsx`、`src/ui/tab-bar.tsx`、`src/ui/today.tsx`、`src/ui/trends.tsx`、`src/ui/trends-coverage.tsx`、`src/ui/module-history*.tsx`、`src/portion-ruler-math.ts`、`src/ui/portion-ruler.tsx`、`src/ui/meal-review.tsx`、`src/ui/training-form.tsx`、`src/ui/training-form-state.ts`、`src/ui/training-exercise-card.tsx`。
+- **核心业务与存储**：`src/domain.ts`、`src/calorie-status.ts`、`src/profile-health.ts`、`src/weight-projection.ts`、`src/backup.ts`、`src/storage.ts`、`src/storage-native.ts`、`src/storage-web.ts`（仅本地 dev/E2E）、`src/local-store.ts`、`src/ai-provider.ts`、`src/meal-background.ts`。
+- **界面骨架与设计系统**：`App.tsx`、`src/ui/theme.ts`、`src/ui/atmosphere.tsx`、`src/ui/calorie-arc.tsx`、`src/ui/weight-projection-card.tsx`、`src/ui/components.tsx`、`src/ui/motion.tsx`、`src/ui/tab-bar.tsx`、`src/ui/today.tsx`、`src/ui/trends.tsx`、`src/ui/trends-coverage.tsx`、`src/ui/module-history*.tsx`、`src/portion-ruler-math.ts`、`src/ui/portion-ruler.tsx`、`src/ui/meal-review.tsx`、`src/ui/training-form.tsx`、`src/ui/training-form-state.ts`、`src/ui/training-exercise-card.tsx`。
 - **仍较大的文件（按计划留待后续演进）**：`src/ui/meal-form.tsx`（约 1000 行，已内联拆出展示子视图，暂未动核心识别状态机）、`src/backup.ts`（留待 P2 备份 v2 时再拆）、`src/ai-provider.ts`、`server/`（仅本地开发诊断网关，保持冻结）。
 - **设计方案与历史文档**：完整审查与重构规格见 `docs/refactor-plan-google-health-v0.3.md`；旧版方案 A 约定已归档至 `docs/ui-design-a.md`。
 
 ## 4. 验证边界与待办事项
 
-- **离线与 Web 自动化验证已覆盖**：`npm run ios:check`（含 `index.ts` 导入图遍历，99 个白名单文件，无任何身高/体重豁免）、`npm run typecheck`、`npm test`、`npm run test:server`、`npm run test:scripts`、`npm run test:ios`，以及通过本地 Expo Web 运行的 Playwright UI 回归。
+- **离线与 Web 自动化验证已覆盖**：`npm run ios:check`（含 `index.ts` 导入图遍历，101 个白名单文件，无任何身高/体重豁免）、`npm run typecheck`、`npm test`、`npm run test:server`、`npm run test:scripts`、`npm run test:ios`，以及通过本地 Expo Web 运行的 Playwright UI 回归。
 - **尚未验证（需真机确认）**：
-  - Android / iOS 实体真机（深色启动、系统栏、键盘遮挡、相机/视频、减弱动效、刻度尺原生 `PanResponder` 拖动与外层滚动协同、系统大字号与暗色光晕/卡片阴影、TalkBack / VoiceOver 逐格聚焦、旧包备份迁移；Android 重新打包时请为 `scripts/prepare-android.ps1` 传入 `-SyncExpoPlugins` 以同步 `colors.xml` 新底色 `#F1F7F4`）；
+  - Android / iOS 实体真机（深色启动、系统栏、键盘遮挡、相机/视频、减弱动效、刻度尺原生 `PanResponder` 拖动与外层滚动协同、体重推算窗口冷启动异步偏好读取/快速连选/数字键盘/后台跨日、系统大字号与暗色光晕/卡片阴影、TalkBack / VoiceOver 逐格聚焦、旧包备份迁移；Android 重新打包时请为 `scripts/prepare-android.ps1` 传入 `-SyncExpoPlugins` 以同步 `colors.xml` 新底色 `#F1F7F4`）；
   - iOS 当前版本云端/Xcode 原生编译与安装；
   - 真实外部 AI 服务的视觉识别准确率。
 - **P2 后续计划**：`react-native-svg` 三端验证后的体重/入睡实测折线（缺测断开、不插值）、替换式备份恢复与备份 v2（记录级 `updatedAt` 与软删墓碑）。

@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { parseBackupArchive } from '../src/backup';
 import { APPEARANCE_KEY, serializeAppearance } from '../src/appearance';
+import { mealNutritionStatus } from '../src/domain';
 import { nutritionInput } from './helpers/meal-nutrition';
 import { adaptFrontendMealRecognition, calculateMealNutrition } from '../shared/nutrition.mjs';
 import { buildMealReviewAnalysis, createMealReviewRows } from '../src/meal-review';
@@ -404,9 +405,10 @@ for (const mode of ['light', 'dark'] as const) {
     await expect(completionToast).toContainText('按常规份量预填');
     await expect(completionToast).toContainText('核对实际克数后计入达标判断');
     await expect(completionToast.getByRole('button', { name: '去核对', exact: true })).toBeVisible();
-    // Today nutrition card is no longer 未知
-    await expect(page.getByTestId('today-nutrition')).not.toContainText('未知\nkcal');
-    await expect(page.getByTestId('today-nutrition')).toContainText('有营养估算 1 餐');
+    const kcal = page.getByTestId('today-nutrition').getByRole('progressbar').getByText(/^[1-9]\d*$/);
+    const suggested = page.getByTestId('today-suggested-notice');
+    await expect(kcal).toBeVisible();
+    await expect(suggested).toHaveAccessibleName(/核对.*熟米饭.*食用量/);
     await expect(page.getByTestId('today-timeline')).toContainText('熟米饭');
     await page.waitForTimeout(450);
     await expectNoHorizontalOverflow(page);
@@ -435,6 +437,7 @@ for (const mode of ['light', 'dark'] as const) {
     await review.getByRole('button', { name: '确认并保存', exact: true }).click();
     await expect(review).toHaveCount(0);
     await expect(pending).toHaveCount(0);
+    await expect(suggested).toHaveCount(0);
 
     // 5) Failure & Retry without re-prompting consent (same host remembered!)
     const dialogsBeforeSecond = dialogs.length;
@@ -453,10 +456,26 @@ for (const mode of ['light', 'dark'] as const) {
 
     // 3rd call succeeds -> queue clears and 2 meals have nutrition estimates
     await expect(page.getByTestId('today-background-meals')).toHaveCount(0, { timeout: 15_000 });
-    await expect(page.getByTestId('today-nutrition')).toContainText('有营养估算 2 餐');
+    await expect(suggested).toHaveAccessibleName(/核对.*清炒西兰花.*食用量/);
+    const displayedKcal = Number(await kcal.textContent());
 
     // 6) Export backup & verify both raw AI snapshot and local auto-estimated snapshot are preserved
     const archive = await exportBackup(page);
+    expect(archive.data.meals).toHaveLength(2);
+    expect(new Set(archive.data.meals.map(({ id }) => id)).size).toBe(2);
+    let minimum = 0;
+    let maximum = 0;
+    for (const meal of archive.data.meals) {
+      expect(meal.analyses?.at(-1)?.sourceVersion).toBe(meal.revision ?? 1);
+      const calories = mealNutritionStatus(meal).calories;
+      expect(calories).not.toBeNull();
+      expect(Number.isFinite(calories?.min) && Number.isFinite(calories?.max)).toBe(true);
+      expect(calories!.min).toBeGreaterThan(0);
+      expect(calories!.max).toBeGreaterThanOrEqual(calories!.min);
+      minimum += calories!.min;
+      maximum += calories!.max;
+    }
+    expect(displayedKcal).toBe(Math.round(minimum + (maximum - minimum) / 2));
     const firstMeal = archive.data.meals.find((m) => m.foodName.includes('熟米饭'));
     expect(firstMeal).toBeDefined();
     expect(firstMeal!.analyses?.some((a) => a.model === MOCK_AI_MODEL)).toBe(true);

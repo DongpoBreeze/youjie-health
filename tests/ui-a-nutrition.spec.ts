@@ -52,8 +52,10 @@ test('A 今日营养显示区间中点并为部分数据标注已知小计与未
   await expect(card.getByText('320', { exact: true })).toBeVisible();
   await expect(card.getByTestId('today-kpi-meal')).toHaveAccessibleName(/查看饮食历史.*320 kcal/);
   await expect(page.getByText('记饮食', { exact: true })).toHaveCount(1);
-  await expect(card.getByText('有营养估算 2 餐', { exact: true })).toBeVisible();
-  await expect(card.getByText('信息不足 2 餐', { exact: true })).toBeVisible();
+  const pending = page.getByTestId('today-incomplete-meals');
+  await expect(pending.getByRole('button', { name: '补录有蛋白质与碳水的餐食食用量' })).toBeVisible();
+  await expect(pending.getByRole('button', { name: '补录有脂肪但其余宏量未知的餐食食用量' })).toBeVisible();
+  await expect(card.getByText(/有营养估算|信息不足/)).toHaveCount(0);
   await expect(card.getByTestId('today-macro-energy')).toHaveCount(0);
   for (const [nutrient, value] of [['protein', '11.0'], ['carbs', '22.0'], ['fat', '6.0']]) {
     const macro = page.getByTestId('today-nutrient-' + nutrient);
@@ -69,8 +71,7 @@ test('A 今日营养显示区间中点并为部分数据标注已知小计与未
     expect(unitBox!.y).toBeLessThan(numberBox!.y + numberBox!.height);
     expect(unitBox!.y + unitBox!.height).toBeGreaterThan(numberBox!.y);
     await expect(macro).not.toContainText('%');
-    await expect(macro.getByText('已知小计', { exact: true })).toBeVisible();
-    await expect(macro.getByText('1 餐未知', { exact: true })).toBeVisible();
+    await expect(macro.getByTestId(`today-nutrient-${nutrient}-coverage`)).toHaveText('已知小计 · 1 餐未知');
   }
   await expect(card).not.toContainText('～');
   await page.screenshot({ path: testInfo.outputPath('mixed-known-and-missing-macros.png'), fullPage: true });
@@ -99,8 +100,12 @@ test('A 所有餐次营养完整时显示准确的供能比例', async ({ page }
   await expect(energy).toBeVisible();
   await expect(energy).toHaveCSS('height', '8px');
   for (const [nutrient, share] of [['protein', 22], ['carbs', 38], ['fat', 40]]) {
-    await expect(card.getByTestId('today-nutrient-' + nutrient).getByText(`供能 ${share}%`, { exact: true })).toBeVisible();
+    const macro = card.getByTestId('today-nutrient-' + nutrient);
+    await expect(macro.getByText(`供能 ${share}%`, { exact: true })).toBeVisible();
+    await expect(macro.getByText('已有估算', { exact: true })).toHaveCount(0);
+    await expect(macro.getByTestId(`today-nutrient-${nutrient}-coverage`)).toHaveCount(0);
   }
+  await expect(card.getByTestId('today-suggested-notice')).toHaveCount(0);
 
   if (page.viewportSize()?.width === 390) {
     await page.setViewportSize({ width: 360, height: 844 });
@@ -136,8 +141,9 @@ test('A 今日所有营养未知时不补写为零', async ({ page }, testInfo) 
   const card = page.getByTestId('today-nutrition');
   await expect(card.getByText('未知', { exact: true })).toBeVisible();
   await expect(card.getByTestId('today-kpi-meal')).toHaveAccessibleName('查看饮食历史，今日暂无热量记录');
-  await expect(card.getByText('有营养估算 0 餐', { exact: true })).toBeVisible();
-  await expect(card.getByText('信息不足 1 餐', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('today-incomplete-meals')
+    .getByRole('button', { name: '补录营养仍未知的餐食食用量' })).toBeVisible();
+  await expect(card.getByText(/有营养估算|信息不足/)).toHaveCount(0);
   await expect(card.getByTestId('today-macro-energy')).toHaveCount(0);
   await expect(card.getByRole('progressbar')).toHaveAttribute('aria-valuetext', '未设置热量目标');
   await expect(card.getByTestId('today-target-marker')).toHaveCount(0);
@@ -213,13 +219,9 @@ for (const { name, range, missingCalories, status, percent, lower, upper } of [
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       }
     }
-    const disclosure = card.getByRole('button', { name: '口径说明' });
-    await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-    await disclosure.click();
-    await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-    await expect(card.getByTestId('today-target-note')).toHaveText(missingCalories
-      ? /未知项不代表零摄入/
-      : /热量区间中点对比/);
+    await expect(card.getByRole('button', { name: '口径说明' })).toHaveCount(0);
+    await expect(card.getByTestId('today-target-note')).toHaveCount(0);
+    await expect(gauge.getByText(missingCalories ? 'kcal · 已知小计' : 'kcal · 估算', { exact: true })).toBeVisible();
   });
 }
 
@@ -252,6 +254,7 @@ test('A 今日节律可按类型与小时筛选，饮食入口打开历史', asy
 
 test('A 建议克数待核对，可从首页抵达，并在日均和摘要中保留估算口径', async ({ page }, info) => {
   const now = '2026-11-30T04:00:00.000Z';
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.clock.setFixedTime(new Date(now));
   const meal = legacyMeal('suggested-chicken-rice', { calories: null, protein: null, carbs: null, fat: null }, now);
   meal.foodName = '建议量鸡肉饭';
@@ -267,12 +270,12 @@ test('A 建议克数待核对，可从首页抵达，并在日均和摘要中保
   }, 'reference-quantity-v1');
   await restoreData(page, { profile: { goal: 'health', ageYears: 32, heightCm: 175, weightKg: 70, calorieTarget: 2000 }, meals: [meal] });
   const card = page.getByTestId('today-nutrition');
-  const notice = card.getByRole('button', { name: '核对建议量鸡肉饭的食用量' });
-  await expect(notice.getByText('含按常规份量预填 · 核对克数后判定达标', { exact: true })).toBeVisible();
+  const notice = card.getByTestId('today-suggested-notice');
+  await expect(notice).toHaveAccessibleName('核对建议量鸡肉饭的食用量');
+  await expect(notice.getByText('按常规份量预填 · 去核对克数', { exact: true })).toBeVisible();
   await expect(card.getByTestId('today-target-delta')).toContainText('核对克数后判定达标');
   await expect(card.getByTestId('today-nutrient-protein')).toContainText('参考 84–112 g');
-  await card.getByRole('button', { name: '口径说明' }).click();
-  await expect(card.getByText(/肾功能异常请遵医嘱/)).toBeVisible();
+  await expect(card.getByText('参考 84–112 g', { exact: true })).toHaveAccessibleName(/肾功能异常请遵医嘱/);
   const pending = page.getByTestId(`today-incomplete-meal-${meal.id}`);
   await expect(pending).toContainText('按常规份量预填 · 待核对克数');
   if (info.project.name === 'mobile') {
@@ -296,6 +299,14 @@ test('A 建议克数待核对，可从首页抵达，并在日均和摘要中保
   await expect(page.getByTestId('trends-food-chart-day-2026-11-30')).toHaveAccessibleName(/待核对克数/);
   await expect(page.getByTestId('trends-food-mean')).toHaveText('2200 kcal');
   await expect(page.getByTestId('trends-food-over-target-count')).toHaveText('0 天');
+  await page.getByTestId('trends-food-metric').getByText('蛋白质', { exact: true }).click();
+  const method = page.getByTestId('trends-food-method');
+  await method.click();
+  await expect(method).toHaveAttribute('aria-expanded', 'true');
+  const reference = page.getByTestId('trends-protein-reference-note');
+  await reference.scrollIntoViewIfNeeded();
+  await expect(reference).toBeInViewport();
+  await expect(reference).toHaveText('一般成人参考（肾功能异常请遵医嘱）');
 
   await page.getByRole('tab', { name: '今天', exact: true }).click();
   await notice.click();
