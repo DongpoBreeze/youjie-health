@@ -1,8 +1,22 @@
 # Android phone test build
 
-Updated: 2026-12-30. This file identifies built APKs and their observed device scope. Current-source features and other verification records are indexed in [the documentation guide](README.md).
+Updated: 2026-12-31. This file identifies built APKs and their observed device scope. Current-source features and other verification records are indexed in [the documentation guide](README.md).
 
-## Latest release build (2026-12-30, 0.2.0)
+## Latest release build (2026-12-31, 0.3.0)
+
+This standalone Android Release APK delivers the Route 1 nutrition-honesty & daily UX hardening (meal repeat, 5% calorie tolerance band, unreviewed-portion guard, 7-day rolling weight trend, native tab-bar polish), direct gram-based meal portion reference with local food DB removal from client, mobile-only convergence (removing Web PWA, 7-day demo, and 840px desktop rail), Plan A+ translucent Morning Mist UI redesign (calorie arc gauge, portion ruler, trends coverage, frosted chrome), and the new Today weight-change projection card (1–30 day rolling window with auto 1/2/3-day ramp, estimated 30-day weight in `kg / 斤 / lb`, and streamlined symmetric two-column layout).
+
+- Download: [GitHub Release v0.3.0](https://github.com/DongpoBreeze/youjie-health/releases/tag/v0.3.0) (marked Latest), asset `health-compass-0.3.0-code11-arm64-v8a-x86_64.apk`, 54,346,979 bytes, with `.sha256` sidecar. Local build: [health-compass-arm64-v8a-x86_64-release-20261231-113301.apk](../artifacts/health-compass-arm64-v8a-x86_64-release-20261231-113301.apk).
+- APK SHA-256: `50475f7e460e21ebd2796666c149f85d6beeae59a6e956a91549950accf15041`.
+- Package: `com.healthcompass.app`, versionName `0.3.0`, versionCode `11`, minSdk `24`, targetSdk `36`, ABIs `arm64-v8a` and `x86_64`, label “有节”. Nondebuggable, cleartext traffic disabled (`usesCleartextTraffic=false`), activity/icon background synced to `#F1F7F4`.
+- **Formal independent Release Keystore (upgrade-compatible with v0.2.0)**: Gradle release build succeeded in 1m 47s. APK Signature Scheme v2 verified (`apksigner verify --verbose --print-certs`), signed by the same 4096-bit RSA certificate `CN=Youjie Health, OU=Release, O=DongpoBreeze, C=CN`, certificate SHA-256 `d9d66cba96ea3596fed9114256d98cb2f018ab43d393144ad75c38c382e8836d`. Users on `v0.2.0` can upgrade in place; users on `v0.1.8` or earlier still need to export a ZIP backup, uninstall, install `v0.3.0`, and restore.
+- Embedded Hermes bundle: `3,215,176` bytes across `1,540` APK entries. Static bundle & entry scan passed with zero matches for developer relay domains (`bblabu.ai`), `EXPO_PUBLIC_AI_GATEWAY_URL`, private key headers, developer home paths, or `.env`/keystore/personal files; verified compiled `体重变化推算`, `30 天后估算`, `today-projection-weight`, and `#F1F7F4` tokens in the embedded Hermes bundle.
+- Offline & Web verification prior to packaging: `npm run ios:check` (101 files), `npm run typecheck` (0 errors), `npm test` **561/561**, `npm run test:server` **76/76**, `npm run test:scripts` **153/153**, plus Playwright `tests/weight-projection.spec.ts` **14/14** (mobile & desktop 360/390 light/dark + large-text regression).
+- Build log: [android-release-20261231-113301.log](../artifacts/android-release-20261231-113301.log).
+
+No physical-phone installation, native camera/video capture, on-device upgrade/backup migration test, real external AI request, or iOS native build was performed for this package. Those remain real-device acceptance items.
+
+## Previous release build (2026-12-30, 0.2.0)
 
 This standalone Android Release APK combines Phase 1/2 features (per-exercise training progression, reworked trends, weight records, precise AI summary staleness, module history pages), Wave 1/2 feedback upgrades (host-remembered AI consent, auto-dismiss toast, bodyweight toggle, single AI summary deletion, `kg / 斤 / lb` weight units, quick photo + description background meal estimation, 6 built-in provider presets with zero default relay domain), Wave P0 reliability & storage hardening (edited-field LRU drafts, Web Locks multi-tab safety, timezone-cached `Intl.DateTimeFormat`, Android A/B dual-file atomic snapshot storage `src/storage-native.ts`, emergency raw snapshot recovery export), and Wave P1 Google Health M3 visual refactor (Deep Pine 4-level surfaces, unified 3-state calorie status, default-folded per-100g meal review, 840px desktop/tablet navigation rail & two-column layout, reactive reduced-motion support).
 
