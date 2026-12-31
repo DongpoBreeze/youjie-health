@@ -20,13 +20,19 @@ test('evening and morning nine oclock ticks use their actual locations on the ni
   assert.equal(ticks.at(-1)?.ratio, 1);
 });
 
-test('dragging to evening nine and morning nine updates dates and preserves the other endpoint', () => {
+test('dragging to evening nine and morning nine returns only the moved endpoint', () => {
   const model = buildSleepTimeline('2026-10-20 23:30', '2026-10-21 07:00');
   const first = moveSleepTimeline(model, 'fell', 180);
-  assert.deepEqual(first, { fell: '2026-10-20 21:00', woke: '2026-10-21 07:00' });
-  const second = moveSleepTimeline(buildSleepTimeline(first.fell, first.woke), 'woke', 900);
-  assert.deepEqual(second, { fell: '2026-10-20 21:00', woke: '2026-10-21 09:00' });
-  assert.equal(buildSleepTimeline(second.fell, second.woke).durationMinutes, 720);
+  assert.deepEqual(first, { fell: '2026-10-20 21:00' });
+  const second = moveSleepTimeline(buildSleepTimeline(first.fell, '2026-10-21 07:00'), 'woke', 900);
+  assert.deepEqual(second, { woke: '2026-10-21 09:00' });
+  assert.equal(buildSleepTimeline(first.fell, second.woke).durationMinutes, 720);
+});
+
+test('moving either handle leaves an empty form endpoint unconfirmed', () => {
+  const model = buildSleepTimeline('', '', new Date(2026, 9, 21, 17));
+  assert.deepEqual(moveSleepTimeline(model, 'fell', 180), { fell: '2026-10-20 21:00' });
+  assert.deepEqual(moveSleepTimeline(model, 'woke', 900), { woke: '2026-10-21 09:00' });
 });
 
 test('slider snaps in five-minute steps and clamps before the handles cross', () => {
@@ -35,17 +41,17 @@ test('slider snaps in five-minute steps and clamps before the handles cross', ()
   assert.equal(moveSleepTimeline(model, 'fell', -500).fell, '2026-10-20 18:00');
   assert.equal(moveSleepTimeline(model, 'woke', 9999).woke, '2026-10-21 12:00');
   const lateStart = moveSleepTimeline(model, 'fell', 9999);
-  assert.equal(buildSleepTimeline(lateStart.fell, lateStart.woke).durationMinutes, 1);
+  assert.equal(buildSleepTimeline(lateStart.fell, '2026-10-21 07:00').durationMinutes, 1);
   const earlyEnd = moveSleepTimeline(model, 'woke', -9999);
-  assert.equal(buildSleepTimeline(earlyEnd.fell, earlyEnd.woke).durationMinutes, 1);
+  assert.equal(buildSleepTimeline('2026-10-20 23:30', earlyEnd.woke).durationMinutes, 1);
   assert.throws(() => moveSleepTimeline(model, 'fell', NaN));
 });
 
 test('picker or typed minute-precise times remain exact until that endpoint is moved', () => {
   const model = buildSleepTimeline('2026-10-20 23:17', '2026-10-21 07:42');
   assert.equal(model.durationMinutes, 505);
-  assert.equal(moveSleepTimeline(model, 'fell', 300).woke, '2026-10-21 07:42');
-  assert.equal(moveSleepTimeline(model, 'woke', 900).fell, '2026-10-20 23:17');
+  assert.deepEqual(moveSleepTimeline(model, 'fell', 300), { fell: '2026-10-20 23:00' });
+  assert.deepEqual(moveSleepTimeline(model, 'woke', 900), { woke: '2026-10-21 09:00' });
 });
 
 test('partial inputs retain their selected date across month and year boundaries', () => {
@@ -61,7 +67,7 @@ test('daytime sleep expands the visible axis without clipping the original times
   assert.equal(model.durationMinutes, 185);
   assert.equal(sleepLocalTimeLabel(model.axisStart), '2026-10-21 12:00');
   assert.equal(sleepLocalTimeLabel(model.axisEnd), '2026-10-21 18:00');
-  assert.equal(moveSleepTimeline(model, 'fell', 60).woke, '2026-10-21 16:20');
+  assert.deepEqual(moveSleepTimeline(model, 'fell', 60), { fell: '2026-10-21 13:00' });
 });
 
 test('invalid dates and reversed or excessive sleep durations do not become confirmed data', () => {

@@ -11,7 +11,7 @@ import JSZip from 'jszip';
 import YAML from 'yaml';
 import { minimatch } from 'minimatch';
 import { emptyData } from '../src/types.ts';
-import { canonicalSourcePath, copySafeSource, createSourceArchive, expectedEasIgnore, inspectSource, IOS_SOURCE_FILES, iosBuildEnvironment, isAllowedSourcePath, listRegularFiles } from './ios-source-policy.mjs';
+import { assertIosConfiguration, canonicalSourcePath, copySafeSource, createSourceArchive, expectedEasIgnore, inspectSource, IOS_SOURCE_FILES, iosBuildEnvironment, isAllowedSourcePath, listRegularFiles } from './ios-source-policy.mjs';
 import { applyExpoSwift62Backport, assertUnsignedAppMetadata, auditUnsignedIpa, EXPO_SWIFT62_BACKPORT, readIosSwiftRequirements, swiftToolsMinimum, unsignedXcodeArguments, validateUnsignedToolchain } from './ios-unsigned.mjs';
 import { sha256 } from './ios-source-policy.mjs';
 
@@ -178,6 +178,16 @@ test('private runtime configuration and prefilled body measurements fail closed'
 test('the real worktree satisfies the iOS source allowlist and import graph', async () => {
   const report = await inspectSource(root);
   assert.deepEqual(report.entries.map((entry) => entry.path), IOS_SOURCE_FILES);
+});
+
+test('app package and Android build versions remain valid and synchronized', async () => {
+  const [app, eas, packageJson] = await Promise.all(['app.json', 'eas.json', 'package.json'].map(async (file) =>
+    JSON.parse(await fs.readFile(path.join(root, file), 'utf8'))));
+  assert.doesNotThrow(() => assertIosConfiguration(app, eas, packageJson));
+  assert.throws(() => assertIosConfiguration(app, eas, { ...packageJson, version: '0.0.0' }), /package.json version/);
+  for (const versionCode of [0, -1, 1.5, '11']) {
+    assert.throws(() => assertIosConfiguration({ expo: { ...app.expo, android: { ...app.expo.android, versionCode } } }, eas, packageJson), /positive integer/);
+  }
 });
 
 test('the import graph lists unregistered direct and transitive client dependencies', async (t) => {

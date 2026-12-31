@@ -5,6 +5,10 @@ const lightBrand = {
   onPrimary: "#FFFFFF",
   primaryContainer: "#CFEADF",
   onPrimaryContainer: "#0F4336",
+  navSelection: "#C1E5D7",
+  navSelectionBorder: "rgba(31, 107, 88, 0.24)",
+  navSurface: "#FFFFFF",
+  navBorder: "#C6D8D0",
 };
 
 const darkBrand = {
@@ -12,6 +16,10 @@ const darkBrand = {
   onPrimary: "#08251C",
   primaryContainer: "#1D4236",
   onPrimaryContainer: "#CFF3E6",
+  navSelection: "#214D3F",
+  navSelectionBorder: "rgba(143, 220, 197, 0.28)",
+  navSurface: "#18231F",
+  navBorder: "#344840",
 };
 
 export const lightColor = {

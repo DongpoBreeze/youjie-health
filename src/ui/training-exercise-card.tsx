@@ -1,11 +1,42 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Card, Choice, useBaseStyles } from "./components";
+import { Card, useBaseStyles } from "./components";
 import { animateLayout } from "./motion";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
 import { MAX_SETS, type BlockPlan, type BlockState, type SetState, type previewTrainingExercise } from "./training-form-state";
+
+export function TrainingChoice<T extends string>({ label, value, choices, onChange }: {
+  label: string;
+  value: T;
+  choices: Array<[T, string]>;
+  onChange: (value: T) => void;
+}) {
+  const base = useBaseStyles();
+  const st = useThemedStyles(createStyles);
+  return (
+    <View style={st.choice}>
+      <Text style={base.fieldLabel}>{label}</Text>
+      <View style={st.choiceOptions}>
+        {choices.map(([key, text]) => {
+          const selected = value === key;
+          return (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              key={key}
+              onPress={() => onChange(key)}
+              style={({ pressed }) => [st.choiceOption, selected && st.choiceOptionSelected, pressed && base.pressed]}
+            >
+              <Text style={[st.choiceOptionText, selected && st.choiceOptionTextSelected]} numberOfLines={1}>{text}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
 
 export function TrainingExerciseCard({
   block, number, preview, exerciseNames, picking, detail, locked, onRemove,
@@ -105,7 +136,7 @@ export function TrainingExerciseCard({
         </View>
       )}
       <View style={st.quickRow}>
-        <View style={st.quickCell}>
+        <View style={[st.quickCell, st.quickCellSets]}>
           <View style={st.quickLabelRow}><Text style={st.quickLabel}>组数</Text></View>
           <View style={st.stepper}>
             <Pressable
@@ -131,7 +162,6 @@ export function TrainingExerciseCard({
             </Pressable>
           </View>
         </View>
-        <Text style={st.quickTimes}>×</Text>
         <View style={st.quickCell}>
           <View style={st.quickLabelRow}><Text style={st.quickLabel}>每组次数</Text></View>
           <TextInput
@@ -145,7 +175,6 @@ export function TrainingExerciseCard({
             keyboardType="numeric"
           />
         </View>
-        <Text style={st.quickTimes}>×</Text>
         <View style={st.quickCell}>
           <View style={st.quickLabelRow}>
             <Text style={st.quickLabel}>重量</Text>
@@ -298,9 +327,8 @@ export function TrainingExerciseCard({
               keyboardAppearance={scheme}
               keyboardType="numeric"
             />
-            <Choice
+            <TrainingChoice
               label="重量口径"
-              tone="training"
               value={preview.plan.weightBasis || "total"}
               choices={[["total", "总重"], ["per-hand", "单手"], ["bodyweight", "自重"]]}
               onChange={(value) => onChangePlan({ weightBasis: value })}
@@ -322,6 +350,18 @@ const createStyles = ({ color, type }: ThemeTokens) => {
   };
   return StyleSheet.create({
     off: { opacity: 0.35 },
+    choice: { marginBottom: space.lg },
+    choiceOptions: {
+      flexDirection: "row", flexWrap: "wrap", gap: space.xs,
+      padding: 4, borderRadius: radius.input, backgroundColor: color.sunken,
+    },
+    choiceOption: {
+      flexGrow: 1, flexBasis: 44, minWidth: 44, minHeight: 44, paddingHorizontal: space.sm,
+      borderRadius: radius.input - 3, alignItems: "center", justifyContent: "center",
+    },
+    choiceOptionSelected: { backgroundColor: color.training },
+    choiceOptionText: { ...type.small, color: color.inkSoft, textAlign: "center" },
+    choiceOptionTextSelected: { color: color.onTraining, fontWeight: "700" },
     block: { padding: space.md },
     blockHead: { flexDirection: "row", alignItems: "center", gap: 8 },
     blockIndex: {
@@ -329,28 +369,28 @@ const createStyles = ({ color, type }: ThemeTokens) => {
       backgroundColor: color.trainingTint, color: color.trainingText,
       textAlign: "center", lineHeight: 24, fontWeight: "700", overflow: "hidden",
     },
-    blockName: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, minHeight: 36 },
+    blockName: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44 },
     blockNameText: { ...type.heading, flexShrink: 1 },
     blockNameEmpty: { color: color.inkFaint, fontWeight: "700" },
     blockSummary: { ...type.small, ...type.numeric, fontWeight: "700" },
-    blockRemove: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: color.sunken },
+    blockRemove: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: color.sunken },
     picker: { marginTop: space.sm, gap: space.sm },
     chips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
     chip: {
-      maxWidth: "100%", minHeight: 34, justifyContent: "center", paddingHorizontal: 12,
+      maxWidth: "100%", minWidth: 44, minHeight: 44, justifyContent: "center", paddingHorizontal: 12,
       borderRadius: radius.pill, backgroundColor: color.sunken,
     },
     chipOn: { backgroundColor: color.training },
     chipText: { ...type.label, color: color.inkSoft },
     chipTextOn: { color: color.onTraining, fontWeight: "700" },
     customInput: {
-      ...input, ...type.body, minHeight: 42, paddingHorizontal: space.md,
+      ...input, ...type.body, minHeight: 44, paddingHorizontal: space.md,
     },
-    quickRow: { flexDirection: "row", alignItems: "flex-end", gap: 6, marginTop: space.md },
-    quickCell: { flex: 1, minWidth: 0 },
-    quickLabelRow: { height: 18, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4, marginBottom: 5 },
+    quickRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-end", gap: space.sm, marginTop: space.md },
+    quickCell: { flexGrow: 1, flexBasis: 80, minWidth: 80 },
+    quickCellSets: { flexBasis: 112, minWidth: 112 },
+    quickLabelRow: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4, marginBottom: 5 },
     quickLabel: { ...type.small, fontWeight: "700" },
-    quickTimes: { ...type.label, color: color.inkFaint, lineHeight: 46 },
     quickInput: {
       ...input, ...type.title, ...type.numeric, minHeight: 46, minWidth: 0,
       paddingHorizontal: space.xs, textAlign: "center",
@@ -360,10 +400,10 @@ const createStyles = ({ color, type }: ThemeTokens) => {
       minHeight: 46, flexDirection: "row", alignItems: "center", justifyContent: "space-between",
       borderRadius: radius.input, backgroundColor: color.sunken, paddingHorizontal: 2,
     },
-    stepButton: { width: 24, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: color.surface },
+    stepButton: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: color.surface },
     stepValue: { ...type.heading, ...type.numeric },
     unitToggle: {
-      flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: space.xs, paddingVertical: 1,
+      flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 2, minWidth: 44, minHeight: 44, paddingHorizontal: space.xs,
       borderRadius: radius.pill, backgroundColor: color.trainingTint,
     },
     unitToggleText: { ...type.axis, fontWeight: "700", color: color.trainingText },
@@ -371,13 +411,13 @@ const createStyles = ({ color, type }: ThemeTokens) => {
     loadModeRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, marginTop: space.sm },
     loadModeHint: { ...type.small, flex: 1, minWidth: 0 },
     bodyweightToggle: {
-      flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, minHeight: 34,
+      flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, minHeight: 44,
       paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: color.sunken,
     },
     bodyweightToggleOn: { backgroundColor: color.trainingTint },
     bodyweightToggleText: { ...type.small, fontWeight: "700" },
     bodyweightToggleTextOn: { color: color.trainingText },
-    detailToggle: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, marginTop: space.sm },
+    detailToggle: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, marginTop: space.sm },
     detailHint: { ...type.small, ...type.numeric, flex: 1, minWidth: 0 },
     detailTitle: { ...type.label, color: color.inkSoft },
     detailList: { marginTop: 4, gap: 6 },
@@ -389,7 +429,7 @@ const createStyles = ({ color, type }: ThemeTokens) => {
     planRow: { flexDirection: "row", gap: space.sm, marginBottom: 4 },
     planLabel: { ...type.small, fontWeight: "700", marginBottom: space.xs },
     planInput: {
-      ...input, ...type.heading, ...type.numeric, minHeight: 42, minWidth: 0, paddingHorizontal: space.md,
+      ...input, ...type.heading, ...type.numeric, minHeight: 44, minWidth: 0, paddingHorizontal: space.md,
     },
     planError: { ...type.small, color: color.danger },
     setRow: { flexDirection: "row", alignItems: "center", gap: 6 },
@@ -398,15 +438,15 @@ const createStyles = ({ color, type }: ThemeTokens) => {
       textAlign: "center", lineHeight: 24, fontWeight: "700", overflow: "hidden",
     },
     setInput: {
-      ...input, ...type.heading, ...type.numeric, flex: 1, minWidth: 0, minHeight: 42,
+      ...input, ...type.heading, ...type.numeric, flex: 1, minWidth: 0, minHeight: 44,
       paddingHorizontal: space.sm, textAlign: "center",
     },
     setInputBodyweight: { ...type.label, color: color.inkSoft, backgroundColor: color.sunken },
     times: { ...type.body, color: color.inkFaint },
     setUnit: { ...type.axis, width: 20 },
-    removeSet: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
+    removeSet: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
     addSet: {
-      flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, minHeight: 40, marginTop: 2,
+      flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, minHeight: 44, marginTop: 2,
       borderRadius: radius.input, backgroundColor: color.trainingTint,
     },
     addSetText: { ...type.label, color: color.trainingText },

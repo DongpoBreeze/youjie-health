@@ -17,9 +17,11 @@ test('Today is a single column above four horizontal bottom tabs on both viewpor
   await expect(navigation).toHaveAttribute('aria-orientation', 'horizontal');
   await expect(navigation.getByRole('tab')).toHaveCount(tabNames.length);
   await expect(navigation.getByRole('tab', { name: '今天' })).toHaveAttribute('aria-selected', 'true');
+  for (const tab of ['today', 'trends', 'me', 'settings']) await expect(page.getByTestId(`tab-${tab}`)).toBeVisible();
 
-  const meal = page.getByRole('button', { name: '记饮食', exact: true });
+  const meal = page.getByTestId('today-add-meal');
   await expect(page.getByText('记饮食', { exact: true })).toHaveCount(1);
+  await expect(page.getByTestId('today-projection-status')).toBeInViewport();
   const trainingHistory = page.getByTestId('today-kpi-training');
   const sleepHistory = page.getByTestId('today-kpi-sleep');
   const trainingCard = trainingHistory.locator('..');
@@ -35,18 +37,17 @@ test('Today is a single column above four horizontal bottom tabs on both viewpor
     await expect(navigation).toBeInViewport({ ratio: 1 });
     await expect(meal).toBeInViewport({ ratio: 1 });
     await expect(page.getByTestId('app-bottom-fade')).toBeInViewport();
-    const [navBox, mealBox, nutrition, training, sleep, weight, details] = await Promise.all([
+    const [navBox, mealBox, nutrition, training, sleep, weight] = await Promise.all([
       navigation, meal, page.getByTestId('today-nutrition'), trainingCard, sleepCard,
-      page.getByTestId('today-weight-shortcut').locator('..'), page.getByTestId('today-training-sleep-detail'),
+      page.getByTestId('today-weight-shortcut').locator('..'),
     ].map(async (locator) => (await locator.boundingBox())!));
-    const rowRight = mealBox.x + mealBox.width;
-    expect(rowRight - navBox.x).toBeCloseTo(Math.min(viewport.width - 28, 420), 0);
-    expect((navBox.x + rowRight) / 2).toBeCloseTo(viewport.width / 2, 0);
-    expect(mealBox.x - (navBox.x + navBox.width)).toBeCloseTo(10, 0);
-    expect(mealBox.y).toBeCloseTo(navBox.y, 0);
-    expect(navBox.height).toBeCloseTo(60, 0);
-    expect(mealBox.height).toBeCloseTo(60, 0);
-    expect(mealBox.width).toBeCloseTo(60, 0);
+    expect(navBox.width).toBeCloseTo(Math.min(viewport.width - 28, 420), 0);
+    expect(navBox.x + navBox.width / 2).toBeCloseTo(viewport.width / 2, 0);
+    expect(navBox.height).toBeCloseTo(62, 0);
+    expect(mealBox.height).toBeGreaterThanOrEqual(46);
+    expect(mealBox.x).toBeGreaterThanOrEqual(nutrition.x);
+    expect(mealBox.x + mealBox.width).toBeLessThanOrEqual(nutrition.x + nutrition.width);
+    expect(mealBox.y).toBeGreaterThan(nutrition.y);
     expect(viewport.height - (navBox.y + navBox.height)).toBeCloseTo(16, 0);
 
     const tabBoxes = await Promise.all(tabNames.map(async (name) => {
@@ -73,11 +74,30 @@ test('Today is a single column above four horizontal bottom tabs on both viewpor
     expect(weight.x).toBeCloseTo(nutrition.x, 0);
     expect(weight.width).toBeCloseTo(nutrition.width, 0);
     expect(weight.y).toBeGreaterThan(sleep.y + sleep.height);
-    expect(details.x).toBeCloseTo(nutrition.x, 0);
-    expect(details.width).toBeCloseTo(nutrition.width, 0);
-    expect(details.y).toBeGreaterThan(weight.y + weight.height);
+    await expect(page.getByTestId('today-training-detail')).toBeVisible();
+    await expect(page.getByTestId('today-sleep-detail')).toBeVisible();
+    await expect(page.getByTestId('today-training-sleep-detail')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
   }
+});
+
+test('reselecting the active root tab scrolls Today back to the top', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  const screen = page.getByTestId('today-screen');
+  await screen.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await expect.poll(() => screen.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await page.getByTestId('tab-today').click();
+  await expect.poll(() => screen.evaluate((element) => element.scrollTop)).toBe(0);
+});
+
+test('reselecting the active tab closes its module history sub-page', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await page.getByTestId('today-kpi-training').click();
+  await expect(page.getByTestId('history-training-hero')).toBeVisible();
+  await page.getByTestId('tab-today').click();
+  await expect(page.getByTestId('today-screen')).toBeVisible();
 });
 
 test('The bottom fade starts inside the navigation and leaves trend charts clear', async ({ page }) => {
@@ -134,7 +154,7 @@ test('Unconfigured summary and meal AI prompts open AI settings directly', async
   await settings.getByRole('button', { name: '关闭', exact: true }).click();
   await expect(settings).toHaveCount(0);
 
-  await page.getByText('记饮食', { exact: true }).click();
+  await page.getByTestId('today-add-meal').click();
   await settings.getByLabel('食物名称', { exact: true }).fill('手动记录的午餐');
   await settings.getByRole('button', { name: '保存', exact: true }).click();
   await expect(settings).toHaveCount(0);
@@ -150,7 +170,7 @@ test('Unconfigured summary and meal AI prompts open AI settings directly', async
   await expect(settings).toHaveCount(0);
 
   await page.getByRole('tab', { name: '今天', exact: true }).click();
-  await page.getByText('记饮食', { exact: true }).click();
+  await page.getByTestId('today-add-meal').click();
   const chooser = page.waitForEvent('filechooser');
   await settings.getByText('选择照片', { exact: true }).click();
   await (await chooser).setFiles({ name: 'meal.png', mimeType: 'image/png', buffer: portionPng });

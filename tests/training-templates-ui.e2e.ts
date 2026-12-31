@@ -76,6 +76,12 @@ test('a whole workout with several exercises saves as one reusable template with
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
   const data = await storedData(page);
+  await page.getByRole('tab', { name: '我的', exact: true }).click();
+  const templatesPanel = page.getByTestId('me-templates');
+  const templateName = templatesPanel.getByLabel('训练模板名称', { exact: true });
+  await expect(templateName).toHaveValue('拉日');
+  await expect(templatesPanel).toContainText('单臂划船、引体向上');
+  await expect(templatesPanel).toContainText('若恢复包含旧模板的备份文件，已删除模板可能随备份重新合并');
   expect(data.workoutTemplates).toMatchObject([{ name: '拉日', exercises: [
     { name: '单臂划船', setCount: 2, weightUnit: 'kg', weightBasis: 'total' },
     { name: '引体向上', setCount: 3, weightUnit: 'kg', weightBasis: 'total' },
@@ -94,5 +100,17 @@ test('a whole workout with several exercises saves as one reusable template with
   const archive = await createBackupArchive(data, []);
   const restored = await parseBackupArchive(archive);
   expect(restored.data.workoutTemplates).toEqual(data.workoutTemplates);
+
+  await templateName.fill('力量日');
+  await templatesPanel.getByRole('button', { name: '保存模板名称：拉日', exact: true }).click();
+  await expect(page.getByTestId('app-toast')).toContainText('训练模板名称已更新');
+  await expect(templateName).toHaveValue('力量日');
+  expect((await storedData(page)).workoutTemplates?.map((template) => template.name)).toEqual(['力量日']);
+
+  page.once('dialog', (dialog) => { void dialog.accept(); });
+  await templatesPanel.getByRole('button', { name: '删除训练模板：力量日', exact: true }).click();
+  await expect(page.getByTestId('app-toast')).toContainText('训练模板已删除');
+  await expect(templatesPanel.getByText('还没有整套训练模板。', { exact: true })).toBeVisible();
+  expect((await storedData(page)).workoutTemplates).toEqual([]);
   expect(errors).toEqual([]);
 });

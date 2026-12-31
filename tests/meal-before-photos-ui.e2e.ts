@@ -90,11 +90,15 @@ test('餐前照片可追加多选并一起识别，删除首图后保存重开�
   await page.getByText('记饮食', { exact: true }).click();
   await page.getByLabel('食物名称', { exact: true }).fill('多角度午餐');
   await pick(page, '选择照片', [input[0]]);
+  await expect(page.getByTestId('meal-before-photo-count')).toHaveText('餐前照片 1/4');
+  await expect(page.getByTestId('meal-analyze-now')).toBeVisible();
+  await expect(page.getByRole('button', { name: '重新识别照片', exact: true })).toHaveCount(0);
   await page.getByTestId('meal-analyze-now').click();
   await confirmReview(page);
   await expect(page.getByRole('button', { name: '添加餐后照片', exact: true })).toHaveCount(0);
   await pick(page, '添加餐前照片', input.slice(1));
   await expect(page.getByRole('button', { name: /^移除餐前照片/ })).toHaveCount(3);
+  await expect(page.getByTestId('meal-before-photo-count')).toHaveText('餐前照片 3/4');
   await page.getByTestId('meal-analyze-now').click();
   await expect(page.getByTestId('ai-meal-review')).toBeVisible();
   await expect(page.getByTestId('review-dish-1')).toBeVisible();
@@ -107,6 +111,7 @@ test('餐前照片可追加多选并一起识别，删除首图后保存重开�
   expect(provider.responses()[1].body?.input[0].content.filter((part: { type: string }) => part.type === 'input_image')).toHaveLength(3);
   await page.getByRole('button', { name: '移除餐前照片 1', exact: true }).click();
   await expect(page.getByRole('button', { name: /^移除餐前照片/ })).toHaveCount(2);
+  await expect(page.getByTestId('meal-before-photo-count')).toHaveText('餐前照片 2/4');
   await expect(page.getByTestId('meal-confirmation-summary')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath('append-before-photos.png'), fullPage: true });
@@ -194,7 +199,8 @@ test('追加和删除会取消旧分析，迟到响应不打开确认页或覆�
   await expect(page.getByTestId('ai-meal-review')).toHaveCount(0);
   await expect(page.getByLabel('食物名称', { exact: true })).toHaveValue('保留手填餐名');
   await expect(page.getByRole('button', { name: '移除餐前照片', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '重新识别照片', exact: true }).click();
+  await expect(page.getByTestId('meal-before-photo-count')).toHaveText('餐前照片 1/4');
+  await page.getByTestId('meal-analyze-now').click();
   await confirmReview(page);
   expect(provider.responses()).toHaveLength(3);
   expect(provider.responses()[2].record?.data.photoRoles).toEqual(['before']);

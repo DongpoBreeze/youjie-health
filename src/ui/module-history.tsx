@@ -79,6 +79,7 @@ export function ModuleHistory({ data, contentStyle, initialKind, backLabel, onBa
   const [kind, setKind] = useState<Kind>(initialKind);
   const [range, setRange] = useState<HistoryRange>(7);
   const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [onlyIncomplete, setOnlyIncomplete] = useState(false);
   const [trainingFilter, setTrainingFilter] = useState<TrainingHistoryFilter>('all');
   const [selectedAction, setSelectedAction] = useState<string | null>(null);
@@ -145,6 +146,13 @@ export function ModuleHistory({ data, contentStyle, initialKind, backLabel, onBa
     setTrainingFilter(next); setLimit(HISTORY_PAGE_SIZE);
     if (next === 'cardio') setSelectedAction(null);
   };
+  const toggleSearch = () => {
+    if (searchOpen) {
+      setSearchOpen(false);
+      setQuery('');
+      setLimit(HISTORY_PAGE_SIZE);
+    } else setSearchOpen(true);
+  };
 
   return <ScrollView
     ref={scroll} testID={moduleHistoryTestIds.root} style={st.root}
@@ -188,8 +196,14 @@ export function ModuleHistory({ data, contentStyle, initialKind, backLabel, onBa
 
       <Reveal index={3}>
         <View style={st.listTools}>
-          <SectionHeader title={`${rangeLabel(range)}的${tone.name}记录`} subtitle="下方筛选仅影响记录列表" />
-          <View style={st.searchRow}>
+          <SectionHeader title={`${rangeLabel(range)}的${tone.name}记录`} subtitle="下方筛选仅影响记录列表"
+            trailing={<PressScale testID="history-search-toggle" accessibilityRole="button"
+              accessibilityLabel={searchOpen ? '收起搜索' : '搜索'}
+              accessibilityState={{ expanded: searchOpen }} aria-expanded={searchOpen}
+              onPress={toggleSearch} style={st.searchToggle}>
+              <Ionicons name="search-outline" size={19} color={color.inkSoft} />
+            </PressScale>} />
+          {searchOpen && <View style={st.searchRow}>
             <Ionicons name="search-outline" size={17} color={color.inkSoft} />
             <TextInput testID={moduleHistoryTestIds.search} accessibilityLabel={copy.search} placeholder={copy.search}
               placeholderTextColor={color.inkSoft} selectionColor={color.selection} value={query} autoCorrect={false} autoCapitalize="none" returnKeyType="search"
@@ -198,7 +212,7 @@ export function ModuleHistory({ data, contentStyle, initialKind, backLabel, onBa
               onPress={() => { setQuery(''); setLimit(HISTORY_PAGE_SIZE); }} style={st.clearSearch}>
               <Ionicons name="close-circle" size={17} color={color.inkFaint} />
             </PressScale>}
-          </View>
+          </View>}
           {kind === 'meal' && <PressScale testID={moduleHistoryTestIds.incomplete} accessibilityRole="checkbox"
             accessibilityLabel={`只看待补量或营养不完整，${nutritionStats.incompleteMeals}餐`} accessibilityState={{ checked: onlyIncomplete }} aria-checked={onlyIncomplete}
             onPress={() => { setOnlyIncomplete((value) => !value); setLimit(HISTORY_PAGE_SIZE); }}
@@ -311,6 +325,7 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   rangeControl: { gap: 6, maxWidth: 350 },
   rangeCaption: { ...type.small },
   listTools: { gap: 12, marginTop: 6 },
+  searchToggle: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.input, borderWidth: 1, borderColor: color.line, backgroundColor: color.softSurface },
   searchRow: { borderRadius: radius.input, borderWidth: 1, borderColor: color.inputBorder, backgroundColor: color.glassSurface, paddingLeft: space.md, flexDirection: 'row', alignItems: 'center', minHeight: 46, gap: space.sm },
   searchInput: { ...type.body, minHeight: 44, flex: 1, minWidth: 0, paddingVertical: 10, paddingRight: 12 },
   clearSearch: { width: 40, height: 44, justifyContent: 'center', alignItems: 'center' },

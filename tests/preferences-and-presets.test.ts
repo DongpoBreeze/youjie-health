@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
   formatWeight, formatWeightDelta, formatWeightNumber, formatWeightRange, isWeightDisplayUnit,
@@ -13,6 +14,18 @@ import {
 import {
   AI_PROVIDER_PRESETS, DEFAULT_AI_URL_PLACEHOLDER, matchAiProviderPreset,
 } from '../src/ai-presets';
+
+test('last backup export time is a separate preference and malformed timestamps safely return null', async () => {
+  const source = await readFile(new URL('../src/ui/preferences-provider.tsx', import.meta.url), 'utf8');
+  assert.match(source, /LAST_EXPORTED_AT_KEY\s*=\s*"@health-compass\/last-exported-at-v1"/);
+  assert.match(source, /export function parseLastExportedAt\(value: string \| null\): string \| null/);
+  assert.match(source, /Number\.isFinite\(Date\.parse\(value\)\)/);
+  assert.match(source, /day <= daysInMonth\[month - 1\]/);
+  assert.match(source, /if \(parseLastExportedAt\(at\) === null\)/);
+  assert.match(source, /readStored\(LAST_EXPORTED_AT_KEY\)/);
+  assert.match(source, /setLastExportedAt: \(at: string\) => Promise<"saved" \| "session-only">/);
+  assert.doesNotMatch(source, /LAST_EXPORTED_AT_KEY[^\n]*(?:backup|AppData)/i);
+});
 
 test('weight-unit preference validates versioned values and safely falls back to kilograms', () => {
   assert.equal(WEIGHT_UNIT_KEY, '@health-compass/weight-unit-v1');

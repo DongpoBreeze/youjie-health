@@ -13,6 +13,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -37,12 +38,12 @@ import { formatWeight } from "./src/weight-unit";
 import { useAppData } from "./src/ui/useAppData";
 import { aiServiceHost, useAiSettings } from "./src/ui/useAiSettings";
 import { useBackgroundMeals } from "./src/ui/useBackgroundMeals";
-import { upsertMeal, upsertProfileWithWeight, upsertSleep, upsertTraining, upsertWeight, upsertWorkoutTemplate } from "./src/record-updates";
+import { deleteWorkoutTemplate, renameWorkoutTemplate, upsertMeal, upsertProfileWithWeight, upsertSleep, upsertTraining, upsertWeight, upsertWorkoutTemplate } from "./src/record-updates";
 import { analyzeMeal, analyzeSummary, getAiSettingsVersion, isAiConfigured } from "./src/ai";
 import { type AiSettings } from "./src/ai-provider";
 import { appendNutritionCorrection } from "./src/nutrition-correction";
 import type { FormSession } from "./src/ui/useFormDraft";
-import type { Kind, MealDraft, ModalKind, PhotoAnalysisResult, SleepDraft, Tab, TrainingDraft, WeightDraft } from "./src/ui/app-types";
+import type { Kind, MealDraft, ModalKind, PhotoAnalysisResult, RecordsFilter, SleepDraft, Tab, TrainingDraft, WeightDraft } from "./src/ui/app-types";
 import { confirmAction, errorText, notify, sleepHours, today } from "./src/ui/format";
 import { space, type ThemeTokens } from "./src/ui/theme";
 import { ThemeProvider, useTheme, useThemedStyles } from "./src/ui/theme-provider";
@@ -89,7 +90,7 @@ type ToastState = {
 
 function AppShell() {
   const { type, color, scheme, error: appearanceError } = useTheme();
-  const { weightUnit, aiConsent, needsConsentForHost, rememberConsentHost, clearConsentHosts } = usePreferences();
+  const { weightUnit, aiConsent, needsConsentForHost, rememberConsentHost, clearConsentHosts, setLastExportedAt } = usePreferences();
   const styles = useThemedStyles(createStyles);
   const base = useBaseStyles();
   const { width } = useWindowDimensions();
@@ -104,13 +105,31 @@ function AppShell() {
   } = useAppData(setError);
   const [tab, setTabState] = useState<Tab>("today");
   const [trendsDays, setTrendsDays] = useState<7 | 30>(7);
+  const [recordsFilter, setRecordsFilter] = useState<RecordsFilter>("all");
+  const todayScrollRef = useRef<ScrollView>(null);
+  const trendsScrollRef = useRef<ScrollView>(null);
+  const meScrollRef = useRef<ScrollView>(null);
+  const settingsScrollRef = useRef<ScrollView>(null);
   // Archive and module history occupy the same stack slot, keeping the originating tab selected.
   const [subPage, setSubPage] = useState<"records" | Kind | null>(null);
   const setTab = useCallback((next: Tab) => {
     setSubPage(null);
     setTabState(next);
   }, []);
-  const openRecords = useCallback(() => setSubPage("records"), []);
+  const openRecords = useCallback((filter: RecordsFilter = "all") => {
+    setRecordsFilter(filter);
+    setSubPage("records");
+  }, []);
+  const reselectTab = useCallback((selected: Tab) => {
+    if (subPage) {
+      setSubPage(null);
+      return;
+    }
+    const scrollRef = selected === "today" ? todayScrollRef
+      : selected === "trends" ? trendsScrollRef
+        : selected === "me" ? meScrollRef : settingsScrollRef;
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  }, [subPage]);
   const openModuleHistory = useCallback((kind: Kind) => setSubPage(kind), []);
   const closeSubPage = useCallback(() => setSubPage(null), []);
   useEffect(() => {
@@ -390,6 +409,14 @@ function AppShell() {
       return upsertWorkoutTemplate(current, template);
     }, false);
   };
+  const renameTemplate = async (id: string, name: string) => {
+    await commit((current) => renameWorkoutTemplate(current, id, name));
+    showToast("训练模板名称已更新", { tone: "success" });
+  };
+  const deleteTemplate = async (id: string) => {
+    await commit((current) => deleteWorkoutTemplate(current, id));
+    showToast("训练模板已删除", { tone: "success" });
+  };
   const saveSleep = async (
     draft: SleepDraft,
     session: FormSession,
@@ -644,7 +671,8 @@ function AppShell() {
   const performExport = async () => {
     try {
       await exportBackup(dataRef.current);
-      notify("导出完成", "备份文件已准备好，请妥善保管。");
+      await setLastExportedAt(new Date().toISOString());
+      notify("导出完成", "已生成导出文件，请确认保存位置。");
     } catch (e) {
       setError(`导出失败：${errorText(e)}`);
     }
@@ -792,6 +820,7 @@ function AppShell() {
           backgroundMeals={bgMealJobs}
           onBack={closeSubPage}
           backLabel={tabLabel(tab)}
+          initialFilter={recordsFilter}
         />
       ) : subPage ? (
         <ModuleHistory
@@ -814,6 +843,7 @@ function AppShell() {
         <Today
           data={data}
           contentStyle={contentStyle}
+          scrollRef={todayScrollRef}
           onOpen={open}
           onEdit={open}
           onAi={askSummary}
@@ -829,21 +859,26 @@ function AppShell() {
         />
       )}
       {tab === "trends" && <Trends data={data} contentStyle={contentStyle} onOpenWeight={openWeight}
-        days={trendsDays} onDaysChange={setTrendsDays} />}
+        days={trendsDays} onDaysChange={setTrendsDays} scrollRef={trendsScrollRef} />}
       {tab === "me" && (
         <Me
           data={data}
           contentStyle={contentStyle}
+          scrollRef={meScrollRef}
           onProfile={() => open("profile")}
-          onRecords={openRecords}
+          onRecords={() => openRecords("all")}
           onModuleHistory={openModuleHistory}
           onOpenWeight={openWeight}
+          onOpenWeightHistory={() => openRecords("weight")}
+          onRenameTemplate={renameTemplate}
+          onDeleteTemplate={deleteTemplate}
         />
       )}
       {tab === "settings" && (
         <Settings
           data={data}
           contentStyle={contentStyle}
+          scrollRef={settingsScrollRef}
           onAiSettings={() => {
             if (!ai.ready) return;
             if (ai.error) ai.retry();
@@ -869,7 +904,7 @@ function AppShell() {
           <View style={{ height: 12, backgroundColor: color.paper, opacity: 0.78 }} />
           <View style={{ flex: 1, backgroundColor: color.paper, opacity: 1 }} />
         </View>}
-      <TabBar tab={tab} bottom={16 + insets.bottom} onChange={setTab} onAddMeal={!subPage ? () => open("meal") : undefined} />
+      <TabBar tab={tab} bottom={16 + insets.bottom} onChange={setTab} onReselect={reselectTab} />
       {toast && (
         <Toast
           key={toast.id}
@@ -952,6 +987,7 @@ function AppShell() {
                 : undefined
             }
             draftKey={editId ? `sleep-${editId}` : "sleep-new"}
+            history={data.sleeps}
             onClose={() => close(formSession)}
             onSave={(draft) => saveSleep(draft, formSession, editId)}
           />

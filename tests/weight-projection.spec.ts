@@ -241,15 +241,28 @@ test('推算卡提供可达的资料入口并应用分龄保护', async ({ page 
   await form.getByRole('button', { name: '保存', exact: true }).click();
   await recordedRates(page, '−0.8 kg', '每周约 −0.18 kg');
   await expect(page.getByTestId('today-projection')).toContainText('年龄未填，按一般成人粗估');
-  for (const [ageYears, label] of [[17, /未成年阶段/], [65, /65 岁及以上/]] as const) {
+  for (const ageYears of [17, 65]) {
     await page.getByRole('button', { name: '打开我的资料' }).click();
     const target = form.getByLabel('每日热量目标（kcal，可选）', { exact: true });
     await expect(target).toHaveValue('2500');
     await form.getByLabel('年龄（岁，可选）', { exact: true }).fill(String(ageYears));
     await form.getByRole('button', { name: '保存', exact: true }).click();
-    await unavailable(page, label);
+    await expect(page.getByTestId('today-projection')).toHaveCount(0);
     await expect(action).toHaveCount(0);
   }
+});
+
+test('窗口内仍有有效日期时，推算卡保留旧日待核对入口', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(dayThree));
+  await page.goto('/');
+  await restore(page, [
+    suggestedMeal('older-unreviewed', at(1, '19:00:00'), '旧日待核对餐'),
+    recordedMeal('checked-day', at(2, '12:00:00'), 1900),
+  ]);
+  await expect(projection(page, 'sample')).toHaveText('截至昨日 · 计入 1/3 天');
+  await expect(projection(page, 'review-action')).toBeVisible();
+  await expect(projection(page, 'review-action')).toHaveAccessibleName('去核对克数');
+  await expect(page.getByTestId('today-suggested-notice')).toHaveCount(0);
 });
 
 test('快捷档、自定义校验、取消、重载与恢复自动保持健康 JSON 一致', async ({ page }) => {

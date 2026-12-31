@@ -10,6 +10,24 @@ import {
   AUTO_PROJECTION_WINDOW, parseProjectionWindow, PROJECTION_WINDOW_KEY, serializeProjectionWindow, type ProjectionWindow,
 } from "../weight-projection";
 
+export const LAST_EXPORTED_AT_KEY = "@health-compass/last-exported-at-v1";
+
+export function parseLastExportedAt(value: string | null): string | null {
+  const match = value && /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!match || !Number.isFinite(Date.parse(value))) return null;
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  const day = Number(dayText);
+  const hour = Number(hourText);
+  const minute = Number(minuteText);
+  const second = Number(secondText);
+  return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth[month - 1]
+    && hour <= 23 && minute <= 59 && second <= 59 ? value : null;
+}
+
 type PreferencesContextValue = {
   weightUnit: WeightDisplayUnit;
   setWeightUnit: (unit: WeightDisplayUnit) => Promise<void>;
@@ -22,6 +40,9 @@ type PreferencesContextValue = {
   rememberConsentHost: (host: string) => Promise<void>;
   clearConsentHosts: () => Promise<void>;
   setAskConsentEveryTime: (askEveryTime: boolean) => Promise<void>;
+  lastExportedAt: string | null;
+  lastExportedAtSaveFailed: boolean;
+  setLastExportedAt: (at: string) => Promise<"saved" | "session-only">;
 };
 
 const defaultContext: PreferencesContextValue = {
@@ -36,6 +57,9 @@ const defaultContext: PreferencesContextValue = {
   rememberConsentHost: async () => undefined,
   clearConsentHosts: async () => undefined,
   setAskConsentEveryTime: async () => undefined,
+  lastExportedAt: null,
+  lastExportedAtSaveFailed: false,
+  setLastExportedAt: async () => "session-only",
 };
 
 const PreferencesContext = createContext<PreferencesContextValue>(defaultContext);
@@ -69,22 +93,45 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
   const [projectionWindowSaveFailed, setProjectionWindowSaveFailed] = useState(false);
   const projectionWrite = useRef<Promise<void>>(Promise.resolve());
   const [aiConsent, setAiConsentState] = useState<AiConsentState>(() => parseAiConsent(readWebSync(AI_CONSENT_KEY)));
+  const [lastExportedAt, setLastExportedAtState] = useState<string | null>(() => parseLastExportedAt(readWebSync(LAST_EXPORTED_AT_KEY)));
+  const [lastExportedAtSaveFailed, setLastExportedAtSaveFailed] = useState(false);
   const consentRef = useRef(aiConsent);
+  const lastExportWrite = useRef<Promise<void>>(Promise.resolve());
   consentRef.current = aiConsent;
 
   useEffect(() => {
     if (Platform.OS === "web") return;
     let live = true;
-    void Promise.all([readStored(WEIGHT_UNIT_KEY), readStored(PROJECTION_WINDOW_KEY), readStored(AI_CONSENT_KEY)]).then(([rawUnit, rawWindow, rawConsent]) => {
+    void Promise.all([readStored(WEIGHT_UNIT_KEY), readStored(PROJECTION_WINDOW_KEY), readStored(AI_CONSENT_KEY), readStored(LAST_EXPORTED_AT_KEY)]).then(([rawUnit, rawWindow, rawConsent, rawLastExportedAt]) => {
       if (!live) return;
       setWeightUnitState(parseWeightUnit(rawUnit));
       setProjectionWindowState(parseProjectionWindow(rawWindow));
       const parsedConsent = parseAiConsent(rawConsent);
       consentRef.current = parsedConsent;
       setAiConsentState(parsedConsent);
+      setLastExportedAtState(parseLastExportedAt(rawLastExportedAt));
       setPreferencesReady(true);
     });
     return () => { live = false; };
+  }, []);
+
+  const setLastExportedAt = useCallback(async (at: string) => {
+    if (parseLastExportedAt(at) === null) {
+      setLastExportedAtSaveFailed(true);
+      return "session-only" as const;
+    }
+    setLastExportedAtState(at);
+    setLastExportedAtSaveFailed(false);
+    const write = lastExportWrite.current.then(() => writePreference(LAST_EXPORTED_AT_KEY, at));
+    const settled = write.catch(() => undefined);
+    lastExportWrite.current = settled;
+    try {
+      await write;
+      return "saved" as const;
+    } catch {
+      if (lastExportWrite.current === settled) setLastExportedAtSaveFailed(true);
+      return "session-only" as const;
+    }
   }, []);
 
   const setWeightUnit = useCallback(async (unit: WeightDisplayUnit) => {
@@ -135,9 +182,13 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
     rememberConsentHost,
     clearConsentHosts,
     setAskConsentEveryTime,
+    lastExportedAt,
+    lastExportedAtSaveFailed,
+    setLastExportedAt,
   }), [
     weightUnit, setWeightUnit, preferencesReady, projectionWindow, setProjectionWindow, projectionWindowSaveFailed,
     aiConsent, needsConsentForHost, rememberConsentHost, clearConsentHosts, setAskConsentEveryTime,
+    lastExportedAt, lastExportedAtSaveFailed, setLastExportedAt,
   ]);
 
   return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>;

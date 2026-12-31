@@ -9,13 +9,13 @@ import { rangeLabel, recordDate, sleepHours, timeLabel } from "./format";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
 import { PressScale, Reveal } from "./motion";
-import type { BackgroundMealJob, Kind } from "./app-types";
+import type { BackgroundMealJob, Kind, RecordsFilter } from "./app-types";
 import { formatWeight } from "../weight-unit";
 import { usePreferences } from "./preferences-provider";
 
 type RecordKind = Kind | "weight";
 type Entry = { kind: RecordKind; id: string; title: string; detail: string; at: string; date: string; imageUri?: string };
-type Filter = "all" | RecordKind;
+const PAGE_SIZE = 30;
 
 function dayHeading(date: string) {
   const d = new Date(`${date}T00:00:00`);
@@ -43,6 +43,7 @@ export function Records({
   backgroundMeals,
   onBack,
   backLabel = "我的",
+  initialFilter,
 }: {
   data: AppData;
   contentStyle: StyleProp<ViewStyle>;
@@ -53,13 +54,19 @@ export function Records({
   backgroundMeals?: Record<string, BackgroundMealJob>;
   onBack: () => void;
   backLabel?: string;
+  initialFilter?: RecordsFilter;
 }) {
   const { color, type, moduleTone } = useTheme();
   const base = useBaseStyles();
   const st = useThemedStyles(createStyles);
   const { weightUnit } = usePreferences();
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<RecordsFilter>(initialFilter ?? "all");
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const weights = data.weights ?? [];
+  useEffect(() => {
+    setFilter(initialFilter ?? "all");
+    setVisibleCount(PAGE_SIZE);
+  }, [initialFilter]);
   useEffect(() => {
     if (filter === "weight" && weights.length === 0) setFilter("all");
   }, [filter, weights.length]);
@@ -94,13 +101,18 @@ export function Records({
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const counts = { all: entries.length, meal: data.meals.length, training: data.trainings.length, sleep: data.sleeps.length, weight: weights.length };
   const visible = entries.filter((e) => filter === "all" || e.kind === filter);
+  const visiblePage = visible.slice(0, visibleCount);
   const groups: Array<[string, Entry[]]> = [];
-  visible.forEach((e) => {
+  visiblePage.forEach((e) => {
     const last = groups.at(-1);
     if (last && last[0] === e.date) last[1].push(e);
     else groups.push([e.date, [e]]);
   });
-  const filters: Array<[Filter, string]> = [["all", "全部"], ["meal", "饮食"], ["training", "训练"], ["sleep", "睡眠"]];
+  const chooseFilter = (next: RecordsFilter) => {
+    setFilter(next);
+    setVisibleCount(PAGE_SIZE);
+  };
+  const filters: Array<[RecordsFilter, string]> = [["all", "全部"], ["meal", "饮食"], ["training", "训练"], ["sleep", "睡眠"]];
   if (weights.length) filters.push(["weight", "体重"]);
   return (
     <ScrollView contentContainerStyle={[contentStyle, st.screen]} showsVerticalScrollIndicator={false}>
@@ -119,7 +131,7 @@ export function Records({
         <Text accessibilityRole="header" style={st.title}>全部记录</Text>
       </Reveal>
       <Reveal index={1}>
-        <SegmentedControl value={filter} onChange={setFilter} options={filters.map(([value, label]) => ({
+        <SegmentedControl value={filter} onChange={chooseFilter} options={filters.map(([value, label]) => ({
           value, label, detail: String(counts[value]), accessibilityLabel: `筛选${label}`,
           accessibilityHint: `共 ${counts[value]} 条记录`,
         }))} />
@@ -196,6 +208,12 @@ export function Records({
         </Card>
         </Reveal>
       )}
+      {visible.length > visibleCount && <PressScale testID="records-load-more" accessibilityRole="button"
+        accessibilityLabel={`加载更多记录，剩余 ${visible.length - visibleCount} 条`}
+        onPress={() => setVisibleCount((count) => count + PAGE_SIZE)} style={st.loadMore}>
+        <Text style={st.loadMoreText}>加载更多</Text>
+        <Ionicons name="chevron-down" size={16} color={color.ink} />
+      </PressScale>}
       <Reveal index={Math.min(groups.length + 2, 8)}>
       <Card style={st.summaryCard}>
         <SectionHeader title="每日摘要" />
@@ -238,5 +256,7 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   empty: { alignItems: "center", gap: space.sm, paddingVertical: space.xxl, paddingHorizontal: space.xl, backgroundColor: color.glassSurface },
   emptyIcon: { width: 48, height: 48, borderRadius: radius.badge, backgroundColor: color.softSurface, borderWidth: 1, borderColor: color.line, alignItems: "center", justifyContent: "center" },
   summaryCard: { gap: space.sm, backgroundColor: color.glassSurface },
+  loadMore: { minHeight: 46, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, borderWidth: 1, borderColor: color.lineStrong, borderRadius: radius.input, backgroundColor: color.softSurface },
+  loadMoreText: { ...type.label, color: color.ink },
 
 });

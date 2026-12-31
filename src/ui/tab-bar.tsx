@@ -1,10 +1,10 @@
-import React from "react";
-import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import React, { useLayoutEffect, useRef, useState } from "react";
+import { Animated, Platform, StyleSheet, Text, View, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { Tab } from "./app-types";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
-import { PressScale } from "./motion";
+import { PressScale, useReducedMotion } from "./motion";
 
 export const TABS: Tab[] = ["today", "trends", "me", "settings"];
 const TAB_ITEMS = {
@@ -15,51 +15,82 @@ const TAB_ITEMS = {
 } as const;
 export const tabLabel = (tab: Tab) => TAB_ITEMS[tab][2];
 
-export function TabBar({ tab, bottom, onChange, onAddMeal }: {
+export function TabBar({ tab, bottom, onChange, onReselect }: {
   tab: Tab;
   bottom: number;
   onChange: (tab: Tab) => void;
-  onAddMeal?: () => void;
+  onReselect?: (tab: Tab) => void;
 }) {
-  const { color } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const reduceMotion = useReducedMotion();
+  const selected = TABS.indexOf(tab);
+  const [trackWidth, setTrackWidth] = useState(0);
+  const slide = useRef(new Animated.Value(selected)).current;
+  const measured = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!measured.current || reduceMotion) {
+      slide.setValue(selected);
+      return;
+    }
+    const animation = Animated.timing(slide, {
+      toValue: selected,
+      duration: 220,
+      useNativeDriver: Platform.OS !== "web",
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [reduceMotion, selected, slide]);
+
+  const measureTrack = (event: LayoutChangeEvent) => {
+    const nextWidth = event.nativeEvent.layout.width;
+    if (!measured.current) {
+      slide.setValue(selected);
+      measured.current = true;
+    }
+    setTrackWidth(nextWidth);
+  };
+  const itemWidth = trackWidth / TABS.length;
   return (
     <View style={[styles.navWrap, { bottom }]} pointerEvents="box-none">
-      <View style={styles.navRow} pointerEvents="box-none">
-        <View style={styles.nav} accessibilityRole="tablist" aria-orientation="horizontal">
+      <View style={styles.nav} accessibilityRole="tablist" aria-orientation="horizontal">
+        <View style={styles.track} onLayout={measureTrack}>
+          {itemWidth > 0 && <Animated.View pointerEvents="none" style={[styles.selection, {
+            width: itemWidth,
+            transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [0, itemWidth] }) }],
+          }]} />}
           {TABS.map((item) => (
-            <NavItem key={item} tab={item} active={tab === item} onPress={() => onChange(item)} />
+            <NavItem key={item} tab={item} active={tab === item} reduceMotion={reduceMotion}
+              onPress={() => tab === item ? onReselect?.(item) : onChange(item)} />
           ))}
         </View>
-        {onAddMeal && (
-          <PressScale accessibilityRole="button" accessibilityLabel="记饮食" onPress={onAddMeal} style={styles.addMeal}>
-            <Ionicons name="add" size={20} color={color.onPrimary} />
-            <Text style={styles.addMealLabel}>记饮食</Text>
-          </PressScale>
-        )}
       </View>
     </View>
   );
 }
 
-function NavItem({ tab, active, onPress }: { tab: Tab; active: boolean; onPress: () => void }) {
+function NavItem({ tab, active, reduceMotion, onPress }: { tab: Tab; active: boolean; reduceMotion: boolean; onPress: () => void }) {
   const { color } = useTheme();
   const styles = useThemedStyles(createStyles);
   const [activeIcon, icon, label] = TAB_ITEMS[tab];
+  const itemId = `tab-${tab}`;
   return (
-    <Pressable
+    <PressScale
+      testID={itemId}
       onPress={onPress}
-      style={({ pressed }) => [styles.navItem, pressed && styles.itemPressed]}
+      style={styles.navItem}
+      scaleTo={reduceMotion ? 1 : 0.93}
       accessibilityRole="tab"
       accessibilityLabel={label}
       accessibilityState={{ selected: active }}
       aria-selected={active}
     >
-      <View style={[styles.iconPill, active && styles.iconPillActive]}>
-        <Ionicons name={active ? activeIcon : icon} size={22} color={active ? color.onPrimaryContainer : color.inkSoft} />
+      <View style={styles.itemContent}>
+        <Ionicons name={active ? activeIcon : icon} size={21} color={active ? color.onPrimaryContainer : color.inkFaint} />
+        <Text style={[styles.navLabel, { color: active ? color.onPrimaryContainer : color.inkFaint }, active && styles.navActive]}
+          maxFontSizeMultiplier={1.2}>{label}</Text>
       </View>
-      <Text style={[styles.navLabel, active && styles.navActive]}>{label}</Text>
-    </Pressable>
+    </PressScale>
   );
 }
 
@@ -68,29 +99,20 @@ function createStyles({ color, shadow, type }: ThemeTokens) {
     navWrap: {
       position: "absolute", left: 14, right: 14, alignItems: "center",
     },
-    navRow: { width: "100%", maxWidth: 420, flexDirection: "row", alignItems: "center", gap: 10 },
     nav: {
-      flex: 1, minWidth: 0, height: 60, flexDirection: "row", alignItems: "center",
-      paddingHorizontal: space.xs, borderRadius: radius.pill, borderWidth: 1, ...shadow.floating,
-      ...(Platform.OS === "web"
-        ? { backgroundColor: color.navBg, borderColor: color.glassBorder, backdropFilter: "blur(14px)" }
-        : { backgroundColor: color.surface, borderColor: color.lineStrong }),
+      width: "100%", maxWidth: 420, height: 62, padding: 5, borderRadius: radius.pill, borderWidth: 1,
+      backgroundColor: color.navSurface, borderColor: color.navBorder, ...shadow.floating,
     } as ViewStyle,
+    track: { flex: 1, flexDirection: "row", position: "relative" },
+    selection: {
+      position: "absolute", left: 0, top: 0, bottom: 0, borderRadius: radius.pill, borderWidth: 1,
+      backgroundColor: color.navSelection, borderColor: color.navSelectionBorder,
+    },
     navItem: {
-      flex: 1, height: "100%", minWidth: 0, alignItems: "center", justifyContent: "center", gap: 2,
-      borderRadius: radius.card,
+      flex: 1, height: "100%", minWidth: 0, alignItems: "center", justifyContent: "center", zIndex: 1,
     },
-    itemPressed: { backgroundColor: color.highlight },
-    iconPill: {
-      width: 56, maxWidth: "100%", height: 32, alignItems: "center", justifyContent: "center", borderRadius: radius.pill,
-    },
-    iconPillActive: { backgroundColor: color.primaryContainer },
-    navLabel: { ...type.small },
-    navActive: { color: color.primary, fontWeight: "600" },
-    addMeal: {
-      width: 60, height: 60, borderRadius: 30, flexShrink: 0, backgroundColor: color.primary,
-      alignItems: "center", justifyContent: "center", ...shadow.floating,
-    },
-    addMealLabel: { fontSize: 11, lineHeight: 15, fontWeight: "600", color: color.onPrimary },
+    itemContent: { width: "100%", height: "100%", alignItems: "center", justifyContent: "center", gap: 1 },
+    navLabel: { ...type.small, lineHeight: 16 },
+    navActive: { fontWeight: "700" },
   });
 }

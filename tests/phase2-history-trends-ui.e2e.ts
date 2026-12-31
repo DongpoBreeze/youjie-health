@@ -198,11 +198,19 @@ test('today target and all three module histories: navigation, range, search, pa
   await expect(page.getByTestId('history-meal-card-pending-meal')).toBeVisible();
   await expect(page.getByTestId('history-meal-card-large-meal')).toHaveCount(0);
   await incomplete.click();
+  const searchToggle = page.getByTestId('history-search-toggle');
+  await searchToggle.click();
+  await expect(searchToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(searchToggle).toHaveAccessibleName('收起搜索');
   const search = page.getByTestId('history-search');
   await search.fill('忘了记录');
   await expect(page.getByTestId('history-meal-card-pending-meal')).toBeVisible();
   await expect(page.getByTestId('history-meal-card-known-meal')).toHaveCount(0);
-  await search.clear();
+  await searchToggle.click();
+  await expect(searchToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(searchToggle).toHaveAccessibleName('搜索');
+  await expect(search).toHaveCount(0);
+  await expect(page.getByTestId('history-meal-card-known-meal')).toBeVisible();
   await tab(page, '近 30 天').click();
   await expect(page.getByTestId('history-meal-card-archive-0')).toHaveCount(0);
   await tab(page, '全部').click();
@@ -227,6 +235,7 @@ test('today target and all three module histories: navigation, range, search, pa
 
   await page.getByTestId('today-kpi-sleep').click();
   await expect(page.getByTestId('history-sleep-average-hours')).toContainText('7.0');
+  await page.getByTestId('history-search-toggle').click();
   await search.fill('夜班');
   const sleep = page.getByTestId('history-sleep-card-night-last');
   await expect(sleep).toBeVisible();
@@ -254,6 +263,10 @@ test('today target and all three module histories: navigation, range, search, pa
   await expect(button(page, '全部记录')).toBeVisible();
   await button(page, '全部记录').click();
   await expect(button(page, '筛选饮食')).toBeVisible();
+  const archivedRows = page.getByText(/^旧档餐食 \d+$/);
+  await expect(archivedRows).toHaveCount(18);
+  await page.getByTestId('records-load-more').click();
+  await expect(archivedRows).toHaveCount(26);
   expect(errors).toEqual([]);
 });
 
@@ -362,6 +375,15 @@ test('trends switch real metrics and distinguish unknown from missing, in light 
   await expect(food.getByText('已完结日均（不含今日）', { exact: true })).toBeVisible();
   await expect(goalLine).toHaveCSS('border-top-style', 'dashed');
   await expect(page.getByTestId('trends-food-over-target-count')).toHaveText('1 天');
+  for (const id of ['trends-food-method', 'trends-strength-method', 'trends-cardio-method', 'trends-sleep-method',
+    'trends-bedtime-method', 'trends-weight-method', 'trends-action-method', 'trends-coverage-method']) {
+    await expect(page.getByTestId(id)).toHaveAttribute('aria-expanded', 'false');
+  }
+  const foodMethod = page.getByTestId('trends-food-method');
+  await foodMethod.click();
+  await expect(foodMethod).toHaveAttribute('aria-expanded', 'true');
+  await expect(food.getByText(/数值取每日已知营养区间的中点/)).toBeVisible();
+  await foodMethod.click();
   await expect(page.getByTestId('trends-food-chart-day-2026-11-30')).toHaveAccessibleName(/超出目标/);
   await expect(page.getByTestId('trends-food-chart-day-2026-11-27')).toHaveAccessibleName(/热量未知/);
   await expect(page.getByTestId('trends-food-chart-unknown-2026-11-27')).toBeVisible();

@@ -104,12 +104,13 @@ function ProjectionBasis({ result, rates, weightUnit }: {
   );
 }
 
-export function WeightProjectionCard({ profile, meals, asOf, onProfile, onCompleteMeal }: {
+export function WeightProjectionCard({ profile, meals, asOf, onProfile, onCompleteMeal, primaryReviewMealId }: {
   profile: ProjectionProfile;
   meals: readonly MealRecord[];
   asOf: Date;
   onProfile: () => void;
   onCompleteMeal: (id: string) => void;
+  primaryReviewMealId?: string;
 }) {
   const {
     projectionWindow, setProjectionWindow, projectionWindowSaveFailed, preferencesReady, weightUnit,
@@ -173,6 +174,11 @@ export function WeightProjectionCard({ profile, meals, asOf, onProfile, onComple
       : result.reason === "no-meals" && result.maintenance?.state === "unavailable"
         && (result.maintenance.reason === "missing-body" || result.maintenance.reason === "invalid-body" || result.maintenance.reason === "invalid-age")
         ? result.maintenance.reason : null;
+  const reviewMealId = result?.unreviewedMealId
+    && (result.state === "estimate" || result.reason === "unreviewed")
+    ? result.unreviewedMealId : undefined;
+
+  if (result?.state === "unavailable" && (result.reason === "minor" || result.reason === "older-adult")) return null;
 
   return (
     <Reveal index={2} onceKey="today-projection">
@@ -211,9 +217,9 @@ export function WeightProjectionCard({ profile, meals, asOf, onProfile, onComple
           </View>
         </View>}
         {status !== "" && <Text testID="today-projection-status" style={st.status}>{status}</Text>}
-        {result?.state === "unavailable" && result.reason === "unreviewed" && (
+        {reviewMealId && reviewMealId !== primaryReviewMealId && (
           <PressScale testID="today-projection-review-action" accessibilityRole="button"
-            onPress={() => onCompleteMeal(result.unreviewedMealId)} style={st.action}>
+            onPress={() => onCompleteMeal(reviewMealId)} style={st.action}>
             <Text style={st.pillLabel}>去核对克数</Text>
             <Ionicons aria-hidden name="chevron-forward" size={14} color={color.weightText} />
           </PressScale>

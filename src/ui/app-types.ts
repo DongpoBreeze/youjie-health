@@ -9,6 +9,7 @@ import type {
 
 export type Tab = "today" | "trends" | "me" | "settings";
 export type Kind = "meal" | "training" | "sleep";
+export type RecordsFilter = "all" | "meal" | "training" | "sleep" | "weight";
 export type ModalKind = Kind | "weight" | "profile" | "ai-settings" | null;
 export type DraftKey = "meal-new" | "training-new" | "sleep-new" | string;
 export type MealDraft = Omit<

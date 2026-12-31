@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-na
 import { dailySleepHours } from "../domain";
 import type { SleepRecord } from "../types";
 import { formatWeight } from "../weight-unit";
-import { Card, InfoDisclosure, SectionHeader } from "./components";
+import { Card, SectionHeader } from "./components";
 import { usePreferences } from "./preferences-provider";
 import { radius, space, type ModuleKind, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
@@ -81,7 +81,10 @@ export function TrendsCoverage({ dates, today, meals, calorieMeanDays, earliestR
 
   return (
     <Card testID="trends-coverage" style={st.card}>
-      <SectionHeader title="每天记了什么" trailing={<Text style={st.hint}>点日期看明细</Text>} />
+      <SectionHeader title="每天记了什么" trailing={<Text style={st.hint}>点日期看明细</Text>}
+        info={{ label: "口径说明", testID: "trends-coverage-method", content: <Text style={st.insightText}>
+          饮食、训练按保存记录计，睡眠、体重按有效记录计。明细显示当日估算睡眠合计和最后一次有效体重。漏记统计截至昨天。
+        </Text> }} />
       <View testID="trends-coverage-insight" style={st.insight}>
         <Text style={st.insightText}>{insight}</Text>
       </View>
@@ -91,9 +94,6 @@ export function TrendsCoverage({ dates, today, meals, calorieMeanDays, earliestR
           <Text style={st.insightText}><Text style={st.detailDate}>{selectedDate}：</Text>{detail}</Text>
         </View>}
       </View>
-      <InfoDisclosure label="口径说明">
-        <Text style={st.insightText}>饮食、训练按保存记录计，睡眠、体重按有效记录计。明细显示当日估算睡眠合计和最后一次有效体重。漏记统计截至昨天。</Text>
-      </InfoDisclosure>
     </Card>
   );
 }

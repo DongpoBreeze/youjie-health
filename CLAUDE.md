@@ -1,6 +1,6 @@
 # CLAUDE.md — 日常有节 (`youjie-health`) 项目同步与协作指南
 
-> 最后同步日期：2026-12-31（分支 `codex/health-recording-updates`，`v0.3.0 / code 11` 包含 Wave P0 + Wave P1 + 路线 1 营养诚实性加固 + 直接克重预置 + 纯移动端收敛 + 路线 2「通透轻盈风（方案 A+）」UI 改版 + 首页体重变化推算与 30 天估算体重卡片）。
+> 最后同步日期：2026-12-31（分支 `codex/health-recording-updates`，`v0.3.0 / code 11` 包含 Wave P0 + Wave P1 + 路线 1 营养诚实性加固 + 直接克重预置 + 纯移动端收敛 + 路线 2「通透轻盈风（方案 A+）」UI 改版 + 首页体重变化推算 + Wave A 表单/历史/偏好能力 + Wave B P1 首页与 4-Tab 接线）。
 
 ## 1. 项目定位与技术栈
 
@@ -26,11 +26,11 @@
 1. **视觉与排版系统**：`src/ui/theme.ts` 切换至深松绿品牌主色（`#2F4A3F` / `#B4CDBF`）、4 级表面角色（`paper` `#F4F5F1` / `#101311`、`surface`、`sunken`、`pressed`）、高对比输入框描边、独立 `success` 与 `overTarget` 语义色、`moduleTone.weight` 正式归位；移除装饰性英文眉标与健康主读数的等宽代码字体，统一无衬线 + `tabular-nums` 排版；同步更新 `app.json` 与 Web PWA `theme-color`。
 2. **统一热量三态与共用原语**：新增 `src/calorie-status.ts` 统一判定 `within / crossing / over / no-target / unknown` + `incomplete` 标记，首页、趋势、饮食历史与本地摘要共用同一规则；`src/ui/components.tsx` 提供 `Card`、`SectionHeader`、`SegmentedControl`、`InfoDisclosure`（`ⓘ` 折叠说明）与 `RangeCalorieBar`。
 3. **页面与交互升级**：
-   - 首页（`today.tsx`）：热量主卡区间条 + 三大营养素 + 实时数据状态，训练/睡眠/体重三张核心卡常驻，屏幕内仅保留单一「记饮食」按钮；
+   - 首页（`today.tsx`）：热量主卡区间条 + 三大营养素 + 实时数据状态，训练/睡眠/体重三张核心卡常驻，首屏热量卡提供「记饮食」主入口；
    - 趋势与历史（`trends.tsx`、`module-history*.tsx`）：支持受控 `days`（7/30 日）状态上提保活、点击单日柱子查看当日读数、日均与当日口径区分；
    - 餐食核对页（`meal-review.tsx`）：每 100 g 营养参考默认折叠，仅在营养参考缺失、非法或改名/改做法过期时自动展开（逐键输入小数份数不误触展开），底部常驻本餐合计；
    - 表单拆分：`training-form.tsx` 拆出 `src/ui/training-form-state.ts` 与 `src/ui/training-exercise-card.tsx`；`weight-form.tsx` 显式使用 `tone="weight"`；
-   - 桌面与动效：`App.tsx` 与 `tab-bar.tsx` 在 `width >= 840` 启用左侧 `NavigationRail`（含左侧安全区留白）+ 首页双栏布局；`motion.tsx` 提供响应式 `useReducedMotion()` 并接入 `App.tsx`、`Reveal` 与 `Toast`；`deploy-pages.yml` 部署前先跑离线门禁。
+   - 动效：`motion.tsx` 提供响应式 `useReducedMotion()` 并接入 `App.tsx`、`Reveal` 与 `Toast`；底部导航为 4 个水平 Tab。
 
 ### D. 路线 1 营养诚实性、减脂体验与 UI 细节加固
 1. **营养诚实性与热量口径**：区分「按目标建议量预填（`origin: 'estimated'`）」与「用户核对/手填」，未核对建议量不再误判超标或记入超标天数，同时当已核对部分单独超过 `target × 1.05` 时保留超标判定；新增 5% 超标容差带与「克数无误」原值确认按钮；「再吃一次」严格拒绝对不完整小计或未核对记录复用营养，并忠实标注复用自 AI 核对记录的来源；`applyBackgroundMealAnalysis` 在已有已确认营养时仅将识别结果存入审计历史且仍替换占位菜名；补齐蛋白质参考区间（`calculateProteinReference`）与每 100 g 热量-三大宏量非阻塞一致性提醒。
@@ -46,7 +46,7 @@
 
 ### F. 路线 2「通透轻盈风（方案 A+）」UI 改版（零新增依赖）
 1. **晨雾视觉与分层原语**：`src/ui/theme.ts` 升级为浅色晨雾（`#F1F7F4`）与暗色深林（`#0D1614`）双主题，新增 `src/ui/atmosphere.tsx`（`AtmosphereBackdrop`、`ModuleSurface`、`ModuleIconBadge`），Web 端呈现平滑径向光晕与半透明玻璃表面，原生 Android/iOS 端使用不透明润色卡片避免离屏阴影性能损耗与透影；全站 `src/ui/` 与 `App.tsx` 保持零 `fontWeight: "800"`。
-2. **首页弧形热量仪表与分体悬浮底栏**：新增 `src/ui/calorie-arc.tsx`（纯 View 210° 61 刻度 `CalorieArcGauge`，区分下界实刻度与半透明上界不确定刻度，目标文字移至弧下且限制系统大字号倍率）；`src/ui/today.tsx` 仅在当日每餐三项宏量均完整无缺项时显示供能比例条与百分比，移除中部冗余三按钮，采用训练/睡眠两列渐变卡片与通栏 7 日体重实测点图（0.8 kg 最小量程、缺测留空）；`src/ui/tab-bar.tsx` 改为分体悬浮胶囊底栏 + 主页独立 `60×60` `+ 记饮食` FAB（进入子页自动隐藏，360px 不溢出）。
+2. **首页弧形热量仪表与 4-Tab 底栏**：`src/ui/calorie-arc.tsx` 使用纯 View 210° 61 刻度 `CalorieArcGauge`，区分下界实刻度与半透明上界不确定刻度；压缩表盘高度并将热量目标和状态并排显示。`src/ui/today.tsx` 仅在当日每餐三项宏量均完整无缺项时显示供能比例条与百分比，「记饮食」置于热量卡宏量营养素下方；训练、睡眠细节并入对应模块卡，今日记录列表常驻而 24 小时节律默认折叠。`src/ui/tab-bar.tsx` 保留今天、趋势、我的、设置四个主要 Tab，以整格软胶囊滑块高亮，支持当前 Tab 回顶并在子页关闭后回到所属根页。
 3. **趋势「每天记了什么」覆盖矩阵**：新增 `src/ui/trends-coverage.tsx`，7 日视图展示打卡矩阵（行摘要标签独立无障碍、单格按钮可逐一聚焦），30 日视图展示周一至周日对齐四点月历与点日明细；自动洞察固定按热量有效天数口径、排除今天且绝不说「缺训练」，7 日/30 日均按首条记录起算且 30 日周末对比至少覆盖 2 个完整周末。
 4. **餐食核对可拖动克数刻度尺**：新增 `src/portion-ruler-math.ts` 与 `src/ui/portion-ruler.tsx`，接入 `src/ui/meal-review.tsx` 暖色克重控制盒（`− / +` 5 g 步进、大号数字输入、横向拖动刻度尺，打开绝不自动吸附、超 1000 g 禁拖防骤降、低克重减量不增反降、拖动时锁定外层滚动），保留直接克重 9 类角色与三按钮底栏（`AI 复核` / `确认填入` / `确认并保存`）。
 5. **全站样式收口与白名单**：同步收敛 `module-history*.tsx`、`records.tsx`、`me.tsx`、`profile-health.tsx`、`settings-page.tsx`、`rhythm.tsx` 的圆角、字阶与表面色；iOS 源码白名单登记全部 5 个新增客户端文件，现为 99 个文件。
@@ -54,8 +54,14 @@
 ### G. 首页热量卡精简与「体重变化推算」
 1. **首页热量卡精简**：移除三张宏量卡的 `已有估算`、热量卡底部 `有营养估算 / 信息不足` 计数行及 `口径说明` 折叠栏；将蛋白质参考适用说明（一般成人参考，肾功能异常请遵医嘱）迁至「趋势 → 饮食摄入 → 蛋白质 → 口径说明」；仅在存在真实缺项时显示合并小计提示，存在待核对常规份量时保留一键核对行动条。
 2. **体重变化推算引擎与卡片**：在 `src/profile-health.ts` 抽出共享身体适用校验与 `estimateMaintenance`（`weightKg × 30`，独立校验 140–210 cm / 40–120 kg / `16 ≤ BMI < 35` / `1200–3000 kcal` 与分龄保护）；新增 `src/weight-projection.ts` 与 `src/ui/weight-projection-card.tsx`，在首页热量卡下方展示基于能量差（`7700 kcal ≈ 1 kg`）的未来 30 天与每周理论变化（跟随 `kg / 斤 / lb` 单位）。
-3. **窗口状态机与诚实边界**：按首条合法饮食自然日计数，前 2 日默认近 1 天、第 3 日起自动切换近 3 天，用户可自定义 1–30 天并存于设备偏好（`PreferencesProvider`，不污染健康备份）；有历史饮食后窗口固定截至昨日，首日暂估明示「仅基于今日已记录，晚饭后更准」；严格校验 ISO 日历日期、排除待核对常规份量与缺漏餐次并提供一键「去核对克数」/「补充资料」入口，异常差值保护阈值 `min(1200, 0.5 × M)`。
-4. **白名单与验收**：登记 `src/weight-projection.ts` 与 `src/ui/weight-projection-card.tsx` 至 iOS 白名单（现为 **101 个文件**），迁移 4 套既有 E2E 断言并新增 `tests/weight-projection.test.ts` 与 `tests/weight-projection.spec.ts`。
+3. **窗口状态机与诚实边界**：按首条合法饮食自然日计数，前 2 日默认近 1 天、第 3 日起自动切换近 3 天，用户可自定义 1–30 天并存于设备偏好（`PreferencesProvider`，不污染健康备份）；有历史饮食后窗口固定截至昨日，首日暂估明示「仅基于今日已记录，晚饭后更准」；严格校验 ISO 日历日期、排除待核对常规份量与缺漏餐次并提供一键「去核对克数」/「补充资料」入口，异常差值保护阈值 `min(1200, 0.5 × M)`。窗口内即使另有有效饮食日，也保留最近一餐待核对 ID；与热量卡主入口指向同餐时，推算卡不重复显示核对入口。未成年及 65 岁以上时隐藏首页推算卡。
+4. **App 接线、白名单与验收**：各根 Tab 使用独立滚动引用，重复点击回顶；体重历史打开全部记录的体重筛选。我的页模板重命名和删除写入本机数据，睡眠表单读取已有睡眠历史。只有备份生成成功后才更新最近导出时间，并明确提示用户确认保存位置。登记 `src/weight-projection.ts` 与 `src/ui/weight-projection-card.tsx` 至 iOS 白名单（现为 **101 个文件**），覆盖 `tests/weight-projection.test.ts` 与 `tests/weight-projection.spec.ts`。
+
+### H. Wave A 页面能力与共享偏好
+
+1. **趋势与历史页**：趋势页保留 7/30 日范围选择及饮食、力量、有氧、睡眠、入睡规律、体重、记录覆盖和行动统计。饮食、训练、睡眠模块历史页提供可折叠搜索、分页记录和范围筛选；全部记录页按饮食、训练、睡眠、体重筛选，每页展示 30 条并按需加载更多。
+2. **我的与设置**：我的页汇总身体资料与适用说明、最近体重，并提供体重历史、记录历史及整套训练模板管理。模板名称重命名和删除经本机存储提交。设置页管理外观、体重显示单位、AI 授权、完整备份与应用版本信息；最近导出时间仅在备份文件生成成功后保存，页面提示仍要求用户确认文件保存位置。
+3. **设备偏好与表单历史**：体重推算窗口、外观、体重单位、AI 授权与最近导出时间均保存在独立设备偏好中，不写入健康记录或 ZIP 备份。睡眠表单读取本机睡眠历史以衔接最近记录。
 
 ## 3. 代码结构与重点文件
 

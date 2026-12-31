@@ -250,6 +250,10 @@ function assertClientText(file, text) {
 
 export function assertIosConfiguration(app, eas, packageJson) {
   const expo = app.expo;
+  if (packageJson.version !== expo?.version) throw new Error('package.json version must match app.json expo.version.');
+  if (!Number.isInteger(expo?.android?.versionCode) || expo.android.versionCode <= 0) {
+    throw new Error('Android versionCode must be a positive integer.');
+  }
   if (!expo?.ios?.bundleIdentifier || !expo.ios.buildNumber) throw new Error('iOS bundleIdentifier and local buildNumber are required.');
   if (expo.extra) {
     const projectId = expo.extra.eas?.projectId;

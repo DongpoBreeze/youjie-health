@@ -147,14 +147,6 @@ export function MealReviewPage(props: Props) {
         <InfoDisclosure label="估算规则说明" testID="meal-portion-rules">
           {reference.assumptions.map((assumption, index) => <Text key={index} style={st.quantityHint}>{assumption}</Text>)}
         </InfoDisclosure>
-        {unconfirmedCount > 0 && props.onConfirmAllQuantities ? <Pressable
-          testID="review-confirm-all-quantities" accessibilityRole="button" accessibilityLabel="整餐份量都对"
-          accessibilityState={{ disabled: props.busy }} disabled={props.busy} onPress={props.onConfirmAllQuantities}
-          style={({ pressed }) => [st.confirmAll, pressed && base.pressed, props.busy && base.dim]}
-        >
-          <Ionicons name="checkmark-done-outline" size={18} color={color.mealText} />
-          <Text style={st.confirmAllText}>整餐份量都对</Text>
-        </Pressable> : null}
       </View>
       {props.busy && props.startedAt !== null ? <Text style={st.help}><AnalysisWaitTime startedAt={props.startedAt} timeoutMs={MEAL_ANALYSIS_STAGE_TIMEOUT_MS} limitLabel="单次请求上限" /></Text> : null}
       {props.busy && !props.saving ? <SmallButton icon="close-circle-outline" label="取消复核" onPress={props.onCancel} /> : null}
@@ -247,6 +239,14 @@ export function MealReviewPage(props: Props) {
       {missingQuantities?.length ? <Text style={st.help}>未计入菜品：{missingQuantities.join("、")}</Text> : null}
       {unknownNutrition?.length ? <Text style={st.help}>营养值未知：{unknownNutrition.join("、")}</Text> : null}
       <Field label="补充说明（用于复核）" value={props.note} onChangeText={props.onNote} disabled={props.busy} multiline placeholder="例如：鸡肉改为鱼肉、少油烹调" />
+      {unconfirmedCount > 0 && props.onConfirmAllQuantities ? <Pressable
+        testID="review-confirm-all-quantities" accessibilityRole="button" accessibilityLabel="整餐份量都对"
+        accessibilityState={{ disabled: props.busy }} disabled={props.busy} onPress={props.onConfirmAllQuantities}
+        style={({ pressed }) => [st.confirmAll, pressed && base.pressed, props.busy && base.dim]}
+      >
+        <Ionicons name="checkmark-done-outline" size={18} color={color.mealText} />
+        <Text style={st.confirmAllText}>整餐份量都对</Text>
+      </Pressable> : null}
     </ScrollView>
     <View style={st.footer}>
       <View testID="review-nutrition-preview" style={st.summary} accessibilityLiveRegion="polite">
@@ -460,10 +460,10 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   quantityHint: { ...type.small, marginTop: space.xs },
   dishPreview: { padding: space.md, marginVertical: space.sm, borderRadius: radius.inner, borderWidth: 1, borderColor: color.line, backgroundColor: color.softSurface },
   previewTitle: { ...type.small, fontWeight: "700", color: color.ink, marginBottom: space.sm },
-  previewGrid: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
-  previewItem: { flexGrow: 1, flexBasis: "45%", minWidth: 0, padding: space.sm, borderRadius: radius.input, backgroundColor: color.surface },
+  previewGrid: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: space.md, rowGap: space.xs },
+  previewItem: { flexDirection: "row", alignItems: "baseline", flexShrink: 1, minWidth: 0, gap: 2 },
   previewLabel: { ...type.small, fontWeight: "600" },
-  previewValue: { ...type.label, ...type.numeric },
+  previewValue: { ...type.small, ...type.numeric, flexShrink: 1 },
   previewHint: { ...type.small, color: color.mealText, marginTop: space.sm },
   macroHint: { ...type.small, color: color.mealText, backgroundColor: color.mealTint, borderRadius: radius.input, paddingHorizontal: space.sm, paddingVertical: space.xs },
   referenceToggle: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, paddingHorizontal: space.sm, borderRadius: radius.pill },

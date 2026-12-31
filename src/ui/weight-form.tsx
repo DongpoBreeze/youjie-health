@@ -134,6 +134,31 @@ export function WeightForm({
           <Banner text={error} danger onClose={() => setError("")} />
         </View>
       )}
+      <Field
+        label={`体重（${weightUnitLabel(weightUnit)}）`}
+        labelAccessory={<View style={st.unitChoices}>
+          {(["kg", "jin", "lb"] as const).map((unit) => <Pressable key={unit}
+            testID={`weight-unit-${unit}`} accessibilityRole="radio" accessibilityLabel={`体重单位 ${weightUnitLabel(unit)}`}
+            aria-checked={weightUnit === unit} accessibilityState={{ checked: weightUnit === unit, disabled }}
+            disabled={disabled} onPress={() => switchWeightUnit(unit)}
+            style={[st.unitChoice, weightUnit === unit && st.unitChoiceOn]}>
+            <Text style={[st.unitChoiceText, weightUnit === unit && st.unitChoiceTextOn]}>{weightUnitLabel(unit)}</Text>
+          </Pressable>)}
+        </View>}
+        value={form.weight}
+        onChangeText={(weight) => update({ weight })}
+        placeholder={weightUnit === "kg" ? "20–300，可填写小数" : `${weightUnitBounds(weightUnit).min}–${weightUnitBounds(weightUnit).max} ${weightUnitLabel(weightUnit)}，可填写小数`}
+        keyboardType="numeric"
+        disabled={disabled}
+      />
+      <DateTimeField
+        label="测量时间（YYYY-MM-DD HH:mm）"
+        pickerLabel="选择测量时间"
+        tone="weight"
+        value={form.at}
+        onChangeText={(at) => update({ at })}
+        disabled={disabled}
+      />
       <Card testID="weight-form-preview" style={st.preview}>
         <View accessibilityLiveRegion="polite">
           <Text accessibilityRole="header" style={st.heading}>本次测量</Text>
@@ -161,31 +186,6 @@ export function WeightForm({
           </Text>
         </View>
       </Card>
-      <DateTimeField
-        label="测量时间（YYYY-MM-DD HH:mm）"
-        pickerLabel="选择测量时间"
-        tone="weight"
-        value={form.at}
-        onChangeText={(at) => update({ at })}
-        disabled={disabled}
-      />
-      <Field
-        label={`体重（${weightUnitLabel(weightUnit)}）`}
-        labelAccessory={<View style={st.unitChoices}>
-          {(["kg", "jin", "lb"] as const).map((unit) => <Pressable key={unit}
-            testID={`weight-unit-${unit}`} accessibilityRole="radio" accessibilityLabel={`体重单位 ${weightUnitLabel(unit)}`}
-            aria-checked={weightUnit === unit} accessibilityState={{ checked: weightUnit === unit, disabled }}
-            disabled={disabled} onPress={() => switchWeightUnit(unit)}
-            style={[st.unitChoice, weightUnit === unit && st.unitChoiceOn]}>
-            <Text style={[st.unitChoiceText, weightUnit === unit && st.unitChoiceTextOn]}>{weightUnitLabel(unit)}</Text>
-          </Pressable>)}
-        </View>}
-        value={form.weight}
-        onChangeText={(weight) => update({ weight })}
-        placeholder={weightUnit === "kg" ? "20–300，可填写小数" : `${weightUnitBounds(weightUnit).min}–${weightUnitBounds(weightUnit).max} ${weightUnitLabel(weightUnit)}，可填写小数`}
-        keyboardType="numeric"
-        disabled={disabled}
-      />
       <Field
         label="备注（可选）"
         value={form.note}
@@ -208,7 +208,7 @@ const createStyles = ({ moduleTone, type }: ThemeTokens) => StyleSheet.create({
   value: { ...type.title, ...type.numeric, marginTop: space.xs },
   detail: { ...type.small, ...type.numeric, marginTop: space.sm },
   unitChoices: { flexDirection: "row", gap: space.xs, padding: 3, borderRadius: radius.pill, backgroundColor: moduleTone.weight.tint },
-  unitChoice: { minWidth: 34, minHeight: 28, paddingHorizontal: space.sm, alignItems: "center", justifyContent: "center", borderRadius: radius.pill },
+  unitChoice: { minWidth: 44, minHeight: 44, paddingHorizontal: space.sm, alignItems: "center", justifyContent: "center", borderRadius: radius.pill },
   unitChoiceOn: { backgroundColor: moduleTone.weight.hue },
   unitChoiceText: { ...type.small, color: moduleTone.weight.text, fontWeight: "700" },
   unitChoiceTextOn: { color: moduleTone.weight.onHue },

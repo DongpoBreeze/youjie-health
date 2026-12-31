@@ -447,6 +447,13 @@ test('the latest unreviewed action considers only meals inside the selected wind
   const result = stopped(projection(meals, at('2026-12-03'), manual(1)), 'unreviewed');
   assert.ok(result.reason === 'unreviewed');
   assert.equal(result.unreviewedMealId, '昨天晚餐');
+  const retained = estimated(projection([
+    unreviewed('有效日之外待核对晚餐', '2026-12-01', '20:00:00'),
+    meal('窗口内有效日', at('2026-12-02', '12:00:00'), range(1900)),
+  ], at('2026-12-03'), manual(2)));
+  assert.deepEqual(retained.coverage.includedDates, ['2026-12-02']);
+  assert.equal(retained.unreviewedMealId, '有效日之外待核对晚餐');
+  assert.equal(JSON.parse(JSON.stringify(retained)).unreviewedMealId, '有效日之外待核对晚餐');
   const manualUnreviewed = fixtures.meals[3].analyses![0].analysis;
   stopped(projection([meal('只补了宏量', '2026-12-01', manualUnreviewed.calories, manualUnreviewed)]), 'unreviewed');
 });

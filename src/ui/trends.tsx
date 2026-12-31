@@ -3,7 +3,7 @@ import { Animated, AppState, Pressable, ScrollView, StyleSheet, Text, View, type
 import type { AppData } from "../types";
 import { localDate } from "../domain";
 import { calculateProfileHealth, calculateProteinReference } from "../profile-health";
-import { Card, InfoDisclosure, SectionHeader, SegmentedControl } from "./components";
+import { Card, SectionHeader, SegmentedControl } from "./components";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
 import { formatWeight, formatWeightDelta, formatWeightNumber, weightUnitLabel, type WeightDisplayUnit } from "../weight-unit";
@@ -11,8 +11,8 @@ import { usePreferences } from "./preferences-provider";
 import { PressScale, Reveal, useTween } from "./motion";
 import { TrendsCoverage } from "./trends-coverage";
 import {
-  buildMealTrend, buildSleepTrend, buildTrainingTrends, buildWeightTrend, earliestTrendRecordDate, rollingWeightAverageLabel,
-  trendClockLabel, trendClockMinutes, trendRecordDate, type ActionTrend, type TrendDay, type TrendDot,
+  buildMeasuredVsEstimatedWeightChange, buildMealTrend, buildSleepTrend, buildTrainingTrends, buildWeightTrend, earliestTrendRecordDate, rollingWeightAverageLabel,
+  trendClockLabel, trendClockMinutes, trendRecordDate, type ActionTrend, type MeasuredVsEstimatedWeightChange, type TrendDay, type TrendDot,
 } from "./trends-data";
 
 const sleepTitle = "估算睡眠（每日平均）";
@@ -22,12 +22,84 @@ const knownCount = (points: readonly TrendDay[]) => points.filter((point) => poi
 const knownTotal = (points: readonly TrendDay[]) => knownCount(points) ? points.reduce((sum, point) => sum + (point.value ?? 0), 0) : null;
 const rangeOptions = [{ value: 7, label: "近 7 日" }, { value: 30, label: "近 30 日" }] as const;
 
-export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays, onDaysChange }: {
+function WeightTrendSection({ weight, health, today, dates, comparison, onOpenWeight }: {
+  weight: ReturnType<typeof buildWeightTrend>;
+  health: ReturnType<typeof calculateProfileHealth>;
+  today: string;
+  dates: readonly string[];
+  comparison: MeasuredVsEstimatedWeightChange | null;
+  onOpenWeight: (id?: string) => void;
+}) {
+  const { color, moduleTone } = useTheme();
+  const st = useThemedStyles(createStyles);
+  const { weightUnit } = usePreferences();
+  const weightTone = moduleTone.weight;
+  const hasRollingWeightMean = weight.rolling7Days >= 2;
+  const weeklyWeightDelta = hasRollingWeightMean && weight.previousRolling7Days >= 2 ? weight.rolling7Delta : null;
+  const weightMean = hasRollingWeightMean ? weight.rolling7Mean : weight.inRangeDays >= 2 ? weight.mean : null;
+  return <Reveal index={3} onceKey="trends-weight">
+    <View testID="trends-weight" style={st.stack}>
+      <Card style={st.card}>
+        <SectionHeader title="体重趋势" tone="weight" trailing={
+          <PressScale testID="trends-add-weight" accessibilityRole="button" accessibilityLabel="记体重" onPress={() => onOpenWeight()} style={st.addButton}>
+            <Text style={st.addText}>+ 记体重</Text>
+          </PressScale>
+        } info={{ label: "口径说明", testID: "trends-weight-method", content: <Text style={st.method}>
+          每点为一次实际测量。周均值以最近测量日期为截止，每天取最后一次测量。每周至少有 2 天样本才显示周均变化。区间均值按区间内测量次数计算。
+        </Text> }} />
+        {weightMean !== null && <View>
+          <Text style={st.small}>{hasRollingWeightMean ? rollingWeightAverageLabel(weight.rolling7AnchorDate, today) : "区间均值"}</Text>
+          <Text testID="trends-weight-average" style={[st.reading, { color: weightTone.text }]}>
+            {formatWeightNumber(weightMean, weightUnit, 1)}<Text style={st.readingUnit}> {weightUnitLabel(weightUnit)}</Text>
+          </Text>
+          {weeklyWeightDelta !== null && <Text style={st.small}>较前 7 日均值变化 <Text testID="trends-weight-delta">{formatWeightDelta(weeklyWeightDelta, weightUnit)}</Text></Text>}
+        </View>}
+        <View>
+          <Text style={st.small}>{weight.latest ? "最近一次测量 · 单点参考" : "还没有体重记录"}</Text>
+          <Text testID="trends-weight-latest" style={[weightMean === null ? st.reading : st.small, { color: weightTone.text }]}>
+            {weight.latest ? formatWeight(weight.latest.weightKg, weightUnit, 1) : "—"}
+          </Text>
+          {weight.latest && <Text style={st.small}>{weightTimestamp(weight.latest)}</Text>}
+        </View>
+        {weight.latest && <View style={st.samples}>
+          {weeklyWeightDelta === null && <Text style={st.small}>区间 {weight.inRangeDays} 天有测量</Text>}
+          <Text style={st.small}>近 7 日 {weight.rolling7Days} 天 · 前 7 日 {weight.previousRolling7Days} 天</Text>
+        </View>}
+        {comparison && <View testID="trends-weight-measured-vs-estimated" style={st.comparison}>
+          <Text style={st.comparisonTitle}>实测与能量差推算</Text>
+          <Text style={st.small}>近 7 日体重均值较前 7 日 {formatWeightDelta(comparison.measuredChangeKg, weightUnit)}</Text>
+          <Text style={st.small}>按 {comparison.completeMealDays} 个完整饮食日均外推 7 日，理论变化 {formatWeightDelta(comparison.estimatedChangeKg, weightUnit)}</Text>
+          <Text style={st.method}>维持消耗按资料粗估为 {Math.round(comparison.maintenanceKcalPerDay)} kcal/日。该估算不会修改热量目标，也不替代实测。</Text>
+          {comparison.ageBasis === "assumed-adult" && <Text style={st.method}>年龄未填，按一般成人粗估</Text>}
+        </View>}
+        <DotChart testID="trends-weight-chart" dates={dates} points={weight.points} title="体重测量" hue={weightTone.hue} weightUnit={weightUnit} />
+      </Card>
+      <View testID="trends-weight-goal" style={st.goalContext}>
+        <Text style={st.small}>{health.age.label}</Text>
+        {health.age.adultApplicable && health.weight.targetKg !== null
+          ? <><Text style={st.goalTitle}>阶段建议 {formatWeight(health.weight.targetKg, weightUnit, 1)}{health.weight.targetStatus ? ` · ${health.weight.targetStatus}` : ""}</Text>
+            <Text style={st.caption}>基于已保存资料与健康目标。{health.weight.detail}</Text></>
+          : <Text style={st.caption}>{health.age.adultApplicable ? health.weight.detail : health.age.reason}</Text>}
+      </View>
+      {weight.recent.length > 0 && <View testID="trends-weight-recent" style={st.subsection}>
+        <Text style={st.subTitle}>最近 3 次测量</Text>
+        {weight.recent.map((record) => <PressScale key={record.id} testID={`trends-weight-record-${record.id}`} accessibilityRole="button"
+          accessibilityLabel={`编辑体重 ${weightTimestamp(record)} ${formatWeight(record.weightKg, weightUnit, 1)}`} onPress={() => onOpenWeight(record.id)} style={st.weightRow}>
+          <View style={st.weightRowMain}><Text style={st.weightRowDate}>{weightTimestamp(record)}</Text>{record.note ? <Text style={st.caption} numberOfLines={1}>{record.note}</Text> : null}</View>
+          <Text style={[st.weightRowValue, { color: weightTone.text }]}>{formatWeightNumber(record.weightKg, weightUnit, 1)} <Text style={st.small}>{weightUnitLabel(weightUnit)}</Text></Text><Text style={st.chevron}>›</Text>
+        </PressScale>)}
+      </View>}
+    </View>
+  </Reveal>;
+}
+
+export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays, onDaysChange, scrollRef }: {
   data: AppData;
   contentStyle: StyleProp<ViewStyle>;
   onOpenWeight: (id?: string) => void;
   days?: 7 | 30;
   onDaysChange?: (days: 7 | 30) => void;
+  scrollRef?: React.RefObject<ScrollView | null>;
 }) {
   const { color, moduleTone } = useTheme();
   const st = useThemedStyles(createStyles);
@@ -62,6 +134,8 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
   const training = useMemo(() => buildTrainingTrends(data.trainings, dates), [data.trainings, dates]);
   const sleep = useMemo(() => buildSleepTrend(data.sleeps, dates), [data.sleeps, dates]);
   const weight = useMemo(() => buildWeightTrend(data.weights ?? [], dates), [data.weights, dates]);
+  const weightComparison = useMemo(() => buildMeasuredVsEstimatedWeightChange({ profile: data.profile, meals: data.meals,
+    weights: data.weights ?? [], today }), [data.profile, data.meals, data.weights, today]);
   const earliestRecordDate = useMemo(() => earliestTrendRecordDate({ meals: data.meals, trainings: data.trainings, sleeps: data.sleeps, weights: data.weights }),
     [data.meals, data.trainings, data.sleeps, data.weights]);
   const health = useMemo(() => calculateProfileHealth(data.profile), [data.profile]);
@@ -74,12 +148,8 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
   const foodUnit = foodMetric === "calories" ? "kcal" : "g";
   const sleepInRange = sleep.valid.length;
   const strengthUnit = strengthMetric === "volume" ? "kg · 次" : "次";
-  const weightTone = moduleTone.weight;
-  const hasRollingWeightMean = weight.rolling7Days >= 2;
-  const weeklyWeightDelta = hasRollingWeightMean && weight.previousRolling7Days >= 2 ? weight.rolling7Delta : null;
-  const weightMean = hasRollingWeightMean ? weight.rolling7Mean : weight.inRangeDays >= 2 ? weight.mean : null;
   return (
-    <ScrollView testID="trends-screen" contentContainerStyle={[contentStyle, st.screen]} showsVerticalScrollIndicator={false}>
+    <ScrollView ref={scrollRef} testID="trends-screen" contentContainerStyle={[contentStyle, st.screen]} showsVerticalScrollIndicator={false}>
       <Reveal index={0} onceKey="trends-0" style={st.pageHeader}>
         <View style={st.titleRow}>
           <Text accessibilityRole="header" style={st.title}>趋势</Text>
@@ -89,14 +159,20 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
           <SegmentedControl value={days} options={rangeOptions} onChange={changeDays} testID="trends-range" />
         </View>
       </Reveal>
-      <Reveal index={2} onceKey="trends-2">
+      <Reveal index={1} onceKey="trends-coverage">
         <TrendsCoverage dates={dates} today={today} meals={calorieSeries.points} calorieMeanDays={calorieSeries.meanDays} earliestRecordDate={earliestRecordDate}
           training={training.trainingCount} sleeps={sleep.valid} weights={weight.points} hasWeightRecords={Boolean(data.weights?.length)} />
       </Reveal>
 
-      <Reveal index={3} onceKey="trends-3">
+      <Reveal index={2} onceKey="trends-food">
         <Card testID="trends-food" style={st.card}>
-          <SectionHeader title="饮食摄入" tone="meal" />
+          <SectionHeader title="饮食摄入" tone="meal" info={{ label: "口径说明", testID: "trends-food-method", content: <>
+            <Text style={st.method}>数值取每日已知营养区间的中点。日均优先汇总已完结日期，仅今日有值时计入今日。有缺项的日期显示已知小计。虚线槽表示该项未知，空白表示未记录。</Text>
+            {foodMetric === "calories" && <Text style={st.method}>{target === null
+              ? "设置每日热量目标后显示目标线。"
+              : "横虚线为当前每日目标。区间下界高于目标 5% 以上才计入超出天数，含未核对常规份量的日期暂缓判定。"}</Text>}
+            {proteinReference && <Text testID="trends-protein-reference-note" style={st.method}>{proteinReference.note}</Text>}
+          </> }} />
           <SegmentedControl testID="trends-food-metric" value={foodMetric} onChange={setFoodMetric}
             options={[{ value: "calories", label: "热量" }, { value: "protein", label: "蛋白质" }]} />
           <View>
@@ -115,20 +191,20 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
           <BarChart key={foodMetric} testID="trends-food-chart" points={food.points} title={`饮食${foodName}`} unit={foodUnit} hue={color.mealGraphic}
             digits={foodMetric === "calories" ? 0 : 1} target={foodMetric === "calories" ? target : null}
             unknownLabel={(point) => `已记录 ${point.count} 餐，${foodName}未知${point.knownAny ? "，已有其他营养数值" : ""}`} />
-          <InfoDisclosure label="口径说明" testID="trends-food-method">
-            <Text style={st.method}>数值取每日已知营养区间的中点。日均优先汇总已完结日期，仅今日有值时计入今日。有缺项的日期显示已知小计。虚线槽表示该项未知，空白表示未记录。</Text>
-            {foodMetric === "calories" && <Text style={st.method}>
-              {target === null ? "设置每日热量目标后显示目标线。" : "横虚线为当前每日目标。区间下界高于目标 5% 以上才计入超出天数，含未核对常规份量的日期暂缓判定。"}
-            </Text>}
-            {proteinReference && <Text testID="trends-protein-reference-note" style={st.method}>{proteinReference.note}</Text>}
-          </InfoDisclosure>
         </Card>
       </Reveal>
+
+      <WeightTrendSection weight={weight} health={health} today={today} dates={dates}
+        comparison={weightComparison} onOpenWeight={onOpenWeight} />
 
       <Reveal index={4} onceKey="trends-4">
         <View testID="trends-training" style={st.stack}>
           <Card style={st.card}>
-            <SectionHeader title="训练负荷" tone="training" />
+            <SectionHeader title="训练负荷" tone="training" info={{ label: "口径说明", testID: "trends-strength-method", content: <Text style={st.method}>
+              {strengthMetric === "volume"
+                ? "合计总重口径的 kg 工作组（重量 × 次数），排除热身组。每只、lb、自重和口径未填的记录可在动作趋势回看。"
+                : "每条保存的训练计 1 次，包含力量与有氧。同一天多条相加，空白日期无记录。"}
+            </Text> }} />
             <SegmentedControl testID="trends-strength-metric" value={strengthMetric} onChange={setStrengthMetric}
               options={[{ value: "volume", label: "力量容量" }, { value: "count", label: "训练次数" }]} />
             <View>
@@ -142,26 +218,24 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
             <BarChart key={strengthMetric} testID="trends-strength-chart" points={strength} title={strengthMetric === "volume" ? "力量容量（总重 kg）" : "训练次数"}
               unit={strengthUnit} hue={moduleTone.training.hue} digits={0}
               unknownLabel={() => "已有力量记录，无可汇总的总重 kg 工作组"} />
-            <InfoDisclosure label="口径说明">
-              <Text style={st.method}>{strengthMetric === "volume"
-                ? "合计总重口径的 kg 工作组（重量 × 次数），排除热身组。每只、lb、自重和口径未填的记录可在动作趋势回看。"
-                : "每条保存的训练计 1 次，包含力量与有氧。同一天多条相加，空白日期无记录。"}</Text>
-            </InfoDisclosure>
           </Card>
-          <Card style={st.card}>
-            <SectionHeader title="有氧时长" tone="training" />
+          {data.trainings.some((record) => record.mode === "cardio") && <Card style={st.card}>
+            <SectionHeader title="有氧时长" tone="training" info={{ label: "口径说明", testID: "trends-cardio-method", content: <Text style={st.method}>
+              按日合计已填写的有氧时长。虚线槽表示时长未知，空白表示无有氧记录。
+            </Text> }} />
+            {training.cardioSessions === 0 ? <Text style={st.small}>这个区间暂无有氧记录。</Text> : <>
             <Text testID="trends-cardio-total" style={st.reading}>{cardioTotal === null ? "—" : formatNumber(cardioTotal, 0)}
               {cardioTotal !== null && <Text style={st.readingUnit}> 分钟</Text>}
             </Text>
             <Text style={st.small}>有值 {knownCount(training.cardioMinutes)}/{days} 天 · {training.cardioSessions} 次有氧记录</Text>
             <BarChart testID="trends-cardio-chart" points={training.cardioMinutes} title="有氧时长" unit="分钟" hue={moduleTone.training.hue} digits={0}
               unknownLabel={() => "已有有氧记录，时长未知"} compact />
-            <InfoDisclosure label="口径说明">
-              <Text style={st.method}>按日合计已填写的有氧时长。虚线槽表示时长未知，空白表示无有氧记录。</Text>
-            </InfoDisclosure>
-          </Card>
+            </>}
+          </Card>}
           {activeAction && <Card testID="trends-action" style={st.card}>
-            <SectionHeader title="动作趋势" tone="training" />
+            <SectionHeader title="动作趋势" tone="training" info={{ label: "口径说明", testID: "trends-action-method", content: <Text style={st.method}>
+              {actionMetric === "max" ? "每次训练取工作组最大值" : "每次训练合计工作组"}，排除热身组。区间内至少有两次训练后对比首末变化。按相同单位与重量口径比较{activeAction.basis === "per-hand" ? "，每只重量单独计算" : ""}。
+            </Text> }} />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} testID="trends-action-selector" contentContainerStyle={st.actionOptions}>
               {training.actions.map((action, index) => <PressScale key={action.id} testID={`trends-action-option-${index}`} accessibilityRole="button"
                 accessibilityLabel={`${action.name}，${action.unit}，${action.basisLabel}`} accessibilityState={{ selected: action.id === activeAction.id }}
@@ -180,20 +254,23 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
 
       <Reveal index={5} onceKey="trends-5">
         {sleepInRange < 3 ? <Card testID="trends-sleep-minimum" style={st.card}>
-          <SectionHeader title={sleepTitle} tone="sleep" />
+          <SectionHeader title={sleepTitle} tone="sleep" info={{ label: "口径说明", testID: "trends-sleep-method", content: <Text style={st.method}>
+            按记录的入睡、起床时间与已填清醒时长估算。同一天多条记录先取平均。
+          </Text> }} />
           <Text style={st.small}>睡眠基础趋势至少需要 3 条有效记录；当前区间已有 {sleepInRange} 条。</Text>
         </Card> : <View testID="trends-sleep" style={st.stack}>
           <Card style={st.card}>
-            <SectionHeader title={sleepTitle} tone="sleep" />
+            <SectionHeader title={sleepTitle} tone="sleep" info={{ label: "口径说明", testID: "trends-sleep-method", content: <Text style={st.method}>
+              按记录的入睡、起床时间与已填清醒时长估算。同一天多条记录先取平均。
+            </Text> }} />
             <Text testID="trends-sleep-mean" style={st.reading}>{formatNumber(sleep.mean!)}<Text style={st.readingUnit}> 小时</Text></Text>
             <Text style={st.small}>有值 {knownCount(sleep.hours)}/{days} 天 · {sleepInRange} 条样本</Text>
             <BarChart testID="trends-sleep-chart" points={sleep.hours} title={sleepTitle} unit="小时" hue={moduleTone.sleep.hue} />
-            <InfoDisclosure label="口径说明">
-              <Text style={st.method}>按记录的入睡、起床时间与已填清醒时长估算。同一天多条记录先取平均。</Text>
-            </InfoDisclosure>
           </Card>
           <Card style={st.card}>
-            <SectionHeader title="入睡时间分布" tone="sleep" />
+            <SectionHeader title="入睡时间分布" tone="sleep" info={{ label: "口径说明", testID: "trends-bedtime-method", content: <Text style={st.method}>
+              每点对应一条记录，归属起床日期。时间均值按 24 小时时钟计算；波动为入睡时刻的标准差。午夜前后连续排列。
+            </Text> }} />
             <View testID="trends-sleep-regularity" style={st.stack}>
               <View>
                 <Text style={st.small}>入睡时间波动</Text>
@@ -207,60 +284,8 @@ export function Trends({ data, contentStyle, onOpenWeight, days: controlledDays,
               </View>
             </View>
             <DotChart testID="trends-bedtime-chart" dates={dates} points={sleep.bedtimes} title="入睡时间" hue={moduleTone.sleep.hue} clock />
-            <InfoDisclosure label="口径说明">
-              <Text style={st.method}>每点对应一条记录，归属起床日期。时间均值按 24 小时时钟计算；波动为入睡时刻的标准差。午夜前后连续排列。</Text>
-            </InfoDisclosure>
           </Card>
         </View>}
-      </Reveal>
-
-      <Reveal index={6} onceKey="trends-6">
-        <View testID="trends-weight" style={st.stack}>
-        <Card style={st.card}>
-          <SectionHeader title="体重趋势" tone="weight" trailing={
-            <PressScale testID="trends-add-weight" accessibilityRole="button" accessibilityLabel="记体重" onPress={() => onOpenWeight()} style={st.addButton}>
-              <Text style={st.addText}>+ 记体重</Text>
-            </PressScale>
-          } />
-          {weightMean !== null && <View>
-            <Text style={st.small}>{hasRollingWeightMean ? rollingWeightAverageLabel(weight.rolling7AnchorDate, today) : "区间均值"}</Text>
-            <Text testID="trends-weight-average" style={[st.reading, { color: weightTone.text }]}>
-              {formatWeightNumber(weightMean, weightUnit, 1)}<Text style={st.readingUnit}> {weightUnitLabel(weightUnit)}</Text>
-            </Text>
-            {weeklyWeightDelta !== null && <Text style={st.small}>较前 7 日均值变化 <Text testID="trends-weight-delta">{formatWeightDelta(weeklyWeightDelta, weightUnit)}</Text></Text>}
-          </View>}
-          <View>
-            <Text style={st.small}>{weight.latest ? "最近一次测量 · 单点参考" : "还没有体重记录"}</Text>
-            <Text testID="trends-weight-latest" style={[weightMean === null ? st.reading : st.small, { color: weightTone.text }]}>
-              {weight.latest ? formatWeight(weight.latest.weightKg, weightUnit, 1) : "—"}
-            </Text>
-            {weight.latest && <Text style={st.small}>{weightTimestamp(weight.latest)}</Text>}
-          </View>
-          {weight.latest && <View style={st.samples}>
-            {weeklyWeightDelta === null && <Text style={st.small}>区间 {weight.inRangeDays} 天有测量</Text>}
-            <Text style={st.small}>近 7 日 {weight.rolling7Days} 天 · 前 7 日 {weight.previousRolling7Days} 天</Text>
-          </View>}
-          <DotChart testID="trends-weight-chart" dates={dates} points={weight.points} title="体重测量" hue={weightTone.hue} weightUnit={weightUnit} />
-          <InfoDisclosure label="口径说明">
-            <Text style={st.method}>每点为一次实际测量。周均值以最近测量日期为截止，每天取最后一次测量。每周至少有 2 天样本才显示周均变化。区间均值按区间内测量次数计算。</Text>
-          </InfoDisclosure>
-        </Card>
-          <View testID="trends-weight-goal" style={st.goalContext}>
-            <Text style={st.small}>{health.age.label}</Text>
-            {health.age.adultApplicable && health.weight.targetKg !== null
-              ? <><Text style={st.goalTitle}>阶段建议 {formatWeight(health.weight.targetKg, weightUnit, 1)}{health.weight.targetStatus ? ` · ${health.weight.targetStatus}` : ""}</Text>
-                <Text style={st.caption}>基于已保存资料与健康目标。{health.weight.detail}</Text></>
-              : <Text style={st.caption}>{health.age.adultApplicable ? health.weight.detail : health.age.reason}</Text>}
-          </View>
-          {weight.recent.length > 0 && <View testID="trends-weight-recent" style={st.subsection}>
-            <Text style={st.subTitle}>最近 3 次测量</Text>
-            {weight.recent.map((record) => <PressScale key={record.id} testID={`trends-weight-record-${record.id}`} accessibilityRole="button"
-              accessibilityLabel={`编辑体重 ${weightTimestamp(record)} ${formatWeight(record.weightKg, weightUnit, 1)}`} onPress={() => onOpenWeight(record.id)} style={st.weightRow}>
-              <View style={st.weightRowMain}><Text style={st.weightRowDate}>{weightTimestamp(record)}</Text>{record.note ? <Text style={st.caption} numberOfLines={1}>{record.note}</Text> : null}</View>
-              <Text style={[st.weightRowValue, { color: weightTone.text }]}>{formatWeightNumber(record.weightKg, weightUnit, 1)} <Text style={st.small}>{weightUnitLabel(weightUnit)}</Text></Text><Text style={st.chevron}>›</Text>
-            </PressScale>)}
-          </View>}
-        </View>
       </Reveal>
     </ScrollView>
   );
@@ -349,15 +374,12 @@ function ActionChart({ action, metric }: { action: ActionTrend; metric: "max" | 
         <Text style={[st.axisLabel, st.chartDate]}>{point.date.slice(5)}</Text>
       </View>)}
     </ScrollView>
-    <InfoDisclosure label="口径说明">
-      <Text style={st.method}>{metric === "max" ? "每次训练取工作组最大值" : "每次训练合计工作组"}，排除热身组。区间内至少有两次训练后对比首末变化。按相同单位与重量口径比较{action.basis === "per-hand" ? "，每只重量单独计算" : ""}。</Text>
-    </InfoDisclosure>
   </View>;
 }
 
 /** Real samples only: multiple records retain their dots and missing dates retain their columns. */
 function DotChart({ dates, points, title, hue, clock = false, testID, weightUnit }: {
-  dates: string[]; points: TrendDot[]; title: string; hue: string; clock?: boolean; testID: string; weightUnit?: WeightDisplayUnit;
+  dates: readonly string[]; points: TrendDot[]; title: string; hue: string; clock?: boolean; testID: string; weightUnit?: WeightDisplayUnit;
 }) {
   const st = useThemedStyles(createStyles);
   const values = points.map((point) => point.value);
@@ -444,6 +466,8 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   sessionPlot: { minWidth: "100%", gap: 8, paddingTop: 12 },
   sessionColumn: { flex: 1, minWidth: 42, alignItems: "center" },
   sessionSlot: { width: 22, height: 78, justifyContent: "flex-end", borderBottomWidth: 1, borderBottomColor: color.line },
+  comparison: { gap: space.xs, borderTopWidth: 1, borderColor: color.line, paddingTop: space.md },
+  comparisonTitle: { ...type.label },
   dotChart: { marginTop: space.xs },
   plotRow: { flexDirection: "row", height: 112 },
   yAxis: { width: 40, justifyContent: "space-between", paddingRight: 4 },

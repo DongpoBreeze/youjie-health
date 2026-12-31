@@ -92,17 +92,19 @@ export function sleepTimelineTicks(model: Pick<SleepTimeline, 'axisStart' | 'axi
 }
 
 /** Moving one handle preserves the other and cannot cross it or leave the visible axis. */
-export function moveSleepTimeline(model: SleepTimeline, endpoint: SleepTimeEndpoint, offsetMinutes: number) {
+export function moveSleepTimeline(model: SleepTimeline, endpoint: 'fell', offsetMinutes: number): { fell: string };
+export function moveSleepTimeline(model: SleepTimeline, endpoint: 'woke', offsetMinutes: number): { woke: string };
+export function moveSleepTimeline(model: SleepTimeline, endpoint: SleepTimeEndpoint, offsetMinutes: number): { fell: string } | { woke: string };
+export function moveSleepTimeline(model: SleepTimeline, endpoint: SleepTimeEndpoint, offsetMinutes: number): { fell: string } | { woke: string } {
   if (!Number.isFinite(offsetMinutes)) throw new Error('请选择有效时间。');
   const minutes = (model.axisEnd - model.axisStart) / 60000;
   const snapped = Math.round(offsetMinutes / SLEEP_TIME_STEP_MINUTES) * SLEEP_TIME_STEP_MINUTES;
   const fellOffset = (model.fellAt - model.axisStart) / 60000;
   const wokeOffset = (model.wokeAt - model.axisStart) / 60000;
-  const next = endpoint === 'fell'
-    ? Math.max(0, Math.min(wokeOffset - 1, snapped))
-    : Math.min(minutes, Math.max(fellOffset + 1, snapped));
-  return {
-    fell: sleepLocalTimeLabel(endpoint === 'fell' ? model.axisStart + next * 60000 : model.fellAt),
-    woke: sleepLocalTimeLabel(endpoint === 'woke' ? model.axisStart + next * 60000 : model.wokeAt),
-  };
+  if (endpoint === 'fell') {
+    const next = Math.max(0, Math.min(wokeOffset - 1, snapped));
+    return { fell: sleepLocalTimeLabel(model.axisStart + next * 60000) };
+  }
+  const next = Math.min(minutes, Math.max(fellOffset + 1, snapped));
+  return { woke: sleepLocalTimeLabel(model.axisStart + next * 60000) };
 }

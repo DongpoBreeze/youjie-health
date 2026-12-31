@@ -6,14 +6,14 @@ import type { ExerciseTemplate, TrainingRecord, WorkoutTemplate } from "../types
 import { persistMedia } from "../storage";
 import { sessionProgressionSummary } from "../domain";
 import { type FormSession, useFormDraft, useFormSession } from "./useFormDraft";
-import { Banner, Card, Choice, DraftStatus, Field, Note, Sheet, VideoAttachment, useBaseStyles } from "./components";
+import { Banner, Card, DraftStatus, Field, Note, Sheet, VideoAttachment, useBaseStyles } from "./components";
 import { errorText, notify, parseDateTime } from "./format";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
 import { animateLayout } from "./motion";
 import { DateTimeField } from "./date-time-field";
 import type { DraftKey, TrainingDraft } from "./app-types";
-import { TrainingExerciseCard } from "./training-exercise-card";
+import { TrainingChoice, TrainingExerciseCard } from "./training-exercise-card";
 import {
   blockPlan, buildTrainingDraft, buildWorkoutTemplate, builtInExerciseNames, changeBlockPlan, emptyBlock,
   MAX_EXERCISES, MAX_SETS, previewTrainingExercise, resolvedBlockPlan, restoreTrainingDraft,
@@ -243,9 +243,8 @@ export function TrainingForm({
         {Boolean(error) && (
           <Banner text={error} danger onClose={() => setError("")} />
         )}
-        <Choice
+        <TrainingChoice
           label="运动类型"
-          tone="training"
           value={form.mode}
           choices={[
             ["strength", "力量"],
@@ -437,23 +436,20 @@ export function TrainingForm({
               {feedbackOpen && (
                 <View style={st.feedbackBody}>
                   <Text style={st.feedbackHint}>按本次整体感受填写；再次点选可取消，未填写也能保存。</Text>
-                  <Choice
+                  <TrainingChoice
                     label="身体与关节状态"
-                    tone="training"
                     value={form.pain}
                     choices={[["no", "无不适"], ["yes", "有不适"]]}
                     onChange={(value) => update({ pain: form.pain === value ? "unknown" : value })}
                   />
-                  <Choice
+                  <TrainingChoice
                     label="动作稳定性"
-                    tone="training"
                     value={form.controlled}
                     choices={[["yes", "稳定可控"], ["no", "控制不足"]]}
                     onChange={(value) => update({ controlled: form.controlled === value ? "unknown" : value })}
                   />
-                  <Choice
+                  <TrainingChoice
                     label="组间余力 (RIR)"
-                    tone="training"
                     value={form.rir}
                     choices={[["0", "0"], ["1", "1"], ["2", "2"], ["3", "3"], ["4+", "4+"]]}
                     onChange={(value) => update({ rir: form.rir === value ? "unknown" : value })}
@@ -517,7 +513,7 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   ledgerCap: { ...type.heading },
   off: { opacity: 0.35 },
   templateButton: {
-    flexDirection: "row", alignItems: "center", gap: 5, minHeight: 32, paddingHorizontal: 12,
+    flexDirection: "row", alignItems: "center", gap: 5, minHeight: 44, paddingHorizontal: 12,
     borderRadius: radius.pill, backgroundColor: color.trainingTint,
   },
   templateButtonText: { ...type.small, ...type.numeric, fontWeight: "700", color: color.trainingText },
@@ -531,23 +527,23 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   templateExercises: { ...type.small, ...type.numeric },
   templateEmpty: { ...type.small, padding: space.md },
   templateBlank: {
-    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, minHeight: 40,
+    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, minHeight: 44,
     borderRadius: radius.input, backgroundColor: color.sunken,
   },
   templateBlankText: { ...type.label, color: color.inkSoft },
   titleRow: { flexDirection: "row", alignItems: "stretch", gap: space.sm },
   titleField: { flex: 1, minWidth: 0, minHeight: 58, justifyContent: "center", paddingHorizontal: 14, paddingVertical: 6, borderRadius: radius.input, borderWidth: 1, borderColor: color.inputBorder, backgroundColor: color.surface },
   titleLabel: { ...type.small, fontWeight: "700", color: color.trainingText },
-  titleInput: { ...type.heading, minHeight: 28, padding: 0 },
+  titleInput: { ...type.heading, minHeight: 44, padding: 0 },
   saveTemplate: {
-    width: 76, alignItems: "center", justifyContent: "center", gap: 3, borderRadius: radius.input,
+    width: 76, minHeight: 44, alignItems: "center", justifyContent: "center", gap: 3, borderRadius: radius.input,
     backgroundColor: color.trainingTint,
   },
   saveTemplateDim: { opacity: 0.5 },
   saveTemplateText: { ...type.small, fontWeight: "700", color: color.trainingText },
   templateMessage: { ...type.small, ...type.numeric, color: color.trainingText, marginTop: 6, paddingHorizontal: 2 },
   blocks: { gap: space.md, marginTop: space.md },
-  removeVideo: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
+  removeVideo: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   addBlock: {
     flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 48, marginTop: space.sm,
     borderRadius: radius.input, backgroundColor: color.trainingTint,
@@ -571,6 +567,6 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   attachIcon: {
     width: 40, height: 40, borderRadius: 20, backgroundColor: color.trainingTint, alignItems: "center", justifyContent: "center",
   },
-  attachAdd: { minHeight: 36, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: color.training, justifyContent: "center" },
+  attachAdd: { minHeight: 44, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: color.training, justifyContent: "center" },
   attachAddText: { ...type.label, color: color.onTraining },
 });

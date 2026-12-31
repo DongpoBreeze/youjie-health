@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyData, type AppData } from '../src/types';
-import { upsertMeal, upsertSleep, upsertTraining, upsertWorkoutTemplate } from '../src/record-updates';
+import { deleteWorkoutTemplate, renameWorkoutTemplate, upsertMeal, upsertSleep, upsertTraining, upsertWorkoutTemplate } from '../src/record-updates';
 import type { MealDraft, SleepDraft, TrainingDraft } from '../src/ui/app-types';
 
 const meal = (foodName: string) => ({ foodName, mealType: 'lunch', occurredAt: '2026-10-23T04:00:00.000Z' }) as unknown as MealDraft;
@@ -54,4 +54,28 @@ test('workout templates match names case-insensitively and keep their id', () =>
   assert.equal(second.workoutTemplates![0].id, first.workoutTemplates![0].id);
   assert.equal(second.workoutTemplates![0].name, 'push');
   assert.equal(second.workoutTemplates![0].exercises[0].name, '深蹲');
+});
+
+test('renaming a workout template trims names, rejects empty or duplicate names, and preserves its id', () => {
+  const template = (name: string) => ({ name, exercises: [{ name, setCount: 3, weightUnit: 'kg' }] }) as never;
+  let current = upsertWorkoutTemplate(emptyData(), template(' Push '));
+  current = upsertWorkoutTemplate(current, template('Pull'));
+  const [first, second] = current.workoutTemplates!;
+  const renamed = renameWorkoutTemplate(current, first.id, '  Upper Body  ');
+  assert.equal(renamed.workoutTemplates![0].id, first.id);
+  assert.equal(renamed.workoutTemplates![0].name, 'Upper Body');
+  assert.equal(current.workoutTemplates![0].name, 'Push');
+  assert.throws(() => renameWorkoutTemplate(current, first.id, '   '), /不能为空/);
+  assert.throws(() => renameWorkoutTemplate(current, first.id, ` ${second.name.toUpperCase()} `), /同名/);
+  assert.throws(() => renameWorkoutTemplate(current, 'missing', 'Upper Body'), /找不到/);
+});
+
+test('deleting a workout template removes only the requested item and leaves absent ids unchanged', () => {
+  const template = (name: string) => ({ name, exercises: [] }) as never;
+  let current = upsertWorkoutTemplate(emptyData(), template('Push'));
+  current = upsertWorkoutTemplate(current, template('Pull'));
+  const id = current.workoutTemplates![0].id;
+  const deleted = deleteWorkoutTemplate(current, id);
+  assert.deepEqual(deleted.workoutTemplates!.map((item) => item.name), ['Pull']);
+  assert.equal(deleteWorkoutTemplate(deleted, id), deleted);
 });

@@ -5,7 +5,7 @@ import { moveSleepTimeline, SLEEP_TIME_STEP_MINUTES, sleepClockLabel, sleepLocal
 import { space, type ThemeTokens } from './theme';
 import { useTheme, useThemedStyles } from './theme-provider';
 
-type Selection = { fell: string; woke: string };
+type Selection = { fell: string } | { woke: string };
 
 function TimeHandle({ endpoint, model, width, disabled, onChange, onDragStart, onDragEnd }: {
   endpoint: SleepTimeEndpoint;

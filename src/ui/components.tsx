@@ -148,21 +148,33 @@ export function Card({ children, style, testID, padded = true }: {
   return <View testID={testID} style={[s.card, padded && s.cardPadded, style]}>{children}</View>;
 }
 
-export function SectionHeader({ title, subtitle, trailing, tone }: {
+export function SectionHeader({ title, subtitle, trailing, tone, info }: {
   title: string;
   subtitle?: string;
   trailing?: React.ReactNode;
   tone?: ModuleKind;
+  info?: { label: string; testID?: string; content: React.ReactNode };
 }) {
-  const { moduleTone } = useTheme();
+  const [expanded, setExpanded] = useState(false);
+  const { color, moduleTone } = useTheme();
   const s = useBaseStyles();
   return (
-    <View style={s.sectionHeader}>
-      <View style={s.sectionText}>
-        <Text accessibilityRole="header" style={[s.sectionTitle, tone && { color: moduleTone[tone].text }]}>{title}</Text>
-        {subtitle ? <Text style={s.sectionSubtitle}>{subtitle}</Text> : null}
+    <View>
+      <View style={s.sectionHeader}>
+        <View style={s.sectionText}>
+          <Text accessibilityRole="header" style={[s.sectionTitle, tone && { color: moduleTone[tone].text }]}>{title}</Text>
+          {subtitle ? <Text style={s.sectionSubtitle}>{subtitle}</Text> : null}
+        </View>
+        <View style={s.sectionActions}>
+          {info && <Pressable testID={info.testID} accessibilityRole="button" accessibilityLabel={info.label}
+            accessibilityState={{ expanded }} aria-expanded={expanded} onPress={() => setExpanded((value) => !value)}
+            style={s.sectionInfoButton}>
+            <Ionicons name="information-circle-outline" size={21} color={color.inkSoft} />
+          </Pressable>}
+          {trailing}
+        </View>
       </View>
-      {trailing}
+      {info && expanded && <View>{info.content}</View>}
     </View>
   );
 }
@@ -189,19 +201,21 @@ export type SegmentedControlOption<T extends string | number> = {
   accessibilityHint?: string;
 };
 
-export function SegmentedControl<T extends string | number>({ value, options, onChange, testID, role = "button" }: {
+export function SegmentedControl<T extends string | number>({ value, options, onChange, testID, role = "button", disabled = false, accessibilityLabel }: {
   value: T;
   options: readonly SegmentedControlOption<T>[];
   onChange: (value: T) => void;
   testID?: string;
   role?: "button" | "tab" | "radio";
+  disabled?: boolean;
+  accessibilityLabel?: string;
 }) {
   const s = useBaseStyles();
   const selected = options.findIndex((option) => option.value === value);
   const segment = useSegmentSlide(options.length, selected);
   const groupRole = role === "tab" ? "tablist" : role === "radio" ? "radiogroup" : undefined;
   return (
-    <View testID={testID} accessibilityRole={groupRole} style={[s.track, s.segmentedTrack]} onLayout={segment.onLayout}>
+    <View testID={testID} accessibilityRole={groupRole} accessibilityLabel={accessibilityLabel} style={[s.track, s.segmentedTrack]} onLayout={segment.onLayout}>
       {selected >= 0 && segment.width > 0 && (
         <Animated.View pointerEvents="none" style={[s.trackThumb, s.segmentedThumb, s.segmentedSelection, {
           width: segment.width, transform: [{ translateX: segment.translateX }],
@@ -216,11 +230,13 @@ export function SegmentedControl<T extends string | number>({ value, options, on
             accessibilityRole={role}
             accessibilityLabel={option.accessibilityLabel ?? option.label}
             accessibilityHint={option.accessibilityHint}
-            accessibilityState={role === "radio" ? { checked: active } : { selected: active }}
+            accessibilityState={role === "radio" ? { checked: active, disabled } : { selected: active, disabled }}
+            aria-disabled={disabled}
             aria-checked={role === "radio" ? active : undefined}
             aria-selected={role === "tab" ? active : undefined}
             {...(role === "button" && { "aria-pressed": active })}
-            onPress={() => onChange(option.value)}
+            disabled={disabled}
+            onPress={() => { if (!disabled) onChange(option.value); }}
             style={({ pressed }) => [
               s.trackItem, s.segmentedItem,
               active && segment.width === 0 && s.segmentedSelection,
@@ -718,6 +734,8 @@ function createBaseStyles({ color, type, shadow }: ThemeTokens) {
   cardPadded: { padding: space.lg },
   sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md },
   sectionText: { flex: 1, minWidth: 0 },
+  sectionActions: { flexDirection: "row", alignItems: "center", gap: space.xs },
+  sectionInfoButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   sectionTitle: { ...type.title },
   sectionSubtitle: { ...type.small, marginTop: space.xs },
   segmentedTrack: { borderRadius: radius.pill, backgroundColor: color.softSurface },

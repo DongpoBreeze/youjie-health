@@ -113,15 +113,17 @@ export function CalorieArcGauge({ evaluation, calorieLabel, calorieSubtotal }: {
           {calorieLabel !== null && <Text style={st.small}>kcal · {calorieSubtotal ? "已知小计" : "估算"}</Text>}
         </View>
       </View>
-      <Text style={st.targetCaption} maxFontSizeMultiplier={1.25}>
-        {target === null ? "未设置热量目标" : `目标 ${target} kcal`}
-      </Text>
-      <View style={[st.status, { backgroundColor: tone.tint }]}>
-        {deltaLabel && <Text testID="today-target-delta" style={[st.statusText, { color: tone.text }]}>{deltaLabel}</Text>}
-        {deltaLabel && <Text aria-hidden style={[st.small, { color: tone.text }]}>·</Text>}
-        <Text testID="today-target-percent" style={[st.statusText, { color: tone.text }]}>
-          {target === null ? "可在「我的」中设置" : percentLabel}
+      <View style={st.targetRow}>
+        <Text style={st.targetCaption} maxFontSizeMultiplier={1.25}>
+          {target === null ? "未设置热量目标" : `目标 ${target} kcal`}
         </Text>
+        <View style={[st.status, { backgroundColor: tone.tint }]}>
+          {deltaLabel && <Text testID="today-target-delta" style={[st.statusText, { color: tone.text }]}>{deltaLabel}</Text>}
+          {deltaLabel && <Text aria-hidden style={[st.small, { color: tone.text }]}>·</Text>}
+          <Text testID="today-target-percent" style={[st.statusText, { color: tone.text }]}>
+            {target === null ? "可在「我的」中设置" : percentLabel}
+          </Text>
+        </View>
       </View>
     </View>
   );
@@ -130,7 +132,7 @@ export function CalorieArcGauge({ evaluation, calorieLabel, calorieSubtotal }: {
 function createStyles({ color, type }: ThemeTokens) {
   return StyleSheet.create({
     gauge: { alignItems: "center" },
-    dial: { width: "100%", maxWidth: 284, height: 178 },
+    dial: { width: "100%", maxWidth: 284, height: 150 },
     tick: { position: "absolute", borderRadius: radius.pill },
     uncertainTick: { opacity: 0.38 },
     overMarker: { borderWidth: 1, borderColor: color.overTargetGraphic },
@@ -140,11 +142,12 @@ function createStyles({ color, type }: ThemeTokens) {
       width: webGlowDiameter, height: webGlowDiameter, marginLeft: -webGlowDiameter / 2, top: glowCenterY - webGlowDiameter / 2,
       backgroundImage: `radial-gradient(circle, ${color.arcGlow} 0%, transparent 72%)`,
     } as ViewStyle,
-    readout: { position: "absolute", top: 66, left: "50%", marginLeft: -76, width: 152, alignItems: "center", gap: 1 },
+    readout: { position: "absolute", top: 62, left: "50%", marginLeft: -76, width: 152, alignItems: "center", gap: 1 },
     calories: { ...type.hero, fontSize: 48, lineHeight: 56, textAlign: "center", maxWidth: "100%" },
     unknown: { color: color.inkSoft },
     small: { ...type.small },
-    targetCaption: { ...type.small, ...type.numeric, maxWidth: "100%", textAlign: "center", marginBottom: space.xs },
+    targetRow: { width: "100%", flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: space.sm },
+    targetCaption: { ...type.small, ...type.numeric, maxWidth: "100%", flexShrink: 1, textAlign: "center" },
     status: {
       flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center",
       gap: space.xs, paddingHorizontal: space.md, paddingVertical: space.xs, borderRadius: radius.pill,

@@ -55,7 +55,7 @@ function greeting(hour: number) {
   return "晚上好";
 }
 
-function ActivityCard({ kind, value, unit, note, accessibilityLabel, onHistory, onAdd }: {
+function ActivityCard({ kind, value, unit, note, accessibilityLabel, onHistory, onAdd, detail }: {
   kind: "training" | "sleep";
   value: string;
   unit?: string;
@@ -63,6 +63,7 @@ function ActivityCard({ kind, value, unit, note, accessibilityLabel, onHistory, 
   accessibilityLabel: string;
   onHistory: () => void;
   onAdd: () => void;
+  detail?: React.ReactNode;
 }) {
   const { moduleTone } = useTheme();
   const st = useThemedStyles(createStyles);
@@ -82,6 +83,7 @@ function ActivityCard({ kind, value, unit, note, accessibilityLabel, onHistory, 
         </Text>
         <Text style={st.small}>{note}</Text>
       </PressScale>
+      {detail}
       <PressScale accessibilityRole="button" accessibilityLabel={actionLabel} onPress={onAdd} style={st.metricAdd}>
         <Ionicons name="add" size={15} color={tone.text} />
         <Text style={[st.metricLabel, { color: tone.text }]}>{actionLabel}</Text>
@@ -132,6 +134,7 @@ export function Today({
   backgroundMeals = {},
   onRetryBackgroundMeal,
   onCancelBackgroundMeal,
+  scrollRef,
 }: {
   data: AppData;
   contentStyle: StyleProp<ViewStyle>;
@@ -147,12 +150,14 @@ export function Today({
   backgroundMeals?: Record<string, BackgroundMealJob>;
   onRetryBackgroundMeal?: (id: string) => void;
   onCancelBackgroundMeal?: (id: string) => void;
+  scrollRef?: React.RefObject<ScrollView | null>;
 }) {
   const { color, moduleTone } = useTheme();
   const { weightUnit } = usePreferences();
   const base = useBaseStyles();
   const st = useThemedStyles(createStyles);
   const [showLocal, setShowLocal] = useState(false);
+  const [showRhythm, setShowRhythm] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
   const [selectedHour, setSelectedHour] = useState<number | null>(null);
   const [nowDate, setNowDate] = useState(() => new Date());
@@ -233,6 +238,11 @@ export function Today({
       && (status.isIncomplete || (["calories", "protein", "carbs", "fat"] as const).some((nutrient) => status[nutrient] === null))))
     .sort((a, b) => Date.parse(b.record.occurredAt) - Date.parse(a.record.occurredAt));
   const mealToConfirm = pendingMeals.find(({ status }) => status.hasUnconfirmedSuggestedQuantity)?.record;
+  const otherPendingMeals = pendingMeals.filter(({ record, status }) => {
+    const onlyNeedsReview = status.hasUnconfirmedSuggestedQuantity && !status.isIncomplete
+      && (['calories', 'protein', 'carbs', 'fat'] as const).every((nutrient) => status[nutrient] !== null);
+    return record.id !== mealToConfirm?.id || !onlyNeedsReview;
+  });
   const calories = nutrients.calories.total;
   const aiSummaries = data.summaries.filter((record) => record.date === date && record.source === "ai");
   const hasCurrentAiSummary = aiSummaries.some((record) => record.status !== "stale" && isAiSummaryCurrent(record, data));
@@ -262,11 +272,16 @@ export function Today({
     : "按记录时间估算 · 非设备测量";
   const recentSleeps = [...sleeps].sort((a, b) => Date.parse(b.wokeAt) - Date.parse(a.wokeAt));
   const quality = recentSleeps.find((record) => record.quality)?.quality;
-  const latestTraining = [...trainings].sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt))[0];
+  const latestTraining = [...data.trainings].sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt))[0];
+  const latestTrainingDate = latestTraining ? recordDate(latestTraining) : null;
+  const latestTrainingSleep = latestTrainingDate === null ? null
+    : dailySleepHours(data.sleeps.filter((record) => recordDate(record) === latestTrainingDate));
+  const latestTrainingPrefix = latestTrainingDate === date ? `${timeLabel(latestTraining!.occurredAt)} · `
+    : latestTrainingDate ? `${latestTrainingDate.slice(0, 4) === date.slice(0, 4) ? "" : `${latestTrainingDate.slice(0, 4)}-`}${latestTrainingDate.slice(5)} · ` : "";
   const latestTrainingAdvice = latestTraining
     ? latestTraining.mode === "cardio" && latestTraining.durationMinutes === undefined
       ? "本次活动时长未完整填写，可补充后再回顾。"
-      : trainingAdvice(latestTraining, data.trainings, sleepTotal)
+      : trainingAdvice(latestTraining, data.trainings, latestTrainingSleep)
     : null;
   const calorieSubtotal = nutrients.calories.missingMeals > 0 || incompleteMeals > 0;
   const target = data.profile.calorieTarget ?? null;
@@ -387,6 +402,11 @@ export function Today({
             <Text style={[st.small, st.flex]}>完成饮食估算后，这里会显示蛋白质、碳水和脂肪。</Text>
           </View>
         )}
+        <PressScale testID="today-add-meal" accessibilityRole="button" accessibilityLabel="记饮食"
+          onPress={() => onOpen("meal")} style={st.addMeal}>
+          <Ionicons name="add" size={20} color={color.onPrimary} />
+          <Text style={st.addMealText}>记饮食</Text>
+        </PressScale>
         {mealToConfirm && (
           <PressScale testID="today-suggested-notice" accessibilityRole="button" accessibilityLabel={`核对${mealToConfirm.foodName}的食用量`} onPress={() => onCompleteMeal(mealToConfirm.id)}
             style={st.suggestedNotice}>
@@ -398,7 +418,7 @@ export function Today({
     </Reveal>
   );
 
-  const pending = (analyzingMeals.length > 0 || failedBgMeals.length > 0 || pendingMeals.length > 0) && (
+  const pending = (analyzingMeals.length > 0 || failedBgMeals.length > 0 || otherPendingMeals.length > 0) && (
     <Reveal index={3} onceKey="today-pending" style={st.column}>
       {(analyzingMeals.length > 0 || failedBgMeals.length > 0) && <Card testID="today-background-meals">
         <SectionHeader title={analyzingMeals.length > 0 ? "后台识别队列" : "后台识别待重试"} />
@@ -442,9 +462,9 @@ export function Today({
           );
         })}
       </Card>}
-      {pendingMeals.length > 0 && <Card testID="today-incomplete-meals">
+      {otherPendingMeals.length > 0 && <Card testID="today-incomplete-meals">
         <SectionHeader title="待完善的餐食" />
-        {pendingMeals.slice(0, 3).map(({ record, status }) => {
+        {otherPendingMeals.slice(0, 3).map(({ record, status }) => {
           const suggested = status.hasUnconfirmedSuggestedQuantity;
           return <PressScale key={record.id} testID={"today-incomplete-meal-" + record.id} accessibilityRole="button" accessibilityLabel={(suggested ? "核对" : "补录") + record.foodName + "食用量"} onPress={() => onCompleteMeal(record.id)} style={st.pendingMeal}>
             <View style={st.pendingCopy}>
@@ -455,8 +475,8 @@ export function Today({
             <Text style={st.pendingAction}>{suggested ? "去核对克数 ›" : "去补录食用量 ›"}</Text>
           </PressScale>;
         })}
-        {pendingMeals.length > 3 && <PressScale testID="today-incomplete-more" accessibilityRole="button" onPress={() => onModuleHistory("meal")} style={st.pendingMore}>
-          <Text style={st.linkText}>还有 {pendingMeals.length - 3} 餐 · 查看饮食历史 ›</Text>
+        {otherPendingMeals.length > 3 && <PressScale testID="today-incomplete-more" accessibilityRole="button" onPress={() => onModuleHistory("meal")} style={st.pendingMore}>
+          <Text style={st.linkText}>还有 {otherPendingMeals.length - 3} 餐 · 查看饮食历史 ›</Text>
         </PressScale>}
       </Card>}
     </Reveal>
@@ -467,11 +487,31 @@ export function Today({
       <View style={st.metrics}>
         <ActivityCard kind="training" value={String(trainings.length)} unit="次" note={trainingNote}
           accessibilityLabel={`查看训练历史，今日训练 ${trainings.length} 次`}
-          onHistory={() => onModuleHistory("training")} onAdd={() => onOpen("training")} />
+          onHistory={() => onModuleHistory("training")} onAdd={() => onOpen("training")}
+          detail={<View testID="today-training-detail" style={st.activityDetail}>
+            <Text style={st.activityDetailHeading}>最近训练</Text>
+            {latestTraining ? <PressScale testID="today-latest-training" accessibilityRole="button"
+              accessibilityLabel={`查看最近训练：${latestTraining.exercise}`} onPress={() => onEdit("training", latestTraining.id)}
+              style={st.recentTraining}>
+              <Text style={st.detailTitle}>{latestTrainingPrefix}{latestTraining.exercise}</Text>
+              <Ionicons name="chevron-forward" size={14} color={color.inkSoft} />
+              <Text testID="today-training-advice" style={st.detailNote}>{latestTrainingAdvice}</Text>
+            </PressScale> : <Text style={st.detailNote}>记录训练后可查看本地建议。</Text>}
+          </View>} />
         <ActivityCard kind="sleep" value={sleepValue} unit={knownSleeps.length ? "h" : undefined}
           note={knownSleeps.length ? "按时段估算" : sleeps.length ? "待补时长" : "今日未记录"}
           accessibilityLabel={`查看睡眠历史，${knownSleeps.length ? `今日约 ${sleepValue} 小时` : sleepNote}`}
-          onHistory={() => onModuleHistory("sleep")} onAdd={() => onOpen("sleep")} />
+          onHistory={() => onModuleHistory("sleep")} onAdd={() => onOpen("sleep")}
+          detail={<View testID="today-sleep-detail" style={st.activityDetail}>
+            <Text style={st.activityDetailHeading}>睡眠质量</Text>
+            {quality !== undefined && <View style={st.qualityRow}>
+              <Text testID="today-sleep-quality" style={st.detailNote}>主观质量 {quality} / 5</Text>
+              <View style={st.qbar} accessible accessibilityLabel={`主观质量 ${quality} / 5`}>
+                {[1, 2, 3, 4, 5].map((step) => <View key={step} style={[st.qstep, step <= quality && { backgroundColor: color.sleep }]} />)}
+              </View>
+            </View>}
+            <Text testID="today-sleep-note" style={st.detailNote}>{sleepNote}</Text>
+          </View>} />
       </View>
       <ModuleSurface kind="weight">
         <PressScale testID="today-weight-shortcut" accessibilityRole="button" accessibilityLabel={weightLabel}
@@ -495,34 +535,6 @@ export function Today({
     </Reveal>
   );
 
-  const details = (
-    <Reveal index={5} onceKey="today-details">
-      <Card testID="today-training-sleep-detail">
-        <View testID="today-training-detail">
-          <SectionHeader title="最近训练与建议" tone="training" />
-          {latestTraining ? <PressScale accessibilityRole="button" accessibilityLabel={"查看最近训练：" + latestTraining.exercise} onPress={() => onEdit("training", latestTraining.id)} style={st.trainingDetail}>
-            <View style={st.detailTitleRow}>
-              <Text testID="today-latest-training" style={st.detailTitle}>{timeLabel(latestTraining.occurredAt)} · {latestTraining.exercise}</Text>
-              <Ionicons name="chevron-forward" size={14} color={color.inkSoft} />
-            </View>
-            <Text testID="today-training-advice" style={st.detailNote}>{latestTrainingAdvice}</Text>
-          </PressScale> : <Text style={st.detailNote}>记录训练后可查看本地建议。</Text>}
-        </View>
-        <View style={st.detailDivider} />
-        <View testID="today-sleep-detail">
-          <SectionHeader title="睡眠质量" tone="sleep" />
-          {quality !== undefined && <View style={st.qualityRow}>
-            <Text testID="today-sleep-quality" style={st.detailNote}>主观质量 {quality} / 5</Text>
-            <View style={st.qbar} accessible accessibilityLabel={"主观质量 " + quality + " / 5"}>
-              {[1, 2, 3, 4, 5].map((step) => <View key={step} style={[st.qstep, step <= quality && { backgroundColor: color.sleep }]} />)}
-            </View>
-          </View>}
-          <Text testID="today-sleep-note" style={st.detailNote}>{sleepNote}</Text>
-        </View>
-      </Card>
-    </Reveal>
-  );
-
   const summaryCard = (
     <Reveal index={7} onceKey="today-summary">
       <Card>
@@ -542,7 +554,7 @@ export function Today({
         {showLocal && <MarkdownText value={summaryMarkdown(data, date, { includeFocus: false })} />}
         <SummaryVersions summaries={aiSummaries} onDelete={onDeleteSummary} />
         <PressScale accessibilityRole="button" accessibilityLabel="请求 AI 综合分析" style={st.ai} onPress={onAi}>
-          <Ionicons name="sparkles" size={16} color={color.onPrimary} />
+          <Ionicons name="sparkles" size={16} color={color.onPrimaryContainer} />
           <Text style={st.aiText}>请求 AI 综合分析</Text>
         </PressScale>
         <Text style={st.aiNote}>首次或更换服务商前会询问，记录只在你同意后离开本机。</Text>
@@ -551,16 +563,25 @@ export function Today({
   );
 
   const timeline = (
-    <Reveal index={6} onceKey="today-timeline">
+    <Reveal index={5} onceKey="today-timeline">
       <Card testID="today-timeline">
-        <SectionHeader title="24 小时节律" trailing={
-          <PressScale accessibilityRole="button" accessibilityLabel="查看全部记录" onPress={onAllRecords} style={st.historyButton}>
-            <Text style={st.historyText}>查看全部</Text>
-            <Ionicons name="chevron-forward" size={14} color={color.primary} />
+        <SectionHeader title="今日记录" trailing={<View style={st.timelineActions}>
+          <PressScale testID="today-rhythm-toggle" accessibilityRole="button"
+            accessibilityLabel={showRhythm ? "收起 24 小时节律" : "展开 24 小时节律"}
+            accessibilityState={{ expanded: showRhythm }} aria-expanded={showRhythm}
+            onPress={() => setShowRhythm((value) => !value)} style={st.rhythmToggle}>
+            <Ionicons aria-hidden name={showRhythm ? "chevron-up" : "time-outline"} size={15} color={color.onPrimaryContainer} />
+            <Text style={st.rhythmToggleText}>24 小时</Text>
           </PressScale>
-        } />
-        <Text style={st.rhythmActivity}>活跃 {activeHours} 小时</Text>
-        <RhythmMatrix marks={filteredMarks} now={now} compact selectedHour={selectedHour} onSelectHour={selectHour} />
+          <PressScale accessibilityRole="button" accessibilityLabel="查看全部记录" onPress={onAllRecords} style={st.historyButton}>
+            <Text style={st.historyText}>全部</Text>
+            <Ionicons name="chevron-forward" size={14} color={color.onPrimaryContainer} />
+          </PressScale>
+        </View>} />
+        {showRhythm && <View testID="today-rhythm" style={st.rhythmSection}>
+          <Text style={st.rhythmActivity}>活跃 {activeHours} 小时</Text>
+          <RhythmMatrix marks={filteredMarks} now={now} compact selectedHour={selectedHour} onSelectHour={selectHour} />
+        </View>}
         <View style={st.filters}>
           <SegmentedControl<Filter> value={filter} onChange={selectFilter} role="radio"
             options={(["all", "sleep", "meal", "training"] as const).map((value) => {
@@ -607,7 +628,7 @@ export function Today({
   );
 
   return (
-    <ScrollView contentContainerStyle={[contentStyle, st.column]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+    <ScrollView ref={scrollRef} testID="today-screen" contentContainerStyle={[contentStyle, st.column]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
       <Reveal index={0} onceKey="today-greeting" style={st.head}>
         <View style={st.flex}>
           <View style={st.greetingRow}>
@@ -621,10 +642,10 @@ export function Today({
         </PressScale>
       </Reveal>
       {nutritionCard}
-      <WeightProjectionCard profile={data.profile} meals={data.meals} asOf={nowDate} onProfile={onProfile} onCompleteMeal={onCompleteMeal} />
-      {pending}
+      <WeightProjectionCard profile={data.profile} meals={data.meals} asOf={nowDate} onProfile={onProfile}
+        onCompleteMeal={onCompleteMeal} primaryReviewMealId={mealToConfirm?.id} />
       {metrics}
-      {details}
+      {pending}
       {timeline}
       {summaryCard}
     </ScrollView>
@@ -646,6 +667,8 @@ const createStyles = ({ color, type, dark }: ThemeTokens) => StyleSheet.create({
   nutritionTitle: { ...type.title, flexShrink: 1 },
   historyButton: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: color.primaryContainer },
   historyText: { ...type.label, fontWeight: "600", color: color.onPrimaryContainer, flexShrink: 1 },
+  addMeal: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, marginTop: space.md, borderRadius: radius.pill, backgroundColor: color.primary },
+  addMealText: { ...type.label, fontWeight: "700", color: color.onPrimary },
   suggestedNotice: { flexDirection: "row", alignItems: "center", gap: space.xs, marginTop: space.sm, paddingHorizontal: space.sm, minHeight: 44, borderRadius: radius.inner, backgroundColor: color.mealTint },
   macroEnergy: { flexDirection: "row", height: 8, gap: 2, marginTop: space.lg },
   macroEnergySegment: { flexBasis: 0, borderRadius: 4 },
@@ -688,11 +711,11 @@ const createStyles = ({ color, type, dark }: ThemeTokens) => StyleSheet.create({
   bgDot: { width: 8, height: 8, borderRadius: 4, flexShrink: 0 },
   bgActionBtn: { paddingHorizontal: space.md, minHeight: 44, borderRadius: radius.pill, backgroundColor: color.sunken, justifyContent: "center" },
   bgActionText: { ...type.label, fontWeight: "600", color: color.inkSoft },
-  trainingDetail: { paddingTop: space.xs, minHeight: 44 },
-  detailTitleRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  activityDetail: { borderTopWidth: 1, borderTopColor: color.line, marginHorizontal: space.md, paddingTop: space.sm, gap: space.xs },
+  activityDetailHeading: { ...type.small, fontWeight: "600", color: color.inkFaint },
+  recentTraining: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.xs, paddingVertical: space.xs },
   detailTitle: { ...type.label, fontWeight: "600", flex: 1, minWidth: 0 },
   detailNote: { ...type.bodySoft, marginTop: space.xs },
-  detailDivider: { height: 1, backgroundColor: color.line, marginVertical: space.md },
   qualityRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm },
   qbar: { flexDirection: "row", gap: 3, width: 85, marginTop: space.xs },
   qstep: { flex: 1, height: 5, borderRadius: 3, backgroundColor: color.sunken },
@@ -701,13 +724,17 @@ const createStyles = ({ color, type, dark }: ThemeTokens) => StyleSheet.create({
   summaryText: { ...type.bodySoft, marginTop: space.sm },
   link: { flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 44 },
   linkText: { ...type.label, fontWeight: "600", color: color.primary },
-  ai: { minHeight: 48, borderRadius: radius.pill, backgroundColor: color.primary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, marginTop: space.xs },
-  aiText: { ...type.label, fontWeight: "600", color: color.onPrimary },
+  ai: { minHeight: 48, borderRadius: radius.pill, backgroundColor: color.primaryContainer, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, marginTop: space.xs },
+  aiText: { ...type.label, fontWeight: "600", color: color.onPrimaryContainer },
   aiNote: { ...type.small, textAlign: "center", marginTop: space.sm },
   rhythmActivity: { ...type.small, marginTop: space.xs },
   filters: { marginTop: space.md },
   swatch: { width: 8, height: 8, borderRadius: 3 },
   divider: { height: 1, backgroundColor: color.line, marginTop: space.md },
+  timelineActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.xs },
+  rhythmToggle: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.sm, borderRadius: radius.pill, backgroundColor: color.primaryContainer },
+  rhythmToggleText: { ...type.small, fontWeight: "600", color: color.onPrimaryContainer },
+  rhythmSection: { marginTop: space.xs },
   selbar: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", marginTop: space.md, padding: space.sm, borderRadius: radius.input, backgroundColor: color.sunken },
   selText: { ...type.small },
   selStrong: { color: color.ink, fontWeight: "600", ...type.numeric },

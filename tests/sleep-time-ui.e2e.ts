@@ -46,6 +46,7 @@ test('sleep slider controls both endpoints, updates local times and saves withou
   await expect(page.getByTestId('sleep-timeline').getByText('09:00', { exact: true })).toBeVisible();
   await pointHandle(page, 'sleep-fell-slider', 3 / 18);
   await expect(fell).toHaveValue('2026-10-20 21:00');
+  await expect(woke).toHaveValue('');
   await pointHandle(page, 'sleep-woke-slider', 15 / 18);
   await expect(woke).toHaveValue('2026-10-21 09:00');
   await expect(page.getByTestId('sleep-duration')).toHaveText('12.0 小时');
@@ -99,6 +100,21 @@ test('sleep slider controls both endpoints, updates local times and saves withou
   await expect(page.getByTestId('sleep-duration')).toHaveText('10.8 小时');
   await expect(page.getByText('主观质量（可选）', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+  await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
+  await page.getByRole('tab', { name: '今天', exact: true }).click();
+  await page.getByRole('button', { name: '记睡眠' }).click();
+  await page.getByRole('button', { name: '按上次作息填入 22:15～09:00', exact: true }).click();
+  await expect(fell).toHaveValue('2026-10-20 22:15');
+  await expect(woke).toHaveValue('2026-10-21 09:00');
+  await page.getByRole('button', { name: '3 分', exact: true }).click();
+  await page.getByRole('button', { name: '3 分', exact: true }).click();
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const afterQuickFill = await storedSleeps(page);
+  expect(afterQuickFill).toHaveLength(2);
+  expect(afterQuickFill[0].fellAsleepAt).toBe('2026-10-20T14:15:00.000Z');
+  expect(afterQuickFill[0].wokeAt).toBe('2026-10-21T01:00:00.000Z');
+  expect(afterQuickFill[0].quality).toBeUndefined();
   expect(errors).toEqual([]);
 });
 

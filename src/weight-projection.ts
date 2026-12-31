@@ -62,6 +62,7 @@ type UnavailableDetails =
 
 type Estimate = {
   state: 'estimate';
+  unreviewedMealId?: string;
   coverage: Coverage;
   maintenance: Extract<Maintenance, { state: 'available' }>;
   meanIntakeKcal: Band;
@@ -73,12 +74,12 @@ type Estimate = {
   direction: 'up' | 'down' | 'flat' | 'uncertain';
 };
 
-export type ProjectionResult = Estimate | ({
+export type ProjectionResult = (Estimate | ({
   state: 'unavailable';
   coverage: Coverage | null;
   maintenance: Maintenance | null;
   meanIntakeKcal: Band | null;
-} & UnavailableDetails);
+} & UnavailableDetails)) & { unreviewedMealId?: string };
 
 const DAY_MS = 86_400_000;
 const MAX_DAILY_INTAKE_KCAL = 10_000;
@@ -260,7 +261,7 @@ export function calculateWeightProjection({ profile, meals, asOf, window }: {
   };
   const maintenance = estimateMaintenance(profile);
   const unavailable = (details: UnavailableDetails, meanIntakeKcal: Band | null = null): ProjectionResult => ({
-    state: 'unavailable', coverage, maintenance, meanIntakeKcal, ...details,
+    state: 'unavailable', coverage, maintenance, meanIntakeKcal, unreviewedMealId: latestUnreviewed?.meal.id, ...details,
   });
 
   if (maintenance.state === 'unavailable' &&
@@ -295,6 +296,7 @@ export function calculateWeightProjection({ profile, meals, asOf, window }: {
   };
   return {
     state: 'estimate', coverage, maintenance, meanIntakeKcal, dailyGapKcal, monthKg, weekKg: projectBand(dailyGapKcal, 7),
+    unreviewedMealId: latestUnreviewed?.meal.id,
     baseWeightKg, projectedMonthWeightKg,
     direction: projectionDirection(monthKg),
   };

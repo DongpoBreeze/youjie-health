@@ -1,5 +1,6 @@
 import { mealNutritionStatus, recordLocalDate, sleepRegularityStats, sleepStats, sumConfirmedMealMinCalories, trainingExercises } from "../domain";
 import { evaluateCalorieTarget, type CalorieTargetState } from "../calorie-status";
+import { estimateMaintenance } from "../profile-health";
 import type { AppData, MealRecord, NutrientRange, SleepRecord, TrainingRecord, WeightRecord } from "../types";
 import { isValidWeightKg } from "../weight-records";
 
@@ -210,10 +211,16 @@ function isValidTrendWeight(record: WeightRecord) {
   return isValidWeightKg(record.weightKg) && Number.isFinite(Date.parse(record.occurredAt));
 }
 
+function compareTrendWeights(a: WeightRecord, b: WeightRecord) {
+  return Date.parse(a.occurredAt) - Date.parse(b.occurredAt)
+    || Date.parse(a.createdAt) - Date.parse(b.createdAt)
+    || a.id.localeCompare(b.id);
+}
+
 export function buildWeightTrend(weights: readonly WeightRecord[], dates: readonly string[]) {
   const inRangeDates = new Set(dates);
   const valid = weights.filter((record) => isValidTrendWeight(record) && trendRecordDate(record) !== null)
-    .sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt) || Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
+    .sort(compareTrendWeights);
   const inRange = valid.filter((record) => inRangeDates.has(trendRecordDate(record)!));
   const points: TrendDot[] = inRange.map((record) => ({ id: record.id, date: trendRecordDate(record)!, value: record.weightKg, label: `${record.weightKg.toFixed(1)} kg` }));
   // Use the last valid measurement on each saved calendar date, then give each date equal weight.
@@ -240,6 +247,67 @@ export function buildWeightTrend(weights: readonly WeightRecord[], dates: readon
     rolling7AnchorDate: latestDay, rolling7Mean, previousRolling7Mean,
     rolling7Delta: rolling7Mean !== null && previousRolling7Mean !== null ? rolling7Mean - previousRolling7Mean : null,
     rolling7Days: recentWeek.length, previousRolling7Days: previousWeek.length,
+  };
+}
+
+export type MeasuredVsEstimatedWeightChange = {
+  measuredChangeKg: number;
+  estimatedChangeKg: number;
+  completeMealDays: number;
+  maintenanceKcalPerDay: number;
+  ageBasis: "explicit-adult" | "assumed-adult";
+};
+
+function shiftedDate(date: string, offset: number): string | null {
+  const value = new Date(`${date}T12:00:00`);
+  if (!Number.isFinite(value.getTime())) return null;
+  value.setDate(value.getDate() + offset);
+  return value.toISOString().slice(0, 10);
+}
+
+/** Compares the last two complete week windows without consulting or mutating the saved target. */
+export function buildMeasuredVsEstimatedWeightChange({ profile, meals, weights, today }: {
+  profile: AppData["profile"];
+  meals: readonly MealRecord[];
+  weights: readonly WeightRecord[];
+  today: string;
+}): MeasuredVsEstimatedWeightChange | null {
+  const recentDates = Array.from({ length: 7 }, (_, index) => shiftedDate(today, index - 7));
+  const previousDates = Array.from({ length: 7 }, (_, index) => shiftedDate(today, index - 14));
+  if (recentDates.some((date) => date === null) || previousDates.some((date) => date === null)) return null;
+  const recent = recentDates as string[];
+  const previous = previousDates as string[];
+  const recentSet = new Set(recent);
+  const allDates = new Set([...recent, ...previous]);
+  const mealsByDate = groupTrendRecords(meals);
+  const completeIntakes = recent.flatMap((date) => {
+    const day = mealsByDate.get(date) ?? [];
+    if (day.length === 0) return [];
+    const nutrition = day.map(mealNutritionStatus);
+    if (nutrition.some((status) => !validRange(status.calories) || status.isIncomplete || status.hasUnconfirmedSuggestedQuantity)) return [];
+    return [nutrition.reduce((sum, status) => sum + (status.calories!.min + status.calories!.max) / 2, 0)];
+  });
+  if (completeIntakes.length < 5) return null;
+  const maintenance = estimateMaintenance(profile);
+  if (maintenance.state !== "available") return null;
+
+  const dailyWeights = new Map<string, WeightRecord>();
+  for (const record of weights) {
+    const date = trendRecordDate(record);
+    if (!date || !allDates.has(date) || !isValidTrendWeight(record)) continue;
+    const current = dailyWeights.get(date);
+    if (!current || compareTrendWeights(record, current) > 0) dailyWeights.set(date, record);
+  }
+  const recentWeights = [...dailyWeights].filter(([date]) => recentSet.has(date)).map(([, record]) => record.weightKg);
+  const previousWeights = [...dailyWeights].filter(([date]) => !recentSet.has(date)).map(([, record]) => record.weightKg);
+  if (recentWeights.length < 2 || previousWeights.length < 2) return null;
+  const mean = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  return {
+    measuredChangeKg: mean(recentWeights) - mean(previousWeights),
+    estimatedChangeKg: (mean(completeIntakes) - maintenance.kcalPerDay) * 7 / 7_700,
+    completeMealDays: completeIntakes.length,
+    maintenanceKcalPerDay: maintenance.kcalPerDay,
+    ageBasis: maintenance.ageBasis === "assumed-adult" ? "assumed-adult" : "explicit-adult",
   };
 }
 

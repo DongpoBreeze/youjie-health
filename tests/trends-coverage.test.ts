@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { emptyData } from '../src/types';
-import { buildCalendarWeeks, buildCoverageInsight, earliestTrendRecordDate, weekdayShortLabel } from '../src/ui/trends-data';
+import { buildCalendarWeeks, buildCoverageInsight, buildMeasuredVsEstimatedWeightChange, earliestTrendRecordDate, weekdayShortLabel } from '../src/ui/trends-data';
 
 const week = ['2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30'];
 const today = '2026-11-30';
@@ -118,4 +118,64 @@ test('the calendar aligns Monday to Sunday and preserves every date across month
   assert.deepEqual(monthWeeks.flat().filter((date) => date !== null), month);
   assert.deepEqual(month.slice(0, 7).map(weekdayShortLabel), ['一', '二', '三', '四', '五', '六', '日']);
   assert.deepEqual(buildCalendarWeeks([]), []);
+});
+
+test('measured versus estimated weight change needs complete recent intake and weight coverage in both weeks', () => {
+  const today = '2026-12-31';
+  const profile = { heightCm: 170, weightKg: 70 };
+  const day = (offset: number) => {
+    const date = new Date(`${today}T12:00:00`);
+    date.setDate(date.getDate() + offset);
+    return date.toISOString().slice(0, 10);
+  };
+  const meals = Array.from({ length: 5 }, (_, index) => {
+    const occurredAt = `${day(-7 + index)}T12:00:00.000Z`;
+    return { id: `meal-${index}`, type: 'meal', createdAt: occurredAt, occurredAt, timezone: 'UTC', mealType: '午餐',
+      foodName: '记录餐', portion: '', note: '', source: 'manual', estimate: { calories: 1400, protein: 80, carbs: 150, fat: 40 }, estimateStatus: 'estimated' };
+  }) as import('../src/types').MealRecord[];
+  const weights = [
+    [-11, 70], [-9, 70], [-4, 69], [-2, 69],
+  ].map(([offset, weightKg], index) => {
+    const occurredAt = `${day(offset)}T12:00:00.000Z`;
+    return { id: `weight-${index}`, type: 'weight' as const, createdAt: occurredAt, occurredAt, timezone: 'UTC', weightKg, note: '' };
+  });
+  const result = buildMeasuredVsEstimatedWeightChange({ profile, meals, weights, today });
+  assert.ok(result);
+  assert.equal(result.completeMealDays, 5);
+  assert.equal(result.maintenanceKcalPerDay, 2100);
+  assert.equal(result.ageBasis, 'assumed-adult');
+  assert.equal(result.measuredChangeKg, -1);
+  assert.equal(result.estimatedChangeKg, -4900 / 7700);
+  assert.equal(buildMeasuredVsEstimatedWeightChange({ profile: {}, meals, weights, today }), null);
+  assert.equal(buildMeasuredVsEstimatedWeightChange({ profile, meals: meals.slice(0, 4), weights, today }), null);
+  assert.equal(buildMeasuredVsEstimatedWeightChange({ profile, meals, weights: weights.slice(0, 2), today }), null);
+});
+
+test('same-time weight measurements use createdAt before id for daily comparison', () => {
+  const today = '2026-12-31';
+  const day = (offset: number) => {
+    const date = new Date(`${today}T12:00:00`);
+    date.setDate(date.getDate() + offset);
+    return date.toISOString().slice(0, 10);
+  };
+  const meals = Array.from({ length: 5 }, (_, index) => {
+    const occurredAt = `${day(-7 + index)}T12:00:00.000Z`;
+    return { id: `meal-${index}`, type: 'meal' as const, createdAt: occurredAt, occurredAt, timezone: 'UTC', mealType: '午餐' as const,
+      foodName: '记录餐', portion: '', note: '', source: 'manual' as const,
+      estimate: { calories: 1400, protein: 80, carbs: 150, fat: 40 }, estimateStatus: 'estimated' as const };
+  });
+  const weight = (offset: number, id: string, createdTime: string, weightKg: number) => ({
+    id, type: 'weight' as const, occurredAt: `${day(offset)}T12:00:00.000Z`, createdAt: `${day(offset)}T${createdTime}.000Z`,
+    timezone: 'UTC', weightKg, note: '',
+  });
+  const weights = [
+    weight(-11, 'previous-1', '12:00:00', 70),
+    weight(-9, 'previous-2', '12:00:00', 70),
+    weight(-4, 'z-earlier', '13:00:00', 69),
+    weight(-4, 'a-later', '14:00:00', 72),
+    weight(-2, 'recent-2', '12:00:00', 69),
+  ];
+  const result = buildMeasuredVsEstimatedWeightChange({ profile: { heightCm: 170, weightKg: 70 }, meals, weights, today });
+  assert.ok(result);
+  assert.equal(result.measuredChangeKg, 0.5);
 });

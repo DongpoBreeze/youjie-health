@@ -85,7 +85,7 @@ test('餐前照片分析经过确认回填表单并作为独立版本导出', as
   await page.getByRole('button', { name: '确认填入', exact: true }).click();
   await expect(page.getByTestId('meal-confirmation-summary')).toHaveCount(0);
   await expect(page.getByTestId('meal-edit-portions')).toBeVisible();
-  await expect(page.getByText('餐前照片', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('meal-before-photo-count')).toHaveText('餐前照片 1/4');
   await expect(page.getByText('菜品与营养', { exact: true })).toHaveCount(0);
   await expect(page.getByLabel('实际食用量（g）', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/识别到：|识别置信度|查看估算依据|配方依据：|估算假设：|识别候选：|照片区域：/)).toHaveCount(0);
@@ -230,7 +230,9 @@ test('取消后计时停止，新请求重新计时并在180秒超时，迟到�
   await expect(waitTime).toHaveCount(0);
   await expect(page.getByLabel('食物名称', { exact: true })).toHaveValue('保留原始输入');
 
-  await page.getByRole('button', { name: '重新识别照片', exact: true }).click();
+  await expect(page.getByTestId('meal-analyze-now')).toBeVisible();
+  await expect(page.getByRole('button', { name: '重新识别照片', exact: true })).toHaveCount(0);
+  await page.getByTestId('meal-analyze-now').click();
   await expect.poll(() => provider.responses().length).toBe(2);
   await expect(waitTime).toHaveText(/已等待 [0-2] 秒 · 单次请求上限 180 秒/);
   await page.clock.fastForward(179_000);
@@ -241,7 +243,7 @@ test('取消后计时停止，新请求重新计时并在180秒超时，迟到�
   await finishes[1]();
   await page.clock.fastForward(5_000);
   await expect(page.getByLabel('食物名称', { exact: true })).toHaveValue('保留原始输入');
-  await expect(page.getByText('餐前照片', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('meal-before-photo-count')).toHaveText('餐前照片 1/4');
   await expect(page.getByText('菜品与营养', { exact: true })).toHaveCount(0);
   expect(provider.responses()).toHaveLength(2);
   expect(errors).toEqual([]);

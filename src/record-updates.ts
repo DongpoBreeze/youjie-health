@@ -110,3 +110,22 @@ export function upsertWorkoutTemplate(current: AppData, template: Omit<WorkoutTe
   const workoutTemplates = index < 0 ? [...templates, saved] : templates.map((item, itemIndex) => itemIndex === index ? saved : item);
   return { ...current, workoutTemplates };
 }
+
+export function renameWorkoutTemplate(current: AppData, id: string, nextName: string): AppData {
+  const templates = current.workoutTemplates ?? [];
+  const index = templates.findIndex((template) => template.id === id);
+  if (index < 0) throw new Error('找不到要重命名的训练模板。');
+  const name = nextName.trim();
+  if (!name) throw new Error('训练模板名称不能为空。');
+  const normalizedName = name.toLocaleLowerCase();
+  if (templates.some((template) => template.id !== id && template.name.trim().toLocaleLowerCase() === normalizedName)) {
+    throw new Error('已有同名训练模板，请换一个名称。');
+  }
+  return { ...current, workoutTemplates: templates.map((template) => template.id === id ? { ...template, name } : template) };
+}
+
+export function deleteWorkoutTemplate(current: AppData, id: string): AppData {
+  const templates = current.workoutTemplates ?? [];
+  const workoutTemplates = templates.filter((template) => template.id !== id);
+  return workoutTemplates.length === templates.length ? current : { ...current, workoutTemplates };
+}

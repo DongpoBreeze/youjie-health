@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
 import { resolveStoredHouseholdMeasure } from "../../shared/nutrition.mjs";
@@ -62,9 +62,14 @@ const mealState = (initial?: MealRecord): MealState => ({
   analysisDraft: createMealAnalysisDraft(initial),
 });
 
-function repeatableMeals(recentMeals: MealRecord[]) {
+function repeatableMeals(recentMeals: MealRecord[], currentMealType: MealRecord["mealType"]) {
   const names = new Set<string>();
-  return [...recentMeals].sort((left, right) => Date.parse(right.occurredAt) - Date.parse(left.occurredAt)).filter((meal) => {
+  return [...recentMeals].sort((left, right) => {
+    const leftMatches = left.mealType === currentMealType;
+    const rightMatches = right.mealType === currentMealType;
+    if (leftMatches !== rightMatches) return leftMatches ? -1 : 1;
+    return Date.parse(right.occurredAt) - Date.parse(left.occurredAt);
+  }).filter((meal) => {
     const name = meal.foodName.trim().toLowerCase();
     if (!name || names.has(name) || name === "未命名餐食" || name.endsWith(BACKGROUND_MEAL_PENDING_SUFFIX)
       || name.endsWith(BACKGROUND_MEAL_PLACEHOLDER_SUFFIX.toLowerCase())) return false;
@@ -737,11 +742,12 @@ export function MealForm({
     : photoAnalysis ? mealReviewConfirmationMessage(photoAnalysis.analysis) : "");
   const autoEstimated = latestAnalysis?.model === LOCAL_REVIEW_MODEL
     && latestAnalysis.analysis.components?.some((component) => component.userQuantity?.origin === 'estimated');
+  const hasPhotoRecognition = Boolean(reviewResult || photoAnalysis || latestAnalysis);
   const showQuickAiPanel = beforePhotos.length > 0 && !photoAnalysis && !analysisDraft.review?.pending
     && !photoBusy && (!initial || !latestAnalysis);
   const quickAiReady = Boolean(onSaveAndAnalyze && isAiConfigured() && !aiSettingsIssue);
   const canOpenAiSettings = draft.loaded && !draft.readFailed && lifecycle.isIdle() && !photoController.current;
-  const repeatMeals = !initial && recentMeals ? repeatableMeals(recentMeals) : [];
+  const repeatMeals = !initial && recentMeals ? repeatableMeals(recentMeals, form.mealType) : [];
   const noteField = <Field
     label="备注（可选）"
     value={form.note}
@@ -877,7 +883,7 @@ export function MealForm({
           </View>
         </Card>}
         {beforePhotos.length ? (
-          renderBeforePhotos(st, beforePhotos, (uri) => {
+          renderBeforePhotos(st, color.ink, beforePhotos, (uri) => {
             const remaining = mealBeforePhotoUris(formRef.current).filter((photo) => photo !== uri);
             update({ imageUri: remaining[0], beforeImageUris: remaining });
           })
@@ -919,8 +925,8 @@ export function MealForm({
         {quickAiPanel}
         {beforePhotos.length > 0 && (
           <View style={st.photoTools}>
-            <SmallButton icon="sparkles-outline" label="重新识别照片" disabled={photoBusy || !lifecycle.isIdle()}
-              onPress={confirmPhotoAnalysis} />
+            {hasPhotoRecognition && <SmallButton icon="sparkles-outline" label="重新识别照片" disabled={photoBusy || !lifecycle.isIdle()}
+              onPress={confirmPhotoAnalysis} />}
             {reviewResult && <SmallButton icon="reader-outline" label="查看识别结果" disabled={photoBusy}
               onPress={openReview} />}
             <SmallButton
@@ -1034,12 +1040,21 @@ export function MealForm({
 
 type MealFormStyles = ReturnType<typeof createStyles>;
 
-function renderBeforePhotos(st: MealFormStyles, photos: readonly string[], onRemove: (uri: string) => void) {
-  const multiple = photos.length > 1;
+function renderBeforePhotos(st: MealFormStyles, removeIconColor: string, photos: readonly string[], onRemove: (uri: string) => void) {
   return <View testID="meal-before-photos" style={st.photoGrid}>
-    {photos.map((uri, index) => <View key={uri} style={multiple ? st.photoCell : st.photoCellFull}>
-      <MediaPreview uri={uri} label={multiple ? `餐前照片 ${index + 1}` : "餐前照片"} onRemove={() => onRemove(uri)} />
-    </View>)}
+    <Text testID="meal-before-photo-count" style={st.photoCount}>餐前照片 {photos.length}/{MAX_MEAL_PHOTOS}</Text>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.photoThumbnails}>
+      {photos.map((uri, index) => {
+        const label = photos.length > 1 ? `餐前照片 ${index + 1}` : "餐前照片";
+        return <View key={uri} style={st.photoThumbnail}>
+          <Image source={{ uri }} style={st.photoImage} resizeMode="cover" accessibilityLabel={label} />
+          <Pressable accessibilityRole="button" accessibilityLabel={`移除${label}`}
+            onPress={() => onRemove(uri)} style={st.photoRemove}>
+            <Ionicons name="close" size={18} color={removeIconColor} />
+          </Pressable>
+        </View>;
+      })}
+    </ScrollView>
   </View>;
 }
 
@@ -1090,9 +1105,13 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
     flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
   },
   captureAltText: { ...type.label, color: color.mealText },
-  photoGrid: { flexDirection: "row", flexWrap: "wrap", columnGap: space.sm },
-  photoCell: { flexBasis: "48%", flexGrow: 1, minWidth: 0 },
-  photoCellFull: { width: "100%" },
+  photoGrid: { gap: space.xs, marginBottom: space.md },
+  photoCount: { ...type.small, fontWeight: "600", color: color.mealText },
+  photoThumbnails: { flexDirection: "row", gap: space.sm },
+  photoThumbnail: { width: 96, height: 96, borderRadius: radius.inner, borderWidth: 1, borderColor: color.lineStrong, overflow: "hidden", backgroundColor: color.sunken },
+  photoImage: { width: "100%", height: "100%" },
+  photoRemove: { position: "absolute", top: 0, right: 0, width: 44, height: 44, alignItems: "center", justifyContent: "center",
+    borderBottomLeftRadius: radius.inner, backgroundColor: color.surface },
   photoTools: { flexDirection: "row", flexWrap: "wrap", columnGap: space.sm },
   section: { marginBottom: space.lg },
   repeatStrip: { marginBottom: space.md, gap: space.xs },

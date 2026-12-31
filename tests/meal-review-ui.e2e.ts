@@ -646,6 +646,9 @@ test('切换食物形态只重估所选菜，整餐确认一次核对所有预�
   expect(provider.responses()).toHaveLength(1);
   const confirmAll = review.getByTestId('review-confirm-all-quantities');
   await expect(confirmAll).toHaveAccessibleName('整餐份量都对');
+  const confirmOrder = await review.locator('[data-testid="review-dish-4"], [data-testid="review-confirm-all-quantities"]')
+    .evaluateAll((elements) => elements.map((element) => element.getAttribute('data-testid')));
+  expect(confirmOrder).toEqual(['review-dish-4', 'review-confirm-all-quantities']);
   await confirmAll.click();
   await expect(confirmAll).toHaveCount(0);
   await expect(review.getByTestId('review-nutrition-preview')).not.toContainText('待核对');

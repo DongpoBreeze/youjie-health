@@ -9,6 +9,9 @@ test('settings includes saved weight records in the local total', async ({ page 
   await page.goto('/');
   await page.getByRole('tab', { name: '设置', exact: true }).click();
   await expect(page.getByText('本机共 0 条记录', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('settings-last-export')).toHaveText('尚未导出备份');
+  await expect(page.getByTestId('settings-about')).toContainText('有节 v0.3.0');
+  await expect(page.getByTestId('settings-about')).toContainText('Android code 11 / iOS build 1');
 
   await page.getByRole('tab', { name: '我的', exact: true }).click();
   await page.getByTestId('me-weight-add').click();
@@ -18,6 +21,11 @@ test('settings includes saved weight records in the local total', async ({ page 
   await expect(dialog).toHaveCount(0);
   await expect(page.getByTestId('me-weight-latest')).toBeVisible();
   await expect(page.getByRole('button', { name: '全部记录', exact: true })).toContainText('共 1 条');
+
+  await page.getByTestId('me-weight-history').click();
+  await expect(page.getByRole('button', { name: '筛选体重', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId(/^weight-record-/)).toHaveCount(1);
+  await page.getByRole('tab', { name: '我的', exact: true }).click();
 
   await page.getByRole('tab', { name: '设置', exact: true }).click();
   await expect(page.getByText('本机共 1 条记录', { exact: true })).toBeVisible();
@@ -76,10 +84,17 @@ test('user selects upstream model and effort, sends directly and keeps credentia
   const downloadPromise = page.waitForEvent('download');
   await page.getByText('导出完整备份', { exact: true }).click();
   const download = await downloadPromise;
+  await expect(page.getByTestId('settings-last-export')).toHaveText(/上次导出 \d{2}-\d{2}，暂无新增记录/);
   const archive = await JSZip.loadAsync(await readFile((await download.path())!));
   for (const file of Object.values(archive.files)) {
     if (!file.dir) expect(await file.async('string')).not.toContain(key);
   }
+  for (const file of Object.values(archive.files)) {
+    if (!file.dir) expect(await file.async('string')).not.toContain('@health-compass/last-exported-at-v1');
+  }
+  await page.reload();
+  await page.getByRole('tab', { name: '设置', exact: true }).click();
+  await expect(page.getByTestId('settings-last-export')).toHaveText(/上次导出 \d{2}-\d{2}，暂无新增记录/);
   await page.getByText('AI 服务设置', { exact: true }).click();
   await page.getByText('删除 AI 配置', { exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);

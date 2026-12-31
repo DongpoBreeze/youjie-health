@@ -5,7 +5,8 @@ import type { AppData } from "../types";
 import type { AiSettings } from "../ai-provider";
 import type { AppearanceMode } from "../appearance";
 import { WEIGHT_DISPLAY_UNITS, weightUnitTitle } from "../weight-unit";
-import { Card, SectionHeader, SmallButton, useBaseStyles, type IconName } from "./components";
+import appConfig from "../../app.json";
+import { Card, SectionHeader, SegmentedControl, SmallButton, useBaseStyles, type IconName } from "./components";
 import { radius, space, type ThemeTokens } from "./theme";
 import { useTheme, useThemedStyles } from "./theme-provider";
 import { Reveal } from "./motion";
@@ -47,45 +48,25 @@ const appearanceOptions: Array<{ mode: AppearanceMode; label: string; detail: st
 ];
 
 function AppearanceSettings() {
-  const { color, type, mode, scheme, ready, saving, error, setMode } = useTheme();
+  const { scheme, mode, ready, saving, error, setMode } = useTheme();
   const st = useThemedStyles(createStyles);
-  const base = useBaseStyles();
   const disabled = saving || !ready;
   return (
     <View>
-      <Card padded={false} style={st.panel}>
-        <View accessibilityRole="radiogroup" accessibilityLabel="外观模式">
-          {appearanceOptions.map((option, index) => {
-            const selected = mode === option.mode;
-            return (
-              <Pressable
-                key={option.mode}
-                accessibilityRole="radio"
-                accessibilityLabel={option.label}
-                aria-checked={selected}
-                aria-disabled={disabled}
-                accessibilityHint={option.detail}
-                accessibilityState={{ checked: selected, disabled }}
-                disabled={disabled}
-                onPress={() => { void setMode(option.mode).catch(() => undefined); }}
-                style={({ pressed }) => [st.option, index < appearanceOptions.length - 1 && st.optionLine,
-                  selected && st.optionSelected, pressed && base.pressed]}
-              >
-                <View style={[st.settingIcon, selected && st.settingIconSelected]}>
-                  <Ionicons name={option.icon} size={17} color={selected ? color.onPrimary : color.inkSoft} />
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={[type.label, selected && st.optionLabelSelected]}>{option.label}</Text>
-                  <Text style={type.small}>{option.detail}</Text>
-                </View>
-                <View style={[st.radio, selected && st.radioSelected]}>
-                  {selected && <View style={st.radioDot} />}
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
-      </Card>
+      <SegmentedControl
+        role="radio"
+        testID="settings-appearance-mode"
+        accessibilityLabel="外观模式"
+        value={mode}
+        disabled={disabled}
+        onChange={(next) => { void setMode(next).catch(() => undefined); }}
+        options={appearanceOptions.map((option) => ({
+          value: option.mode,
+          label: option.mode === "system" ? "系统" : option.mode === "light" ? "浅色" : "暗色",
+          accessibilityLabel: option.label,
+          accessibilityHint: option.detail,
+        }))}
+      />
       <Text style={st.appearanceStatus} accessibilityLiveRegion="polite">
         {saving ? "正在保存外观设置…" : `当前外观：${scheme === "dark" ? "暗色模式" : "浅色模式"}${mode === "system" ? " · 跟随系统" : ""}。`}
       </Text>
@@ -107,6 +88,7 @@ export function Settings({
   onExport,
   onMarkdown,
   onDelete,
+  scrollRef,
 }: {
   data: AppData;
   contentStyle: StyleProp<ViewStyle>;
@@ -119,23 +101,29 @@ export function Settings({
   onExport: () => void;
   onMarkdown: () => void;
   onDelete: () => void;
+  scrollRef?: React.RefObject<ScrollView | null>;
 }) {
   const { color } = useTheme();
   const st = useThemedStyles(createStyles);
   const base = useBaseStyles();
-  const { weightUnit, setWeightUnit, aiConsent, clearConsentHosts, setAskConsentEveryTime } = usePreferences();
+  const { weightUnit, setWeightUnit, aiConsent, clearConsentHosts, setAskConsentEveryTime,
+    lastExportedAt, lastExportedAtSaveFailed } = usePreferences();
   const total = data.meals.length + data.trainings.length + data.sleeps.length + (data.weights?.length ?? 0);
+  const lastExportMillis = lastExportedAt === null ? null : Date.parse(lastExportedAt);
+  const newRecordCount = lastExportMillis === null ? 0 : [
+    ...data.meals, ...data.trainings, ...data.sleeps, ...(data.weights ?? []),
+  ].filter((record) => Date.parse(record.createdAt) > lastExportMillis).length;
+  const exportDate = lastExportedAt === null ? null : (() => {
+    const date = new Date(lastExportedAt);
+    return `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  })();
   return (
-    <ScrollView contentContainerStyle={[contentStyle, st.screen]} showsVerticalScrollIndicator={false}>
+    <ScrollView ref={scrollRef} contentContainerStyle={[contentStyle, st.screen]} showsVerticalScrollIndicator={false}>
       <Reveal index={0} onceKey="settings-heading">
         <Text accessibilityRole="header" style={st.title}>设置</Text>
         <Text style={st.intro}>外观、AI 服务与数据管理。所有设置只保存在这台设备上。</Text>
       </Reveal>
-      <Reveal index={1} onceKey="settings-appearance" style={st.section}>
-        <SectionHeader title="外观" />
-        <AppearanceSettings />
-      </Reveal>
-      <Reveal index={2} onceKey="settings-ai" style={st.section}>
+      <Reveal index={1} onceKey="settings-ai" style={st.section}>
         <SectionHeader title="AI 服务" />
         <Card padded={false} style={st.panel}>
           <Setting
@@ -176,38 +164,42 @@ export function Settings({
           </View>
         )}
       </Reveal>
-      <Reveal index={3} onceKey="settings-units" style={st.section}>
-        <SectionHeader title="单位偏好" />
+      <Reveal index={2} onceKey="settings-data" style={st.section}>
+        <SectionHeader title="数据与备份" subtitle={`本机共 ${total} 条记录`} />
         <Card padded={false} style={st.panel}>
-          <View accessibilityRole="radiogroup" accessibilityLabel="体重单位">
-            {WEIGHT_DISPLAY_UNITS.map((unit, index) => {
-              const selected = weightUnit === unit;
-              return <Pressable key={unit} testID={`settings-weight-unit-${unit}`} accessibilityRole="radio"
-                accessibilityLabel={weightUnitTitle(unit)} aria-checked={selected}
-                accessibilityState={{ checked: selected }}
-                onPress={() => { void setWeightUnit(unit); }}
-                style={({ pressed }) => [st.option, index < WEIGHT_DISPLAY_UNITS.length - 1 && st.optionLine,
-                  selected && st.optionSelected, pressed && base.pressed]}>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={[st.consentTitle, selected && st.optionLabelSelected]}>{weightUnitTitle(unit)}</Text>
-                  <Text style={st.consentDetail}>{unit === "kg" ? "按公斤显示" : unit === "jin" ? "1 斤 = 0.5 kg" : "1 lb ≈ 0.4536 kg"}</Text>
-                </View>
-                <View style={[st.radio, selected && st.radioSelected]}>{selected && <View style={st.radioDot} />}</View>
-              </Pressable>;
-            })}
-          </View>
-        </Card>
-        <Text style={st.appearanceHint}>切换立即生效并保存在本机；已有记录不变。</Text>
-      </Reveal>
-      <Reveal index={4} onceKey="settings-data" style={st.section}>
-        <SectionHeader title="数据管理" subtitle={`本机共 ${total} 条记录`} />
-        <Card padded={false} style={st.panel}>
-          <Setting icon="download-outline" title="导出完整备份" detail="记录、媒体和每日摘要" onPress={onExport} />
+          <Setting icon="download-outline" title="导出完整备份" detail="准备备份文件，可下载或交由系统分享" onPress={onExport} />
+          <Text testID="settings-last-export" style={st.exportStatus} accessibilityLiveRegion="polite">
+            {lastExportedAt === null ? "尚未导出备份" : newRecordCount === 0
+              ? `上次导出 ${exportDate}，暂无新增记录` : `上次导出 ${exportDate}，之后新增 ${newRecordCount} 条记录`}
+          </Text>
+          {lastExportedAtSaveFailed && <Text style={st.appearanceError} accessibilityRole="alert">导出时间未能保存在本机，本次仅在当前会话显示。</Text>}
+          <Text style={st.appearanceHint}>已生成导出文件，请确认保存位置。这里只记录生成时间，不代表文件已保存到预期位置。</Text>
           <Setting icon="document-text-outline" title="导出今日 Markdown" detail="本地摘要的可读文件" onPress={onMarkdown} />
           <Setting icon="cloud-upload-outline" title="恢复备份" detail="取消选择不会改变当前数据" onPress={onImport} last />
         </Card>
         <Card padded={false} style={st.panel}>
           <Setting icon="trash-outline" title="删除本机数据" detail="App 外的备份不会被撤回" onPress={onDelete} danger last />
+        </Card>
+      </Reveal>
+      <Reveal index={3} onceKey="settings-display" style={st.section}>
+        <SectionHeader title="显示" />
+        <Text style={st.consentTitle}>外观模式</Text>
+        <AppearanceSettings />
+        <Text style={st.consentTitle}>体重单位</Text>
+        <Card padded={false} style={st.panel}>
+          <SegmentedControl role="radio" testID="settings-weight-unit" accessibilityLabel="体重单位" value={weightUnit}
+            onChange={(unit) => { void setWeightUnit(unit); }} options={WEIGHT_DISPLAY_UNITS.map((unit) => ({
+              value: unit, label: unit === "jin" ? "斤" : unit, accessibilityLabel: weightUnitTitle(unit),
+              testID: `settings-weight-unit-${unit}`,
+            }))} />
+        </Card>
+        <Text style={st.appearanceHint}>切换立即生效并保存在本机；已有记录不变。</Text>
+      </Reveal>
+      <Reveal index={4} onceKey="settings-about" style={st.section}>
+        <SectionHeader title="关于" />
+        <Card testID="settings-about" style={st.aboutCard}>
+          <Text style={st.aboutTitle}>{appConfig.expo.name} v{appConfig.expo.version}</Text>
+          <Text style={st.consentDetail}>Android code {appConfig.expo.android.versionCode} / iOS build {appConfig.expo.ios.buildNumber}</Text>
         </Card>
       </Reveal>
       <View style={st.privacy}>
@@ -235,18 +227,10 @@ function createStyles({ color, type }: ThemeTokens) {
     switchThumb: { width: 20, height: 20, borderRadius: radius.pill, backgroundColor: color.inkSoft },
     switchThumbOn: { alignSelf: "flex-end", backgroundColor: color.onPrimary },
     consentClear: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.sm },
-    option: {
-      flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 68, padding: space.sm,
-      marginHorizontal: -space.sm, borderWidth: 1, borderColor: "transparent",
-    },
-    optionLine: { borderBottomColor: color.line },
-    optionSelected: { backgroundColor: color.primaryContainer, borderRadius: radius.inner, borderColor: color.lineStrong },
-    optionLabelSelected: { color: color.onPrimaryContainer },
     settingIcon: { width: 36, height: 36, borderRadius: radius.badge, backgroundColor: color.softSurface, borderWidth: 1, borderColor: color.line, alignItems: "center", justifyContent: "center" },
-    settingIconSelected: { backgroundColor: color.primary, borderColor: color.primary },
-    radio: { width: 22, height: 22, borderRadius: radius.pill, backgroundColor: color.surface, borderWidth: 2, borderColor: color.inputBorder, alignItems: "center", justifyContent: "center", marginLeft: space.xs },
-    radioSelected: { backgroundColor: color.primary, borderColor: color.primary },
-    radioDot: { width: 8, height: 8, borderRadius: radius.pill, backgroundColor: color.onPrimary },
+    exportStatus: { ...type.small, paddingVertical: space.sm },
+    aboutCard: { gap: space.xs, backgroundColor: color.glassSurface },
+    aboutTitle: { ...type.label },
     appearanceStatus: { ...type.small, marginTop: space.sm, paddingHorizontal: space.xs },
     appearanceHint: { ...type.small, marginTop: space.xs, paddingHorizontal: space.xs },
     appearanceError: { ...type.small, color: color.danger, marginTop: space.xs, paddingHorizontal: space.xs },

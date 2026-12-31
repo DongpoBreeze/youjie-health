@@ -1,8 +1,9 @@
 import React, { useState } from "react";
-import { StyleSheet, Text } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import type { SleepRecord } from "../types";
 import { sleepStats } from "../domain";
-import { buildSleepTimeline, sleepLocalTimeLabel } from "../sleep-time";
+import { buildSleepTimeline, sleepClockLabel, sleepLocalTimeLabel } from "../sleep-time";
 import { type FormSession, useFormDraft, useFormSession } from "./useFormDraft";
 import { Banner, Card, Choice, DraftStatus, Field, Sheet } from "./components";
 import { errorText, localDateTime, notify, parseDateTime } from "./format";
@@ -29,24 +30,51 @@ const sleepState = (initial?: SleepRecord): SleepState => ({
   quality: initial?.quality ? String(initial.quality) : "",
   note: initial?.note ?? "",
 });
+
+function latestUsableSleep(history: readonly SleepRecord[]) {
+  return history
+    .map((record) => ({
+      record,
+      fell: Date.parse(record.fellAsleepAt),
+      woke: Date.parse(record.wokeAt),
+      occurred: Date.parse(record.occurredAt),
+    }))
+    .filter(({ fell, woke }) => Number.isFinite(fell) && Number.isFinite(woke) && woke > fell && woke - fell <= 24 * 60 * 60 * 1000)
+    .sort((a, b) => (Number.isFinite(b.occurred) ? b.occurred : b.woke) - (Number.isFinite(a.occurred) ? a.occurred : a.woke))[0]?.record;
+}
+
+function alignSleepToDate(record: SleepRecord, reference: Date) {
+  const fellSource = new Date(record.fellAsleepAt);
+  const wokeSource = new Date(record.wokeAt);
+  const woke = new Date(reference);
+  woke.setHours(wokeSource.getHours(), wokeSource.getMinutes(), 0, 0);
+  const fell = new Date(reference);
+  fell.setHours(fellSource.getHours(), fellSource.getMinutes(), 0, 0);
+  if (fell >= woke) fell.setDate(fell.getDate() - 1);
+  return { fell: localDateTime(fell.toISOString()), woke: localDateTime(woke.toISOString()) };
+}
+
 export function SleepForm({
   initial,
   draftKey,
   session,
   onClose,
   onSave,
+  history = [],
 }: {
   initial?: SleepRecord;
   draftKey: DraftKey;
   session: FormSession;
   onClose: () => void;
   onSave: (draft: SleepDraft) => Promise<void>;
+  history?: readonly SleepRecord[];
 }) {
   const st = useThemedStyles(createStyles);
   const draft = useFormDraft(draftKey, sleepState(initial), session);
   const { form, setForm } = draft;
   const [error, setError] = useState("");
   const [timelineReference] = useState(() => new Date());
+  const previousSleep = initial ? undefined : latestUsableSleep(history);
   const lifecycle = useFormSession(session, {
     onClose,
     beforeClose: draft.persist,
@@ -99,6 +127,9 @@ export function SleepForm({
   const timeline = buildSleepTimeline(form.fell, form.woke, timelineReference);
   const duration = timeline.durationMinutes === null ? "待填写" : `${(timeline.durationMinutes / 60).toFixed(1)} 小时`;
   const disabled = !draft.loaded || lifecycle.saving || lifecycle.closing;
+  const previousSleepReference = previousSleep
+    ? `${sleepClockLabel(new Date(previousSleep.fellAsleepAt))}～${sleepClockLabel(new Date(previousSleep.wokeAt))}`
+    : "";
   return (
     <Sheet
       title={initial ? "编辑睡眠" : "记录睡眠"}
@@ -115,6 +146,22 @@ export function SleepForm({
         <DraftStatus saved={draft.saved} error={draft.draftError} />
         {Boolean(error) && (
           <Banner text={error} danger onClose={() => setError("")} />
+        )}
+        {previousSleep && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`按上次作息填入 ${previousSleepReference}`}
+            disabled={disabled}
+            onPress={() => update(alignSleepToDate(previousSleep, timelineReference))}
+            style={({ pressed }) => [st.historyButton, pressed && st.historyButtonPressed, disabled && st.historyButtonDisabled]}
+          >
+            <Ionicons name="time-outline" size={18} color={st.historyIcon.color} />
+            <View style={st.historyButtonTextWrap}>
+              <Text style={st.historyButtonText}>按上次作息填入</Text>
+              <Text style={st.historyButtonReference}>参考 {previousSleepReference}</Text>
+            </View>
+            <Ionicons name="arrow-forward" size={16} color={st.historyIcon.color} />
+          </Pressable>
         )}
         <Card style={st.night}>
           <Text style={st.nightLabel}>记录的睡眠时间区间</Text>
@@ -160,7 +207,7 @@ export function SleepForm({
             ["4", "4 分"],
             ["5", "5 分"],
           ]}
-          onChange={(value) => update({ quality: value })}
+          onChange={(value) => update({ quality: form.quality === value ? "" : value })}
         />
         <Field
           label="备注（可选）"
@@ -175,6 +222,17 @@ export function SleepForm({
 }
 
 const createStyles = ({ moduleTone, type }: ThemeTokens) => StyleSheet.create({
+  historyButton: {
+    minHeight: 56, flexDirection: "row", alignItems: "center", gap: space.md,
+    paddingHorizontal: space.lg, paddingVertical: space.sm, marginBottom: space.lg,
+    borderRadius: 12, backgroundColor: moduleTone.sleep.tint,
+  },
+  historyButtonPressed: { opacity: 0.78 },
+  historyButtonDisabled: { opacity: 0.45 },
+  historyIcon: { color: moduleTone.sleep.text },
+  historyButtonTextWrap: { flex: 1, minWidth: 0 },
+  historyButtonText: { ...type.label, color: moduleTone.sleep.text },
+  historyButtonReference: { ...type.small, ...type.numeric, color: moduleTone.sleep.text, marginTop: 2 },
   night: { marginBottom: space.xl },
   nightLabel: { ...type.label, color: moduleTone.sleep.text },
   nightValue: { ...type.reading, marginTop: space.xs },

@@ -129,7 +129,9 @@ test('A 所有餐次营养完整时显示准确的供能比例', async ({ page }
     const arcEnd = (await gauge.getByTestId('today-target-arc-tick-60').boundingBox())!;
     const status = (await gauge.getByTestId('today-target-percent').boundingBox())!;
     expect(captionBox.y).toBeGreaterThan(arcEnd.y + arcEnd.height);
-    expect(captionBox.y + captionBox.height).toBeLessThan(status.y);
+    const overlapsHorizontally = captionBox.x < status.x + status.width && status.x < captionBox.x + captionBox.width;
+    const overlapsVertically = captionBox.y < status.y + status.height && status.y < captionBox.y + captionBox.height;
+    expect(overlapsHorizontally && overlapsVertically).toBe(false);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   }
 });
@@ -232,6 +234,10 @@ test('A 今日节律可按类型与小时筛选，饮食入口打开历史', asy
     calories: { min: 300, max: 500 }, protein: null, carbs: null, fat: null,
   }, now)] });
   const timeline = page.getByTestId('today-timeline');
+  const rhythmToggle = timeline.getByTestId('today-rhythm-toggle');
+  await expect(rhythmToggle).toHaveAttribute('aria-expanded', 'false');
+  await rhythmToggle.click();
+  await expect(rhythmToggle).toHaveAttribute('aria-expanded', 'true');
   const matrix = timeline.getByTestId('rhythm-matrix');
   await expect(matrix.getByRole('button')).toHaveCount(24);
   const noon = matrix.getByTestId('rhythm-hour-12');
@@ -252,7 +258,7 @@ test('A 今日节律可按类型与小时筛选，饮食入口打开历史', asy
   await expect(page.getByRole('button', { name: '记饮食', exact: true })).toHaveCount(0);
 });
 
-test('A 建议克数待核对，可从首页抵达，并在日均和摘要中保留估算口径', async ({ page }, info) => {
+test('A 建议克数待核对，可从首页抵达，并在日均和摘要中保留估算口径', async ({ page }) => {
   const now = '2026-11-30T04:00:00.000Z';
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.clock.setFixedTime(new Date(now));
@@ -276,14 +282,8 @@ test('A 建议克数待核对，可从首页抵达，并在日均和摘要中保
   await expect(card.getByTestId('today-target-delta')).toContainText('核对克数后判定达标');
   await expect(card.getByTestId('today-nutrient-protein')).toContainText('参考 84–112 g');
   await expect(card.getByText('参考 84–112 g', { exact: true })).toHaveAccessibleName(/肾功能异常请遵医嘱/);
-  const pending = page.getByTestId(`today-incomplete-meal-${meal.id}`);
-  await expect(pending).toContainText('按常规份量预填 · 待核对克数');
-  if (info.project.name === 'mobile') {
-    const trainingMetrics = page.getByTestId('today-kpi-training');
-    await expect(pending).toBeVisible();
-    await expect(trainingMetrics).toBeVisible();
-    expect((await pending.boundingBox())!.y).toBeLessThan((await trainingMetrics.boundingBox())!.y);
-  }
+  await expect(page.getByTestId('today-incomplete-meals')).toHaveCount(0);
+  await expect(page.getByTestId('today-projection-review-action')).toHaveCount(0);
   await page.getByRole('button', { name: '查看完整摘要' }).click();
   await expect(page.getByText('今日关注', { exact: true })).toHaveCount(0);
   await expect(page.getByTestId('today-focus-message')).toContainText('按常规份量预填');

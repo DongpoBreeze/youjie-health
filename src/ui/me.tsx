@@ -1,7 +1,7 @@
-import React from "react";
-import { ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import React, { useEffect, useState } from "react";
+import { ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import type { AppData, Goal } from "../types";
+import type { AppData, Goal, WorkoutTemplate } from "../types";
 import { recordLocalDate } from "../domain";
 import { ModuleIconBadge, ModuleSurface } from "./atmosphere";
 import { radius, space, type ThemeTokens } from "./theme";
@@ -15,6 +15,8 @@ import { timeLabel } from "./format";
 import { formatWeight, formatWeightNumber, weightUnitLabel } from "../weight-unit";
 import { usePreferences } from "./preferences-provider";
 import type { Kind } from "./app-types";
+import { confirmAction, errorText } from "./format";
+import { useBaseStyles } from "./components";
 
 const goalLabels: Record<Goal, string> = {
   health: "保持健康",
@@ -31,6 +33,64 @@ function latestDate(records: Parameters<typeof recordLocalDate>[0][]) {
   return latest;
 }
 
+function WorkoutTemplateRow({ template, onRenameTemplate, onDeleteTemplate }: {
+  template: WorkoutTemplate;
+  onRenameTemplate?: (id: string, name: string) => Promise<void> | void;
+  onDeleteTemplate?: (id: string) => Promise<void> | void;
+}) {
+  const { color } = useTheme();
+  const st = useThemedStyles(createStyles);
+  const base = useBaseStyles();
+  const [name, setName] = useState(template.name);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setName(template.name), [template.name]);
+
+  const save = async () => {
+    if (!onRenameTemplate) return;
+    const nextName = name.trim();
+    setSaving(true);
+    setError("");
+    try {
+      await onRenameTemplate(template.id, nextName);
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = () => {
+    if (!onDeleteTemplate) return;
+    confirmAction("删除训练模板？", `“${template.name}”将从本机模板列表移除。`, "删除", () => {
+      void (async () => {
+        try {
+          await onDeleteTemplate(template.id);
+        } catch (caught) {
+          setError(errorText(caught));
+        }
+      })();
+    }, true);
+  };
+
+  return <View style={st.templateRow}>
+    <View style={st.templateEditor}>
+      <TextInput accessibilityLabel="训练模板名称" value={name} onChangeText={setName} editable={Boolean(onRenameTemplate) && !saving}
+        returnKeyType="done" onSubmitEditing={() => { void save(); }} style={st.templateInput} />
+      <Text style={st.templateDetail}>{template.exercises.length} 个动作 · {template.exercises.map((exercise) => exercise.name).join("、")}</Text>
+      {Boolean(error) && <Text style={st.templateError} accessibilityRole="alert">{error}</Text>}
+    </View>
+    <PressScale accessibilityRole="button" accessibilityLabel={`保存模板名称：${template.name}`} disabled={!onRenameTemplate || saving || !name.trim()}
+      onPress={() => { void save(); }} style={[st.templateAction, (!onRenameTemplate || saving || !name.trim()) && base.dim]}>
+      <Ionicons name="checkmark" size={19} color={color.primary} />
+    </PressScale>
+    <PressScale accessibilityRole="button" accessibilityLabel={`删除训练模板：${template.name}`} disabled={!onDeleteTemplate}
+      onPress={remove} style={[st.templateAction, !onDeleteTemplate && base.dim]}>
+      <Ionicons name="trash-outline" size={18} color={color.danger} />
+    </PressScale>
+  </View>;
+}
+
 export function Me({
   data,
   contentStyle,
@@ -38,6 +98,10 @@ export function Me({
   onRecords,
   onModuleHistory,
   onOpenWeight,
+  scrollRef,
+  onOpenWeightHistory,
+  onRenameTemplate,
+  onDeleteTemplate,
 }: {
   data: AppData;
   contentStyle: StyleProp<ViewStyle>;
@@ -45,6 +109,10 @@ export function Me({
   onRecords: () => void;
   onModuleHistory: (kind: Kind) => void;
   onOpenWeight: (id?: string) => void;
+  scrollRef?: React.RefObject<ScrollView | null>;
+  onOpenWeightHistory?: () => void;
+  onRenameTemplate?: (id: string, name: string) => Promise<void> | void;
+  onDeleteTemplate?: (id: string) => Promise<void> | void;
 }) {
   const { color, moduleTone } = useTheme();
   const weightTone = moduleTone.weight;
@@ -62,7 +130,7 @@ export function Me({
   ];
   const templateCount = data.workoutTemplates?.length ?? 0;
   return (
-    <ScrollView contentContainerStyle={[contentStyle, st.screen]} showsVerticalScrollIndicator={false}>
+    <ScrollView ref={scrollRef} contentContainerStyle={[contentStyle, st.screen]} showsVerticalScrollIndicator={false}>
       <Reveal index={0} onceKey="me-heading">
         <Text accessibilityRole="header" style={st.title}>我的</Text>
         <Text style={st.intro}>目标和资料只影响后续建议，不会改写已有记录。</Text>
@@ -106,55 +174,41 @@ export function Me({
           </Card>
         </PressScale>
       </Reveal>
-      <Reveal index={2} onceKey="me-weight">
-        <ModuleSurface kind="weight" testID="me-weight" style={st.weightCard}>
-          <View style={st.weightHeader}>
-            <ModuleIconBadge kind="weight" size={38} iconSize={19} />
-            <View style={st.flexText}>
-              <SectionHeader title="体重" tone="weight" />
-            </View>
-            <PressScale
-              testID="me-weight-add"
-              accessibilityRole="button"
-              accessibilityLabel="记体重"
-              accessibilityHint={weightUnit === "kg" ? "记录测量时间、公斤数和可选备注" : `记录测量时间、${weightUnitLabel(weightUnit)}数和可选备注`}
-              onPress={() => onOpenWeight()}
-              scaleTo={0.96}
-              style={st.action}
-            >
-              <Ionicons name="add" size={18} color={color.onPrimary} />
-              <Text style={st.actionText}>记体重</Text>
-            </PressScale>
-          </View>
-          {recentWeight ? (
-            <PressScale
-              testID="me-weight-latest"
-              accessibilityRole="button"
-              accessibilityLabel={`编辑最近体重记录，${formatWeight(recentWeight.weightKg, weightUnit)}`}
-              accessibilityHint={`测量于 ${recordLocalDate(recentWeight)} ${timeLabel(recentWeight.occurredAt)}`}
-              onPress={() => onOpenWeight(recentWeight.id)}
-              scaleTo={0.98}
-              style={[st.weightInset, st.weightRecent]}
-            >
-              <View style={st.flexText}>
-                <Text style={st.statLabel}>最近测量</Text>
-                <Text style={[st.weightValue, { color: weightTone.text }]}>{formatWeightNumber(recentWeight.weightKg, weightUnit)}<Text style={st.weightUnit}> {weightUnitLabel(weightUnit)}</Text></Text>
-                <Text style={st.recordsDetail}>{recordLocalDate(recentWeight)} · {timeLabel(recentWeight.occurredAt)}</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={weightTone.text} />
-            </PressScale>
-          ) : (
-            <View style={st.weightInset}>
-              <Text style={st.recordsDetail}>还没有体重记录</Text>
-              <Text style={st.weightHint}>记下一次测量，开始观察变化。</Text>
-            </View>
-          )}
-        </ModuleSurface>
-      </Reveal>
-      <Reveal index={3} onceKey="me-health">
+      <Reveal index={2} onceKey="me-health">
         <ProfileHealthPanel profile={p} />
       </Reveal>
-      <Reveal index={4} onceKey="me-records">
+      <Reveal index={3} onceKey="me-weight">
+        <ModuleSurface kind="weight" testID="me-weight" style={st.weightCard}>
+          <Text style={[st.weightHeading, { color: weightTone.text }]}>体重</Text>
+          {recentWeight ? <PressScale testID="me-weight-latest" accessibilityRole="button"
+            accessibilityLabel={`编辑最近体重记录，${formatWeight(recentWeight.weightKg, weightUnit)}`}
+            accessibilityHint={`测量于 ${recordLocalDate(recentWeight)} ${timeLabel(recentWeight.occurredAt)}`}
+            onPress={() => onOpenWeight(recentWeight.id)} style={st.weightLatestLine}>
+            <Text style={[st.weightValue, { color: weightTone.text }]}>{formatWeightNumber(recentWeight.weightKg, weightUnit)}<Text style={st.weightUnit}> {weightUnitLabel(weightUnit)}</Text></Text>
+            <Text style={st.recordsDetail}>{recordLocalDate(recentWeight)}</Text>
+          </PressScale> : <Text style={st.recordsDetail}>暂无测量</Text>}
+          <PressScale testID="me-weight-history" accessibilityRole="button" accessibilityLabel="查看体重历史"
+            accessibilityState={{ disabled: !onOpenWeightHistory }} disabled={!onOpenWeightHistory} onPress={() => onOpenWeightHistory?.()}
+            style={[st.weightAction, st.weightActionSecondary, !onOpenWeightHistory && st.weightActionDisabled]}>
+            <Ionicons name="time-outline" size={17} color={weightTone.text} /><Text style={[st.weightActionText, { color: weightTone.text }]}>历史</Text>
+          </PressScale>
+          <PressScale testID="me-weight-add" accessibilityRole="button" accessibilityLabel="记体重"
+            accessibilityHint={weightUnit === "kg" ? "记录测量时间、公斤数和可选备注" : `记录测量时间、${weightUnitLabel(weightUnit)}数和可选备注`}
+            onPress={() => onOpenWeight()} scaleTo={0.96} style={[st.weightAction, st.weightActionPrimary]}>
+            <Ionicons name="add" size={18} color={color.onPrimary} /><Text style={st.actionText}>记体重</Text>
+          </PressScale>
+        </ModuleSurface>
+      </Reveal>
+      <Reveal index={4} onceKey="me-templates">
+        <Card testID="me-templates" style={st.templates}>
+          <SectionHeader title="训练模板管理" subtitle={`${templateCount} 套整套训练`} />
+          {templateCount ? data.workoutTemplates!.map((template) => <WorkoutTemplateRow key={template.id} template={template}
+            onRenameTemplate={onRenameTemplate} onDeleteTemplate={onDeleteTemplate} />)
+            : <Text style={st.recordsDetail}>还没有整套训练模板。</Text>}
+          <Text style={st.templateNote}>若恢复包含旧模板的备份文件，已删除模板可能随备份重新合并。</Text>
+        </Card>
+      </Reveal>
+      <Reveal index={5} onceKey="me-records">
         <Card style={st.records}>
           <SectionHeader title="我的记录" />
           <View style={st.recordTiles}>
@@ -227,8 +281,14 @@ function createStyles({ color, type }: ThemeTokens) {
     statUnit: { ...type.small },
     targetSource: { ...type.small, marginTop: space.sm },
     profileEdit: { alignSelf: "flex-start", marginTop: space.md },
-    weightCard: { padding: space.lg, gap: space.md },
-    weightHeader: { flexDirection: "row", alignItems: "center", gap: space.sm },
+    weightCard: { flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.sm },
+    weightHeading: { ...type.label },
+    weightLatestLine: { flex: 1, minWidth: 0, minHeight: 44, justifyContent: "center" },
+    weightAction: { minHeight: 44, paddingHorizontal: space.sm, borderRadius: radius.pill, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, flexShrink: 0 },
+    weightActionText: { ...type.small, color: color.ink },
+    weightActionPrimary: { backgroundColor: color.primary },
+    weightActionSecondary: { backgroundColor: color.glassSurface, borderWidth: 1, borderColor: color.glassBorder },
+    weightActionDisabled: { opacity: 0.55 },
     action: { minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.pill, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs, backgroundColor: color.primary },
     actionText: { ...type.label, color: color.onPrimary },
     weightInset: { padding: space.md, borderRadius: radius.inner, backgroundColor: color.glassSurface, borderWidth: 1, borderColor: color.glassBorder },
@@ -237,6 +297,14 @@ function createStyles({ color, type }: ThemeTokens) {
     weightUnit: { ...type.label, color: color.inkSoft },
     weightHint: { ...type.small, marginTop: space.xs },
     records: { gap: space.md, backgroundColor: color.glassSurface },
+    templates: { gap: space.sm, backgroundColor: color.glassSurface },
+    templateRow: { flexDirection: "row", alignItems: "center", gap: space.xs, paddingTop: space.sm, borderTopWidth: 1, borderTopColor: color.line },
+    templateEditor: { flex: 1, minWidth: 0 },
+    templateInput: { ...type.label, minHeight: 44, borderWidth: 1, borderColor: color.inputBorder, borderRadius: radius.input, backgroundColor: color.surface, paddingHorizontal: space.sm },
+    templateDetail: { ...type.small, marginTop: space.xs },
+    templateError: { ...type.small, color: color.danger, marginTop: space.xs },
+    templateAction: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: color.line, borderRadius: radius.input, backgroundColor: color.surface },
+    templateNote: { ...type.small, marginTop: space.xs },
     recordTiles: { flexDirection: "row", gap: space.sm },
     recordTile: { flex: 1, minWidth: 0 },
     recordSurface: { flex: 1, borderRadius: radius.inner, padding: space.md, gap: space.xs },
