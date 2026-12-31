@@ -1,6 +1,6 @@
 # CLAUDE.md — 日常有节 (`youjie-health`) 项目同步与协作指南
 
-> 最后同步日期：2026-12-31（分支 `codex/health-recording-updates`，`v0.3.0 / code 11` 包含 Wave P0 + Wave P1 + 路线 1 营养诚实性加固 + 直接克重预置 + 纯移动端收敛 + 路线 2「通透轻盈风（方案 A+）」UI 改版 + 首页体重变化推算 + Wave A 表单/历史/偏好能力 + Wave B P1 首页与 4-Tab 接线）。
+> 最后同步日期：2026-12-31（分支 `codex/health-recording-updates`，`v0.4.0 / code 12` 包含 Wave P0 + Wave P1 + 路线 1 营养诚实性加固 + 直接克重预置 + 纯移动端收敛 + 路线 2「通透轻盈风（方案 A+）」UI 改版 + 首页体重变化推算 + Wave A 表单/历史/偏好能力 + Wave B P1 首页与纯 4-Tab 滑动底栏接线）。
 
 ## 1. 项目定位与技术栈
 
