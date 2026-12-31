@@ -7,6 +7,7 @@ import {
   calculateWeightProjection, formatProjectionRates, isProjectionWindowDays,
   type Band, type DayIssue, type ProjectionResult, type ProjectionWindow, type StopReason,
 } from "../weight-projection";
+import { formatWeightNumber, weightUnitLabel, type WeightDisplayUnit } from "../weight-unit";
 import { Card } from "./components";
 import { PressScale, Reveal } from "./motion";
 import { usePreferences } from "./preferences-provider";
@@ -65,9 +66,10 @@ function energyRange({ min, max }: Band, signed = false): string {
   return min === max ? energyLabel(min, signed) : `${energyLabel(min, signed)}～${energyLabel(max, signed)}`;
 }
 
-function ProjectionBasis({ result, rates }: {
+function ProjectionBasis({ result, rates, weightUnit }: {
   result: ProjectionResult;
   rates: ReturnType<typeof formatProjectionRates> | null;
+  weightUnit: WeightDisplayUnit;
 }) {
   const st = useThemedStyles(createStyles);
   const { coverage, maintenance, meanIntakeKcal } = result;
@@ -89,7 +91,11 @@ function ProjectionBasis({ result, rates }: {
       {meanIntakeKcal && <Text style={st.detail}>日均摄入 {energyRange(meanIntakeKcal)} kcal/日</Text>}
       {maintenance?.state === "available" && <Text style={st.detail}>估算维持消耗 {energyLabel(maintenance.kcalPerDay)} kcal/日（资料体重 × 30）</Text>}
       {gap && <Text style={st.detail}>每日能量差 {energyRange(gap, true)} kcal/日</Text>}
+      {result.state === "estimate" && <Text style={st.detail}>
+        当前参考体重 {formatWeightNumber(result.baseWeightKg, weightUnit, 1)} {weightUnitLabel(weightUnit)}
+      </Text>}
       {rates && <>
+        <Text testID="today-projection-weight-range" style={st.detail}>30 天后按记录区间推算 {rates.projectedWeightRange}</Text>
         <Text testID="today-projection-month-range" style={st.detail}>30 天按记录区间推算 {rates.monthRange}</Text>
         <Text testID="today-projection-week-range" style={st.detail}>每周按记录区间推算 {rates.weekRange}</Text>
       </>}
@@ -184,11 +190,19 @@ export function WeightProjectionCard({ profile, meals, asOf, onProfile, onComple
         {!result && <Text style={st.detail}>正在读取本机偏好…</Text>}
         {rates && <View testID="today-projection-rates" accessible role={Platform.OS === "web" ? "group" : undefined}
           accessibilityLabel={rates.spoken} style={st.rates}>
-          <View aria-hidden style={st.rates}>
-            {definite && <Text style={st.detail}>照这样吃，未来 30 天约</Text>}
-            <Text testID="today-projection-month" style={definite ? st.reading : st.resultLabel}>{rates.month}</Text>
-            {uncertain && <Text style={st.reading}>{rates.monthRange}</Text>}
-            <Text testID="today-projection-week" style={st.week}>{definite ? `每周约 ${rates.week}` : rates.week}</Text>
+          <View style={[st.ratesChange, largeText && st.stackedRates]}>
+            <View aria-hidden style={st.rateChange}>
+              {definite && <Text style={st.detail}>照这样吃，未来 30 天约</Text>}
+              <Text testID="today-projection-month" style={definite ? st.reading : st.resultLabel}>{rates.month}</Text>
+              {uncertain && <Text style={st.reading}>{rates.monthRange}</Text>}
+              <Text testID="today-projection-week" style={st.week}>{definite ? `每周约 ${rates.week}` : rates.week}</Text>
+            </View>
+            <View style={[st.projectedWeightBox, largeText ? st.projectedWeightLarge : st.projectedWeightRight]}>
+              <Text style={[st.detail, largeText ? st.projectedWeightLabelLarge : st.projectedWeightLabel]}>估算 30 天后体重</Text>
+              <Text testID="today-projection-weight" style={[st.projectedWeightValue, uncertain && st.projectedWeightRange]}>
+                {rates.projectedWeight}
+              </Text>
+            </View>
           </View>
         </View>}
         {status !== "" && <Text testID="today-projection-status" style={st.status}>{status}</Text>}
@@ -267,7 +281,7 @@ export function WeightProjectionCard({ profile, meals, asOf, onProfile, onComple
                 </PressScale>
               </View>
             </View>}
-            <ProjectionBasis result={result} rates={rates} />
+            <ProjectionBasis result={result} rates={rates} weightUnit={weightUnit} />
           </View>
         )}
         {Platform.OS === "web" && <View testID="today-projection-announcement" accessibilityLiveRegion="polite" style={st.announcement}>
@@ -289,9 +303,27 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   },
   pillLabel: { ...type.label, ...type.numeric, color: color.weightText, fontWeight: "600", flexShrink: 1 },
   rates: { gap: space.xs },
-  reading: { ...type.reading, color: color.weightText },
-  resultLabel: { ...type.heading, color: color.weightText },
-  week: { ...type.body, ...type.numeric, color: color.weightText },
+  ratesChange: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md,
+  },
+  stackedRates: { flexDirection: "column", alignItems: "stretch" },
+  rateChange: { flex: 1, minWidth: 0, gap: space.xs },
+  projectedWeightBox: {
+    flexShrink: 1, minWidth: 0, paddingHorizontal: space.md, paddingVertical: space.sm,
+    backgroundColor: color.softSurface, borderRadius: radius.inner,
+  },
+  projectedWeightRight: { alignItems: "flex-end" },
+  projectedWeightLarge: { alignItems: "flex-start" },
+  projectedWeightLabel: { textAlign: "right" },
+  projectedWeightLabelLarge: { textAlign: "left" },
+  projectedWeightValue: {
+    ...type.numeric, fontWeight: "700", color: color.ink, fontSize: 22, lineHeight: 28,
+    flexShrink: 1, textAlign: "right",
+  },
+  projectedWeightRange: { fontSize: 15, lineHeight: 22 },
+  reading: { ...type.reading, color: color.weightText, flexShrink: 1, maxWidth: "100%" },
+  resultLabel: { ...type.heading, color: color.weightText, flexShrink: 1, maxWidth: "100%" },
+  week: { ...type.body, ...type.numeric, color: color.weightText, flexShrink: 1, maxWidth: "100%" },
   detail: { ...type.small, ...type.numeric, ...(Platform.OS === "web" && { whiteSpace: "normal" }) },
   status: { ...type.bodySoft },
   warning: { ...type.small, color: color.danger },

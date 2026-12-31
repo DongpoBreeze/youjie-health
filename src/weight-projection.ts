@@ -68,6 +68,8 @@ type Estimate = {
   dailyGapKcal: Band;
   weekKg: Band;
   monthKg: Band;
+  baseWeightKg: number;
+  projectedMonthWeightKg: Band;
   direction: 'up' | 'down' | 'flat' | 'uncertain';
 };
 
@@ -285,8 +287,15 @@ export function calculateWeightProjection({ profile, meals, asOf, window }: {
   }
 
   const monthKg = projectBand(dailyGapKcal, 30);
+  const baseWeightKg = profile.weightKg!;
+  const projectedMonthWeightKg = {
+    min: Math.max(0, baseWeightKg + monthKg.min),
+    midpoint: Math.max(0, baseWeightKg + monthKg.midpoint),
+    max: Math.max(0, baseWeightKg + monthKg.max),
+  };
   return {
     state: 'estimate', coverage, maintenance, meanIntakeKcal, dailyGapKcal, monthKg, weekKg: projectBand(dailyGapKcal, 7),
+    baseWeightKg, projectedMonthWeightKg,
     direction: projectionDirection(monthKg),
   };
 }
@@ -305,27 +314,44 @@ function rateRange({ min, max }: Band, unit: WeightDisplayUnit, digits: number, 
   return `${lower}${spoken ? '至' : '～'}${rateEndpoint(max, unit, digits, spoken)} ${weightUnitLabel(unit)}`;
 }
 
+function formattedWeightRange({ min, max }: Band, unit: WeightDisplayUnit): string {
+  const lower = formatWeightNumber(min, unit, 1);
+  const upper = formatWeightNumber(max, unit, 1);
+  return `${lower === upper ? lower : `${lower}～${upper}`} ${weightUnitLabel(unit)}`;
+}
+
 export function formatProjectionRates(result: Estimate, unit: WeightDisplayUnit): {
-  month: string; week: string; monthRange: string; weekRange: string; spoken: string;
+  month: string; week: string; monthRange: string; weekRange: string;
+  projectedWeight: string; projectedWeightRange: string; spoken: string;
 } {
-  const { monthKg, weekKg, direction } = result;
+  const { monthKg, weekKg, direction, projectedMonthWeightKg } = result;
   const unitLabel = weightUnitLabel(unit);
   const monthRange = rateRange(monthKg, unit, 1);
   const weekRange = rateRange(weekKg, unit, 2);
+  const projectedWeightRange = formattedWeightRange(projectedMonthWeightKg, unit);
+  let month: string;
+  let week: string;
+  let spoken: string;
+  let projectedWeight: string;
   if (direction === 'flat') {
-    const month = '30 天理论变化基本持平';
-    const week = `每周变化接近 0 ${unitLabel}`;
-    return { month, week, monthRange, weekRange, spoken: `${month}，${week}` };
-  }
-  if (direction === 'uncertain') {
-    const month = monthKg.max <= FLAT_MONTH_KG ? '可能下降，也可能接近持平'
+    month = '30 天理论变化基本持平';
+    week = `每周变化接近 0 ${unitLabel}`;
+    spoken = `${month}，${week}`;
+    projectedWeight = `约 ${formatWeightNumber(result.baseWeightKg, unit, 1)} ${unitLabel}`;
+  } else if (direction === 'uncertain') {
+    month = monthKg.max <= FLAT_MONTH_KG ? '可能下降，也可能接近持平'
       : monthKg.min >= -FLAT_MONTH_KG ? '可能上升，也可能接近持平' : '30 天变化方向未定';
-    const week = `每周 ${weekRange}`;
-    const spoken = `${month}，未来 30 天约${rateRange(monthKg, unit, 1, true)}，每周约${rateRange(weekKg, unit, 2, true)}`;
-    return { month, week, monthRange, weekRange, spoken };
+    week = `每周 ${weekRange}`;
+    spoken = `${month}，未来 30 天约${rateRange(monthKg, unit, 1, true)}，每周约${rateRange(weekKg, unit, 2, true)}`;
+    projectedWeight = `约 ${projectedWeightRange}`;
+  } else {
+    month = `${rateEndpoint(monthKg.midpoint, unit, 1)} ${unitLabel}`;
+    week = `${rateEndpoint(weekKg.midpoint, unit, 2)} ${unitLabel}`;
+    spoken = `未来 30 天约${rateEndpoint(monthKg.midpoint, unit, 1, true)} ${unitLabel}，每周约${rateEndpoint(weekKg.midpoint, unit, 2, true)} ${unitLabel}`;
+    projectedWeight = `约 ${formatWeightNumber(projectedMonthWeightKg.midpoint, unit, 1)} ${unitLabel}`;
   }
-  const month = `${rateEndpoint(monthKg.midpoint, unit, 1)} ${unitLabel}`;
-  const week = `${rateEndpoint(weekKg.midpoint, unit, 2)} ${unitLabel}`;
-  const spoken = `未来 30 天约${rateEndpoint(monthKg.midpoint, unit, 1, true)} ${unitLabel}，每周约${rateEndpoint(weekKg.midpoint, unit, 2, true)} ${unitLabel}`;
-  return { month, week, monthRange, weekRange, spoken };
+  return {
+    month, week, monthRange, weekRange, projectedWeight, projectedWeightRange,
+    spoken: `${spoken}，估算 30 天后体重${projectedWeight}`,
+  };
 }

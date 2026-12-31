@@ -261,21 +261,64 @@ test('qualifying days average each day once and preserve the unrounded intake in
 
 test('the direction, spoken labels and converted weight rates use the monthly band', () => {
   const resultFor = (calories: NutrientRange) => estimated(projection([meal('已知', '2026-12-01', calories)]));
-  const loss = resultFor(range(1900));
-  assert.equal(loss.direction, 'down');
-  for (const [unit, month, week, spoken] of [
-    ['kg', '−0.8 kg', '−0.18 kg', '未来 30 天约减少 0.8 kg，每周约减少 0.18 kg'],
-    ['jin', '−1.6 斤', '−0.36 斤', '未来 30 天约减少 1.6 斤，每周约减少 0.36 斤'],
-    ['lb', '−1.7 lb', '−0.40 lb', '未来 30 天约减少 1.7 lb，每周约减少 0.40 lb'],
-  ] as const) {
-    assert.deepEqual(formatProjectionRates(loss, unit), { month, week, monthRange: month, weekRange: week, spoken });
+  const cases = [
+    {
+      direction: 'down', calories: range(1900),
+      projected: { min: 70 - 6000 / 7700, midpoint: 70 - 6000 / 7700, max: 70 - 6000 / 7700 },
+      output: {
+        kg: ['−0.8 kg', '−0.18 kg', '−0.8 kg', '−0.18 kg', '约 69.2 kg', '69.2 kg', '未来 30 天约减少 0.8 kg，每周约减少 0.18 kg，估算 30 天后体重约 69.2 kg'],
+        jin: ['−1.6 斤', '−0.36 斤', '−1.6 斤', '−0.36 斤', '约 138.4 斤', '138.4 斤', '未来 30 天约减少 1.6 斤，每周约减少 0.36 斤，估算 30 天后体重约 138.4 斤'],
+        lb: ['−1.7 lb', '−0.40 lb', '−1.7 lb', '−0.40 lb', '约 152.6 lb', '152.6 lb', '未来 30 天约减少 1.7 lb，每周约减少 0.40 lb，估算 30 天后体重约 152.6 lb'],
+      },
+    },
+    {
+      direction: 'up', calories: range(2300),
+      projected: { min: 70 + 6000 / 7700, midpoint: 70 + 6000 / 7700, max: 70 + 6000 / 7700 },
+      output: {
+        kg: ['+0.8 kg', '+0.18 kg', '+0.8 kg', '+0.18 kg', '约 70.8 kg', '70.8 kg', '未来 30 天约增加 0.8 kg，每周约增加 0.18 kg，估算 30 天后体重约 70.8 kg'],
+        jin: ['+1.6 斤', '+0.36 斤', '+1.6 斤', '+0.36 斤', '约 141.6 斤', '141.6 斤', '未来 30 天约增加 1.6 斤，每周约增加 0.36 斤，估算 30 天后体重约 141.6 斤'],
+        lb: ['+1.7 lb', '+0.40 lb', '+1.7 lb', '+0.40 lb', '约 156.0 lb', '156.0 lb', '未来 30 天约增加 1.7 lb，每周约增加 0.40 lb，估算 30 天后体重约 156.0 lb'],
+      },
+    },
+    {
+      direction: 'flat', calories: range(2100),
+      projected: { min: 70, midpoint: 70, max: 70 },
+      output: {
+        kg: ['30 天理论变化基本持平', '每周变化接近 0 kg', '0.0 kg', '0.00 kg', '约 70.0 kg', '70.0 kg', '30 天理论变化基本持平，每周变化接近 0 kg，估算 30 天后体重约 70.0 kg'],
+        jin: ['30 天理论变化基本持平', '每周变化接近 0 斤', '0.0 斤', '0.00 斤', '约 140.0 斤', '140.0 斤', '30 天理论变化基本持平，每周变化接近 0 斤，估算 30 天后体重约 140.0 斤'],
+        lb: ['30 天理论变化基本持平', '每周变化接近 0 lb', '0.0 lb', '0.00 lb', '约 154.3 lb', '154.3 lb', '30 天理论变化基本持平，每周变化接近 0 lb，估算 30 天后体重约 154.3 lb'],
+      },
+    },
+    {
+      direction: 'uncertain', calories: range(2000, 2200),
+      projected: { min: 70 - 3000 / 7700, midpoint: 70, max: 70 + 3000 / 7700 },
+      output: {
+        kg: ['30 天变化方向未定', '每周 −0.09～+0.09 kg', '−0.4～+0.4 kg', '−0.09～+0.09 kg', '约 69.6～70.4 kg', '69.6～70.4 kg', '30 天变化方向未定，未来 30 天约减少 0.4至增加 0.4 kg，每周约减少 0.09至增加 0.09 kg，估算 30 天后体重约 69.6～70.4 kg'],
+        jin: ['30 天变化方向未定', '每周 −0.18～+0.18 斤', '−0.8～+0.8 斤', '−0.18～+0.18 斤', '约 139.2～140.8 斤', '139.2～140.8 斤', '30 天变化方向未定，未来 30 天约减少 0.8至增加 0.8 斤，每周约减少 0.18至增加 0.18 斤，估算 30 天后体重约 139.2～140.8 斤'],
+        lb: ['30 天变化方向未定', '每周 −0.20～+0.20 lb', '−0.9～+0.9 lb', '−0.20～+0.20 lb', '约 153.5～155.2 lb', '153.5～155.2 lb', '30 天变化方向未定，未来 30 天约减少 0.9至增加 0.9 lb，每周约减少 0.20至增加 0.20 lb，估算 30 天后体重约 153.5～155.2 lb'],
+      },
+    },
+  ] as const;
+
+  for (const scenario of cases) {
+    const result = resultFor(scenario.calories);
+    assert.equal(result.direction, scenario.direction);
+    assert.equal(result.baseWeightKg, 70);
+    assert.deepEqual(result.projectedMonthWeightKg, scenario.projected);
+    for (const unit of ['kg', 'jin', 'lb'] as const) {
+      const [month, week, monthRange, weekRange, projectedWeight, projectedWeightRange, spoken] = scenario.output[unit];
+      assert.deepEqual(formatProjectionRates(result, unit), {
+        month, week, monthRange, weekRange, projectedWeight, projectedWeightRange, spoken,
+      });
+    }
   }
+
   const lossBand = resultFor(range(1880, 1920));
   assert.equal(formatProjectionRates(lossBand, 'kg').monthRange, '−0.9～−0.7 kg');
   const gain = resultFor(range(2300, 2320));
   assert.equal(gain.direction, 'up');
-  assert.match(formatProjectionRates(gain, 'kg').spoken, /约增加/);
   assert.equal(formatProjectionRates(gain, 'kg').monthRange, '+0.8～+0.9 kg');
+  assert.equal(formatProjectionRates(resultFor(range(2100, 2101)), 'kg').projectedWeight, '约 70.0 kg');
   const flat = resultFor(range(2090, 2110));
   assert.equal(flat.direction, 'flat');
   assert.equal(formatProjectionRates(flat, 'lb').month, '30 天理论变化基本持平');
@@ -290,6 +333,32 @@ test('the direction, spoken labels and converted weight rates use the monthly ba
   assert.equal(formatProjectionRates(resultFor(range(2000, 2101)), 'kg').month, '可能下降，也可能接近持平');
   assert.equal(formatProjectionRates(resultFor(range(2099, 2200)), 'kg').month, '可能上升，也可能接近持平');
   assert.equal(formatProjectionRates(resultFor(range(2099, 2200)), 'kg').monthRange, '减少不足 0.1～+0.4 kg');
+});
+
+test('uncertain projected weights de-duplicate endpoints that round to the same display value', () => {
+  const profile = { ...adult, weightKg: 70.03 };
+  const result = estimated(projection([meal('接近持平的区间', '2026-12-01', range(2111.2, 2116.3))], undefined, auto, profile));
+  assert.equal(result.direction, 'uncertain');
+  assert.equal(formatProjectionRates(result, 'kg').projectedWeight, '约 70.1 kg');
+  assert.equal(formatProjectionRates(result, 'kg').projectedWeightRange, '70.1 kg');
+});
+
+test('flat projected weight follows the base weight across display rounding boundaries', () => {
+  const profile = { ...adult, weightKg: 70.04 };
+  const result = estimated(projection([meal('持平带内微增', '2026-12-01', range(2113.776666666667))], undefined, auto, profile));
+  assert.equal(result.direction, 'flat');
+  assert.ok(Math.abs(result.monthKg.midpoint - 0.049) < 1e-12);
+  assert.equal(result.baseWeightKg, 70.04);
+  for (const [unit, projectedWeight, projectedWeightRange, spoken] of [
+    ['kg', '约 70.0 kg', '70.1 kg', '30 天理论变化基本持平，每周变化接近 0 kg，估算 30 天后体重约 70.0 kg'],
+    ['jin', '约 140.1 斤', '140.2 斤', '30 天理论变化基本持平，每周变化接近 0 斤，估算 30 天后体重约 140.1 斤'],
+    ['lb', '约 154.4 lb', '154.5 lb', '30 天理论变化基本持平，每周变化接近 0 lb，估算 30 天后体重约 154.4 lb'],
+  ] as const) {
+    const rates = formatProjectionRates(result, unit);
+    assert.equal(rates.projectedWeight, projectedWeight);
+    assert.equal(rates.projectedWeightRange, projectedWeightRange);
+    assert.equal(rates.spoken, spoken);
+  }
 });
 
 test('large gaps check both ends at the inclusive half-baseline or 1,200 kcal boundary', () => {

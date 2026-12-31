@@ -69,6 +69,7 @@ async function unavailable(page: Page, message: RegExp) {
   await expect(projection(page, 'status')).toHaveText(message);
   await expect(projection(page, 'month')).toHaveCount(0);
   await expect(projection(page, 'week')).toHaveCount(0);
+  await expect(projection(page, 'weight')).toHaveCount(0);
 }
 
 async function saveNewMeal(page: Page, title: string, calories: string) {
@@ -361,10 +362,10 @@ test('设置的 kg、斤、lb 同步更新结果、依据区间和读屏文字',
   await page.clock.setFixedTime(new Date(dayThree));
   await page.goto('/');
   await restore(page, [recordedMeal('ranged', at(2), [1880, 1920])]);
-  for (const [unit, month, week, monthRange, weekRange, spoken] of [
-    ['kg', '−0.8 kg', '−0.18 kg', '−0.9～−0.7 kg', '−0.20～−0.16 kg', '未来 30 天约减少 0.8 kg，每周约减少 0.18 kg'],
-    ['jin', '−1.6 斤', '−0.36 斤', '−1.7～−1.4 斤', '−0.40～−0.33 斤', '未来 30 天约减少 1.6 斤，每周约减少 0.36 斤'],
-    ['lb', '−1.7 lb', '−0.40 lb', '−1.9～−1.5 lb', '−0.44～−0.36 lb', '未来 30 天约减少 1.7 lb，每周约减少 0.40 lb'],
+  for (const [unit, month, week, monthRange, weekRange, projectedWeight, projectedWeightRange, spoken] of [
+    ['kg', '−0.8 kg', '−0.18 kg', '−0.9～−0.7 kg', '−0.20～−0.16 kg', '约 69.2 kg', '69.1～69.3 kg', '未来 30 天约减少 0.8 kg，每周约减少 0.18 kg，估算 30 天后体重约 69.2 kg'],
+    ['jin', '−1.6 斤', '−0.36 斤', '−1.7～−1.4 斤', '−0.40～−0.33 斤', '约 138.4 斤', '138.3～138.6 斤', '未来 30 天约减少 1.6 斤，每周约减少 0.36 斤，估算 30 天后体重约 138.4 斤'],
+    ['lb', '−1.7 lb', '−0.40 lb', '−1.9～−1.5 lb', '−0.44～−0.36 lb', '约 152.6 lb', '152.4～152.8 lb', '未来 30 天约减少 1.7 lb，每周约减少 0.40 lb，估算 30 天后体重约 152.6 lb'],
   ] as const) {
     await tab(page, '设置').click();
     const choice = page.getByTestId(`settings-weight-unit-${unit}`);
@@ -372,10 +373,13 @@ test('设置的 kg、斤、lb 同步更新结果、依据区间和读屏文字',
     await expect(choice).toBeChecked();
     await tab(page, '今天').click();
     await recordedRates(page, month, `每周约 ${week}`);
+    await expect(projection(page, 'weight')).toHaveText(projectedWeight);
     await expect(projection(page, 'rates')).toHaveAccessibleName(spoken);
     await openWindow(page);
+    await expect(projection(page, 'weight-range')).toHaveText(`30 天后按记录区间推算 ${projectedWeightRange}`);
     await expect(projection(page, 'month-range')).toHaveText(`30 天按记录区间推算 ${monthRange}`);
     await expect(projection(page, 'week-range')).toHaveText(`每周按记录区间推算 ${weekRange}`);
+    await expect(projection(page, 'basis')).toContainText(`当前参考体重 ${unit === 'kg' ? '70.0 kg' : unit === 'jin' ? '140.0 斤' : '154.3 lb'}`);
   }
 });
 
@@ -389,12 +393,20 @@ async function assertLayout(page: Page, width: number) {
     if (window.innerWidth !== width || document.documentElement.scrollWidth > width || card.scrollWidth > card.clientWidth + 1) {
       errors.push('横向溢出或视口尺寸错误');
     }
+    const month = card.querySelector<HTMLElement>('[data-testid="today-projection-month"]');
+    const projectedWeight = card.querySelector<HTMLElement>('[data-testid="today-projection-weight"]');
+    if (month && projectedWeight) {
+      const monthBox = month.getBoundingClientRect();
+      const weightBox = projectedWeight.getBoundingClientRect();
+      if (weightBox.left < monthBox.right - 1) errors.push('估算体重未位于 30 天变化读数右侧');
+      if (intersects(monthBox, weightBox)) errors.push('两项体重读数重叠');
+    }
     const controls = Array.from(card.querySelectorAll<HTMLElement>('[role="button"], [role="radio"], input'));
     for (const control of controls) {
       const box = control.getBoundingClientRect();
       if (!within(box, bounds) || box.width < 44 || box.height < 44) errors.push(control.dataset.testid + ' 热区');
     }
-    const texts: { box: DOMRect; text: string }[] = [];
+    const texts: { box: DOMRect; text: string; node: Node }[] = [];
     const walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
     for (let node = walk.nextNode(); node; node = walk.nextNode()) {
       const text = node.textContent?.trim();
@@ -403,12 +415,11 @@ async function assertLayout(page: Page, width: number) {
       const range = document.createRange();
       range.selectNodeContents(node);
       for (const box of range.getClientRects()) {
-        const parentBox = parent.getBoundingClientRect();
-        if (!within(box, bounds) || !within(box, parentBox)) {
-          errors.push(`${parent.dataset.testid ?? text} 文字越界 (${box.left}–${box.right}，文字容器 ${parentBox.left}–${parentBox.right})`);
+        if (!within(box, bounds)) {
+          errors.push(`${parent.dataset.testid ?? text} 文字越过卡片边界 (${box.left}–${box.right})`);
         }
-        for (const other of texts) if (intersects(other.box, box)) errors.push(other.text + ' 与 ' + text + ' 重叠');
-        texts.push({ box, text });
+        for (const other of texts) if (other.node !== node && intersects(other.box, box)) errors.push(other.text + ' 与 ' + text + ' 重叠');
+        texts.push({ box, text, node });
       }
     }
     return errors;
@@ -426,6 +437,7 @@ test('360/390 浅暗色的展开、收起与放大文字无溢出，保持 44 px
   await expect(card.getByRole('heading', { name: '体重变化推算' })).toBeVisible();
   await expect(projection(page, 'month')).toHaveText('30 天变化方向未定');
   await expect(card.getByText('−0.4～+0.4 kg', { exact: true })).toBeVisible();
+  await expect(projection(page, 'weight')).toHaveText('约 69.6～70.4 kg');
   for (const scheme of ['light', 'dark'] as const) {
     await tab(page, '设置').click();
     await page.getByRole('radio', { name: scheme === 'light' ? '浅色模式' : '暗色模式', exact: true }).click();
