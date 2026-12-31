@@ -99,6 +99,7 @@ function ProjectionBasis({ result, rates, weightUnit }: {
         <Text testID="today-projection-month-range" style={st.detail}>30 天按记录区间推算 {rates.monthRange}</Text>
         <Text testID="today-projection-week-range" style={st.detail}>每周按记录区间推算 {rates.weekRange}</Text>
       </>}
+      <Text style={st.basisNote}>按能量差推算的理论趋势，非精确体重预测。</Text>
     </View>
   );
 }
@@ -163,6 +164,10 @@ export function WeightProjectionCard({ profile, meals, asOf, onProfile, onComple
   const todayPreview = coverage?.basis === "today-preview"
     && result?.maintenance?.state === "available"
     && (coverage.includedDates.length > 0 || coverage.omitted.some(({ issues }) => issues.length > 0));
+  const estimateNotes = result?.state === "estimate" ? [
+    result.coverage.includedDates.length === 1 ? "仅按 1 天记录推算" : null,
+    result.maintenance.ageBasis === "assumed-adult" ? "年龄未填，按一般成人粗估" : null,
+  ].filter(Boolean).join(" · ") : "";
   const profileActionReason = result?.state !== "unavailable" ? null
     : result.reason === "missing-body" || result.reason === "invalid-body" || result.reason === "invalid-age" ? result.reason
       : result.reason === "no-meals" && result.maintenance?.state === "unavailable"
@@ -181,9 +186,9 @@ export function WeightProjectionCard({ profile, meals, asOf, onProfile, onComple
             accessibilityState={{ expanded }}
             aria-expanded={expanded}
             onPress={() => { if (expanded) closeCustom(); setExpanded(!expanded); }}
-            style={st.pill}
+            style={[st.pill, expanded && st.pillExpanded]}
           >
-            <Text style={st.pillLabel}>{windowLabel}</Text>
+            <Text style={st.windowText}>{windowLabel}</Text>
             <Ionicons aria-hidden name={expanded ? "chevron-up" : "chevron-down"} size={14} color={color.weightText} />
           </PressScale>}
         </View>
@@ -191,14 +196,14 @@ export function WeightProjectionCard({ profile, meals, asOf, onProfile, onComple
         {rates && <View testID="today-projection-rates" accessible role={Platform.OS === "web" ? "group" : undefined}
           accessibilityLabel={rates.spoken} style={st.rates}>
           <View style={[st.ratesChange, largeText && st.stackedRates]}>
-            <View aria-hidden style={st.rateChange}>
-              {definite && <Text style={st.detail}>照这样吃，未来 30 天约</Text>}
-              <Text testID="today-projection-month" style={definite ? st.reading : st.resultLabel}>{rates.month}</Text>
-              {uncertain && <Text style={st.reading}>{rates.monthRange}</Text>}
-              <Text testID="today-projection-week" style={st.week}>{definite ? `每周约 ${rates.week}` : rates.week}</Text>
+            <View aria-hidden style={st.rateColumn}>
+              <Text style={st.columnLabel}>未来 30 天</Text>
+              <Text testID="today-projection-month" style={definite ? st.definiteReading : st.summaryReading}>{rates.month}</Text>
+              {uncertain && <Text style={st.monthRange}>{rates.monthRange}</Text>}
             </View>
-            <View style={[st.projectedWeightBox, largeText ? st.projectedWeightLarge : st.projectedWeightRight]}>
-              <Text style={[st.detail, largeText ? st.projectedWeightLabelLarge : st.projectedWeightLabel]}>估算 30 天后体重</Text>
+            <View aria-hidden style={[st.separator, largeText && st.stackedSeparator]} />
+            <View style={st.rateColumn}>
+              <Text style={st.columnLabel}>30 天后估算</Text>
               <Text testID="today-projection-weight" style={[st.projectedWeightValue, uncertain && st.projectedWeightRange]}>
                 {rates.projectedWeight}
               </Text>
@@ -217,13 +222,17 @@ export function WeightProjectionCard({ profile, meals, asOf, onProfile, onComple
           <Text style={st.pillLabel}>{profileActionReason === "missing-body" ? "补充资料" : "去核对资料"}</Text>
           <Ionicons aria-hidden name="chevron-forward" size={14} color={color.weightText} />
         </PressScale>}
-        {coverage && <Text testID="today-projection-sample" style={st.detail}>{sample}</Text>}
-        {todayPreview && <Text testID="today-projection-note" style={st.detail}>仅基于今日已记录，晚饭后更准</Text>}
-        {result?.state === "estimate" && <>
-          {result.coverage.includedDates.length === 1 && <Text style={st.detail}>仅按 1 天记录推算</Text>}
-          {result.maintenance.ageBasis === "assumed-adult" && <Text style={st.detail}>年龄未填，按一般成人粗估</Text>}
-          <Text style={st.detail}>按能量差推算的理论趋势，非精确体重预测。</Text>
-        </>}
+        {(rates || coverage || todayPreview || estimateNotes) && <View style={st.meta}>
+          {(rates || coverage) && <View style={st.metaRow}>
+            {rates && <Text testID="today-projection-week" style={st.metaText}>
+              {definite ? `每周约 ${rates.week}` : rates.week}
+            </Text>}
+            {rates && coverage && <Text aria-hidden style={st.metaSeparator}>·</Text>}
+            {coverage && <Text testID="today-projection-sample" style={st.metaText}>{sample}</Text>}
+          </View>}
+          {todayPreview && <Text testID="today-projection-note" style={st.metaNote}>仅基于今日已记录，晚饭后更准</Text>}
+          {estimateNotes !== "" && <Text style={st.metaNote}>{estimateNotes}</Text>}
+        </View>}
         {projectionWindowSaveFailed && <Text testID="today-projection-save-warning" accessibilityLiveRegion="polite" style={st.warning}>
           窗口仅本次生效，未能保存到本机
         </Text>}
@@ -299,31 +308,51 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   title: { ...type.heading, maxWidth: "100%", flexShrink: 1 },
   pill: {
     minHeight: 44, minWidth: 44, maxWidth: "100%", flexShrink: 1, flexDirection: "row", alignItems: "center",
-    gap: space.xs, paddingHorizontal: space.md, paddingVertical: space.xs, backgroundColor: color.softSurface, borderRadius: radius.pill,
+    gap: space.xs, paddingHorizontal: space.xs, paddingVertical: space.xs, backgroundColor: "transparent",
   },
+  pillExpanded: { paddingHorizontal: space.sm, backgroundColor: color.weightTint, borderRadius: radius.pill },
   pillLabel: { ...type.label, ...type.numeric, color: color.weightText, fontWeight: "600", flexShrink: 1 },
+  windowText: { ...type.numeric, color: color.weightText, fontSize: 13, lineHeight: 18, fontWeight: "600", flexShrink: 1 },
   rates: { gap: space.xs },
   ratesChange: {
-    flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md,
+    flexDirection: "row", alignItems: "stretch", gap: space.md,
   },
   stackedRates: { flexDirection: "column", alignItems: "stretch" },
-  rateChange: { flex: 1, minWidth: 0, gap: space.xs },
-  projectedWeightBox: {
-    flexShrink: 1, minWidth: 0, paddingHorizontal: space.md, paddingVertical: space.sm,
-    backgroundColor: color.softSurface, borderRadius: radius.inner,
+  rateColumn: { flex: 1, minWidth: 0, gap: space.xs, alignItems: "flex-start" },
+  separator: { width: 1, marginVertical: 2, backgroundColor: color.line },
+  stackedSeparator: { height: 1, width: "100%", marginVertical: 0 },
+  columnLabel: { ...type.numeric, fontSize: 12, lineHeight: 16, color: color.inkSoft, flexShrink: 1 },
+  definiteReading: {
+    ...type.numeric, fontSize: 24, lineHeight: 30, fontWeight: "700", letterSpacing: 0,
+    color: color.weightText, flexShrink: 1, maxWidth: "100%",
+    ...(Platform.OS === "web" && { whiteSpace: "normal" }),
   },
-  projectedWeightRight: { alignItems: "flex-end" },
-  projectedWeightLarge: { alignItems: "flex-start" },
-  projectedWeightLabel: { textAlign: "right" },
-  projectedWeightLabelLarge: { textAlign: "left" },
+  summaryReading: {
+    ...type.numeric, fontSize: 15, lineHeight: 21, fontWeight: "600", color: color.weightText,
+    flexShrink: 1, maxWidth: "100%", ...(Platform.OS === "web" && { whiteSpace: "normal" }),
+  },
+  monthRange: {
+    ...type.numeric, fontSize: 15, lineHeight: 21, fontWeight: "700", color: color.weightText,
+    flexShrink: 1, maxWidth: "100%", ...(Platform.OS === "web" && { whiteSpace: "normal" }),
+  },
   projectedWeightValue: {
-    ...type.numeric, fontWeight: "700", color: color.ink, fontSize: 22, lineHeight: 28,
-    flexShrink: 1, textAlign: "right",
+    ...type.numeric, fontWeight: "700", color: color.ink, fontSize: 24, lineHeight: 30, letterSpacing: 0,
+    flexShrink: 1, maxWidth: "100%", ...(Platform.OS === "web" && { whiteSpace: "normal" }),
   },
-  projectedWeightRange: { fontSize: 15, lineHeight: 22 },
-  reading: { ...type.reading, color: color.weightText, flexShrink: 1, maxWidth: "100%" },
-  resultLabel: { ...type.heading, color: color.weightText, flexShrink: 1, maxWidth: "100%" },
-  week: { ...type.body, ...type.numeric, color: color.weightText, flexShrink: 1, maxWidth: "100%" },
+  projectedWeightRange: {
+    fontSize: 15, lineHeight: 21, letterSpacing: 0,
+  },
+  meta: { gap: space.xs, paddingTop: space.sm, borderTopWidth: 1, borderTopColor: color.line },
+  metaRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xs, rowGap: 2 },
+  metaText: {
+    ...type.numeric, fontSize: 12, lineHeight: 18, color: color.inkSoft, flexShrink: 1,
+    ...(Platform.OS === "web" && { whiteSpace: "normal" }),
+  },
+  metaSeparator: { ...type.numeric, fontSize: 12, lineHeight: 18, color: color.inkSoft },
+  metaNote: {
+    ...type.numeric, fontSize: 12, lineHeight: 18, color: color.inkFaint, flexShrink: 1,
+    ...(Platform.OS === "web" && { whiteSpace: "normal" }),
+  },
   detail: { ...type.small, ...type.numeric, ...(Platform.OS === "web" && { whiteSpace: "normal" }) },
   status: { ...type.bodySoft },
   warning: { ...type.small, color: color.danger },
@@ -356,6 +385,7 @@ const createStyles = ({ color, type }: ThemeTokens) => StyleSheet.create({
   },
   disabled: { opacity: 0.5 },
   basis: { gap: space.xs, padding: space.md, borderRadius: radius.inner, backgroundColor: color.softSurface },
+  basisNote: { ...type.small, color: color.inkSoft, paddingTop: space.xs },
   label: { ...type.label, fontWeight: "600" },
   announcement: { position: "absolute", width: 1, height: 1, overflow: "hidden", opacity: 0 },
 });
